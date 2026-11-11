@@ -73,6 +73,11 @@ struct AddFiles {
 }
 
 #[derive(Deserialize)]
+struct Toggle {
+    value: bool,
+}
+
+#[derive(Deserialize)]
 struct Folders {
     folders: Vec<String>,
 }
@@ -140,6 +145,9 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(answer)
         }
         (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
+        (Method::Get, ["api", "music"]) => Ok(engine.music()),
+        (Method::Post, ["api", "music"]) => engine.set_music(parse(body)?),
+        (Method::Post, ["api", "music", "enabled"]) => engine.set_music_enabled(parse::<Toggle>(body)?.value),
         (Method::Get, ["api", "loudness"]) => {
             let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
             engine.loudness.request(std::slice::from_ref(&file), true);

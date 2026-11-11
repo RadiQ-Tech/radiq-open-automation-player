@@ -74,10 +74,21 @@ air, or with headphones, before a station uses it.
 - Not done: a limiter (needed to boost quiet files further without clipping), and settings in the
   window (config.json only for now).
 
+## Music scheduling (0.5.0, 2026-11-11)
+
+- Categories (folders), hour clocks (categories in turn), a week grid of clocks, song and artist
+  separation; the queue tops itself up while playing, so there is no dead air. RadiQ's events cut in
+  as before and the music goes on after them.
+- The window's Music tab: categories, clocks and their slots, the week (select hours, set a clock),
+  rules, on/off.
+- Window fix: a network reply's callback could be freed by Python's garbage collector before Qt
+  called it (a crash); the window now holds them until they are done.
+- Not done: timing the hour (filling exactly to the top of the hour or to RadiQ's next event),
+  per-song rules (no-repeat for jingles/ads, rotation weights), tempo/mood rules.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
-3. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
+2. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
    silence detection and alerts.
-4. Builds for macOS and Linux (CI).
+3. Builds for macOS and Linux (CI).

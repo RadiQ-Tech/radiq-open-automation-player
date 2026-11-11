@@ -9,15 +9,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration as StdDuration, Instant};
 
-use chrono::{Duration, Local, NaiveDateTime, TimeZone};
+use chrono::{Duration, Local, NaiveDateTime, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::audio::{Clock, Cmd, DeckShared, Mixer, Note, Voice};
 use crate::config::Config;
 use crate::deck;
-use crate::library::Library;
+use crate::library::{self, Library};
 use crate::loudness::{self, Loudness};
+use crate::music::{self, Candidate, Recent, Setup};
 use crate::schedule::{self, expand, sounds, Event};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -42,6 +43,9 @@ pub struct QueueItem {
     pub event_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_name: Option<String>,
+    /// The music category it was picked from (music scheduling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -54,6 +58,9 @@ pub struct Played {
     pub event_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_name: Option<String>,
+    /// The music category it was picked from (music scheduling).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -88,6 +95,9 @@ struct State {
     notes: rtrb::Consumer<Note>,
     /// The play state last written to state.json.
     saved_play: Option<PlayState>,
+    /// Music scheduling: the hour being filled and the next slot of its clock.
+    music_hour: Option<NaiveDateTime>,
+    music_slot: usize,
 }
 
 pub struct Engine {
@@ -103,6 +113,7 @@ pub struct Engine {
     pub config: Mutex<Config>,
     pub library: Arc<Library>,
     pub loudness: Arc<Loudness>,
+    pub music: Mutex<Setup>,
     state: Mutex<State>,
 }
 
@@ -126,9 +137,11 @@ impl Engine {
         let library = Library::load(&data_dir);
         let log_dir = data_dir.clone();
         let loudness = Loudness::start(&data_dir, move |message| log_line(&log_dir, message));
+        let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let engine = Arc::new(Engine {
             library,
             loudness,
+            music: Mutex::new(music),
             clock,
             data_dir,
             output_name: Mutex::new(output_name),
@@ -148,6 +161,8 @@ impl Engine {
                 cmds,
                 notes,
                 saved_play: None,
+                music_hour: None,
+                music_slot: 0,
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -307,6 +322,7 @@ impl Engine {
             title: self.library.display(file).unwrap_or_else(|| deck::title_of(file)),
             event_id: event.map(|e| e.id),
             event_name: event.map(|e| e.name.clone()),
+            category: None,
         }
     }
 
@@ -317,6 +333,7 @@ impl Engine {
         self.drain_notes(&mut st);
         self.run_schedule(&mut st);
         if st.play == PlayState::Playing {
+            self.fill(&mut st);
             self.advance(&mut st);
         }
         if st.saved_play != Some(st.play) {
@@ -376,6 +393,7 @@ impl Engine {
                             start_time: stamp(self.time_of(frame)),
                             event_id: active.item.event_id,
                             event_name: active.item.event_name.clone(),
+                            category: active.item.category.clone(),
                         });
                     }
                 }
@@ -436,6 +454,88 @@ impl Engine {
         if !self.start_next(st, at, 0) {
             st.active[i].followed = false;
         }
+    }
+
+    /// Music scheduling: tops the queue up to `keep_queued` songs from the clock of the hour each
+    /// will play in.
+    fn fill(&self, st: &mut State) {
+        let setup = match self.music.lock() {
+            Ok(setup) if setup.enabled && st.queue.len() < setup.keep_queued => setup.clone(),
+            _ => return,
+        };
+        // when the next song added would start: after what's on air and what's queued
+        let mut at = Local::now().naive_local();
+        if let Some(a) = st.active.iter().rev().find(|a| !a.outgoing) {
+            let start = a.deck.started_at().unwrap_or(a.at);
+            let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
+            at = at.max(self.time_of(start + length).naive_local());
+        }
+        let seconds_of = |file: &str| self.library.track(file).and_then(|t| t.seconds).unwrap_or(210.0);
+        for q in &st.queue {
+            at += Duration::milliseconds((seconds_of(&q.file) * 1000.0) as i64);
+        }
+        // what played and what's waiting, for the separation rules
+        let longest = setup.song_separation_minutes.max(setup.artist_separation_minutes) as i64;
+        let since = at - Duration::minutes(longest);
+        let artist_of = |file: &str| self.library.track(file).and_then(|t| t.artist);
+        let mut recent: Vec<Recent> = st
+            .played
+            .iter()
+            .rev()
+            .filter_map(|p| NaiveDateTime::parse_from_str(&p.start_time, "%Y-%m-%dT%H:%M:%S%.3f").ok().map(|t| (p, t)))
+            .take_while(|(_, t)| *t >= since)
+            .map(|(p, t)| Recent { key: library::key(&p.file), artist: artist_of(&p.file), at: t })
+            .collect();
+        let now = Local::now().naive_local();
+        for file in st.active.iter().map(|a| &a.item.file).chain(st.queue.iter().map(|q| &q.file)) {
+            recent.push(Recent { key: library::key(file), artist: artist_of(file), at: now });
+        }
+        while st.queue.len() < setup.keep_queued {
+            let hour = at.date().and_hms_opt(at.hour(), 0, 0).unwrap_or(at);
+            if st.music_hour != Some(hour) {
+                st.music_hour = Some(hour);
+                st.music_slot = 0;
+            }
+            // the clock's slots from the next one round; a slot whose category is empty is passed
+            let slots: Vec<Option<&music::Category>> = match setup.clock_at(at) {
+                Some(clock) if !clock.slots.is_empty() => {
+                    let n = clock.slots.len();
+                    (0..n).map(|k| setup.category(&clock.slots[(st.music_slot + k) % n])).collect()
+                }
+                _ => Vec::new(),
+            };
+            let mut chosen = None;
+            for (k, category) in slots.iter().enumerate() {
+                let Some(category) = category else { continue };
+                let tracks = self.library.tracks_under(&category.folders);
+                if let Some(track) = self.choose(&tracks, &recent, at, &setup) {
+                    st.music_slot += k + 1;
+                    chosen = Some((track, Some(category.name.clone())));
+                    break;
+                }
+            }
+            if chosen.is_none() {
+                // no clock, or its categories are empty: any song, so there is no dead air
+                let tracks = self.library.tracks_under(&[]);
+                chosen = self.choose(&tracks, &recent, at, &setup).map(|t| (t, None));
+            }
+            let Some((track, category)) = chosen else {
+                return; // the library is empty
+            };
+            recent.push(Recent { key: library::key(&track.path), artist: track.artist.clone(), at });
+            at += Duration::milliseconds((track.seconds.unwrap_or(210.0) * 1000.0) as i64);
+            let mut item = self.item(st, &track.path, None);
+            item.category = category;
+            self.loudness.request(std::slice::from_ref(&track.path), true);
+            st.queue.push_back(item);
+            self.save_queue(st);
+        }
+    }
+
+    fn choose(&self, tracks: &[library::Track], recent: &[Recent], at: NaiveDateTime, setup: &Setup) -> Option<library::Track> {
+        let keys: Vec<String> = tracks.iter().map(|t| library::key(&t.path)).collect();
+        let candidates: Vec<Candidate> = tracks.iter().zip(&keys).map(|(t, k)| Candidate { key: k, artist: t.artist.as_deref() }).collect();
+        music::pick(&candidates, recent, at, setup.song_separation_minutes, setup.artist_separation_minutes, music::seed()).map(|i| tracks[i].clone())
     }
 
     /// Opens the first playable item of the queue to start at `at`. False when the queue ran out.
@@ -622,6 +722,7 @@ impl Engine {
         let next_event = st.events.iter().filter(|e| e.enabled).filter_map(|e| e.next_at_or_after(wall).map(|at| (at, e))).min_by_key(|(at, _)| *at)
             .map(|(at, e)| json!({"id": e.id, "name": e.name, "at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "hard": e.hard, "in_seconds": (at - wall).num_milliseconds() as f64 / 1000.0}));
         let config = self.config.lock().unwrap().clone();
+        let music = self.music.lock().unwrap().clone();
         json!({
             "name": "RadiQ Player",
             "version": VERSION,
@@ -639,6 +740,10 @@ impl Engine {
             "crossfade_seconds": config.crossfade_seconds,
             "volume": config.volume,
             "output_delay_ms": config.output_delay_ms,
+            "music": {
+                "enabled": music.enabled,
+                "clock": music.clock_at(wall).map(|c| c.name.clone()),
+            },
             "last_error": st.last_error,
         })
     }
@@ -835,6 +940,38 @@ impl Engine {
         json!(st.played.iter().rev().take(limit).cloned().collect::<Vec<_>>())
     }
 
+    /// The music setup, with the number of songs in each category and the clock running now.
+    pub fn music(&self) -> Value {
+        let setup = self.music.lock().unwrap().clone();
+        let mut answer = serde_json::to_value(&setup).unwrap_or_default();
+        if let Some(categories) = answer["categories"].as_array_mut() {
+            for (value, category) in categories.iter_mut().zip(&setup.categories) {
+                value["tracks"] = json!(if category.folders.is_empty() { 0 } else { self.library.tracks_under(&category.folders).len() });
+            }
+        }
+        answer["clock_now"] = json!(setup.clock_at(Local::now().naive_local()).map(|c| c.name.clone()));
+        answer
+    }
+
+    pub fn set_music(&self, setup: Setup) -> ApiResult {
+        setup.validate().map_err(bad)?;
+        let text = serde_json::to_string_pretty(&setup).map_err(|e| (500, e.to_string()))?;
+        std::fs::write(self.data_dir.join("music.json"), text).map_err(|e| (500, format!("can't save music.json: {e}")))?;
+        *self.music.lock().unwrap() = setup;
+        {
+            let mut st = self.lock();
+            st.music_hour = None;
+        }
+        self.log("music setup changed");
+        Ok(self.music())
+    }
+
+    pub fn set_music_enabled(&self, on: bool) -> ApiResult {
+        let mut setup = self.music.lock().unwrap().clone();
+        setup.enabled = on;
+        self.set_music(setup)
+    }
+
     pub fn set_volume(&self, volume: u32) -> ApiResult {
         let volume = volume.min(100);
         {
@@ -859,7 +996,6 @@ impl Engine {
     }
 }
 
-/// A local time to the nearest millisecond, e.g. 2026-11-11T09:30:00.000.
 fn log_line(data_dir: &std::path::Path, message: &str) {
     let line = format!("{} {}\n", Local::now().format("%Y-%m-%d %H:%M:%S%.3f"), message);
     eprint!("{line}");
@@ -868,6 +1004,7 @@ fn log_line(data_dir: &std::path::Path, message: &str) {
     }
 }
 
+/// A local time to the nearest millisecond, e.g. 2026-11-11T09:30:00.000.
 pub fn stamp(at: chrono::DateTime<Local>) -> String {
     (at + Duration::microseconds(500)).format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
 }

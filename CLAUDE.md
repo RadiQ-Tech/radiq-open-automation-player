@@ -39,6 +39,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   play log, no underruns, events close together, sound card lost and back (`--debug`), silence
   trimming, the library (a generated ID3-tagged MP3), loudness. 36 checks.
   `--device Speaker` runs it on the real card (audible).
+- `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
+  song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -58,6 +60,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `DeckShared::end_frames` (the last audible frame) stops the mixer and gives `final_length`.
 - Loudness (`loudness.rs`): one worker thread measures files (`deck::measure`) into `loudness.json`;
   the gain is fixed when a deck opens and applied in `Pusher::emit` (the decoder thread, not the mixer).
+- Music scheduling (`music.rs` the rules, `Engine::fill` in player.rs): each tick while playing, the
+  queue is topped up to `keep_queued` from the clock of the hour the song is expected to start in.
+- The window's `Api` holds each network reply and its callback in `pending` until it is done (else
+  the garbage collector could free the callback first: an access violation in `finished`).
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.

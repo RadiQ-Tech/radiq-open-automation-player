@@ -1,4 +1,5 @@
-"""RadiQ Player studio window: what's on air, the queue, timed events and the play log.
+"""RadiQ Player studio window: what's on air, the queue, the library, music scheduling, timed events
+and the play log.
 
 It only talks to the engine's local API; the audio never depends on this window, so closing it (or
 a crash) doesn't stop the music.
@@ -18,10 +19,12 @@ from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                             QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-                             QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QTabWidget,
-                             QTableWidget, QTableWidgetItem, QTimeEdit, QVBoxLayout, QWidget)
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+                             QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
+                             QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
+                             QPushButton, QSlider, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit,
+                             QVBoxLayout, QWidget)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
@@ -63,7 +66,10 @@ STYLE = """
 QWidget { background: #14171c; color: #e6e9ef; font-family: 'Segoe UI', sans-serif; font-size: 10pt; }
 QPushButton { background: #232831; border: 1px solid #2f3540; border-radius: 6px; padding: 7px 14px; }
 QPushButton:hover { background: #2b313c; }
-QPushButton#play { background: #2563eb; border-color: #2563eb; font-weight: bold; }
+QPushButton#play, QPushButton#primary { background: #2563eb; border-color: #2563eb; font-weight: bold; }
+QGroupBox { border: 1px solid #2a2f38; border-radius: 6px; margin-top: 10px; padding-top: 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; color: #9aa3b2; }
+QComboBox { background: #232831; border: 1px solid #2f3540; border-radius: 4px; padding: 3px 6px; }
 QPushButton#stop { color: #f87171; }
 QTabWidget::pane { border: 1px solid #2a2f38; border-radius: 6px; }
 QTabBar::tab { background: #1b1f26; padding: 7px 16px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
@@ -92,6 +98,9 @@ class Api:
         self.base = base.rstrip("/") + "/api"
         self.key = key
         self.net = QNetworkAccessManager()
+        # replies waiting, with their callbacks: held here so Python's garbage collector can't free a
+        # callback (it and its reply refer to each other) before Qt calls it, which crashed the window
+        self.pending = {}
 
     def call(self, method, path, body=None, done=None):
         request = QNetworkRequest(QUrl(self.base + path))
@@ -113,10 +122,12 @@ class Api:
                 error = reply.errorString()
             elif isinstance(payload, dict) and "error" in payload:
                 error = payload["error"]
+            self.pending.pop(id(reply), None)
             reply.deleteLater()
             if done:
                 done(payload, error)
 
+        self.pending[id(reply)] = (reply, finished)
         reply.finished.connect(finished)
 
 
@@ -153,6 +164,48 @@ class FoldersDialog(QDialog):
 
     def folders(self):
         return [self.list.item(i).text() for i in range(self.list.count())]
+
+
+class CategoryDialog(FoldersDialog):
+    """A music category: a name and its folders (inside the music folders)."""
+
+    def __init__(self, name="", folders=(), parent=None):
+        super().__init__(list(folders), parent)
+        self.setWindowTitle("Music category")
+        self.name = QLineEdit(name)
+        self.name.setPlaceholderText("e.g. Bongo, Gospel, Jingles")
+        layout = self.layout()
+        layout.insertWidget(0, QLabel("Name"))
+        layout.insertWidget(1, self.name)
+        layout.itemAt(2).widget().setText("Its songs are the library's files in these folders (they must be inside the music folders).")
+
+    def accept(self):
+        if self.name.text().strip():
+            super().accept()
+
+
+def clock_at(music, day, hour):
+    """The clock that runs on `day` (1-7) at `hour`, as the engine decides: the first rule, else the default."""
+    for rule in music.get("grid", []):
+        if (not rule.get("days") or day in rule["days"]) and (not rule.get("hours") or hour in rule["hours"]):
+            return rule["clock"]
+    return music.get("default_clock")
+
+
+def grid_rules(cells, default):
+    """The week grid ({(day, hour): clock}) as rules: one per clock and set of hours, with its days."""
+    rules = []
+    for clock in sorted({c for c in cells.values() if c and c != default}):
+        by_day = {}
+        for (day, hour), name in cells.items():
+            if name == clock:
+                by_day.setdefault(day, set()).add(hour)
+        groups = {}
+        for day, hours in by_day.items():
+            groups.setdefault(tuple(sorted(hours)), []).append(day)
+        for hours, days in sorted(groups.items(), key=lambda g: min(g[1])):
+            rules.append({"days": [] if len(days) == 7 else sorted(days), "hours": [] if len(hours) == 24 else list(hours), "clock": clock})
+    return rules
 
 
 class EventDialog(QDialog):
@@ -301,6 +354,7 @@ class StudioWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.build_queue(), "Queue")
         self.tabs.addTab(self.build_library(), "Library")
+        self.tabs.addTab(self.build_music(), "Music")
         self.tabs.addTab(self.build_events(), "Timed events")
         self.tabs.addTab(self.build_played(), "Played")
         layout.addWidget(self.tabs, 1)
@@ -317,6 +371,7 @@ class StudioWindow(QMainWindow):
         self.setCentralWidget(root)
         self.show_start_with_windows()
         self.tabs.currentChanged.connect(lambda _: self.library_tab_shown())
+        self.tabs.currentChanged.connect(lambda index: index == 2 and self.load_music())
 
     def build_queue(self):
         page = QWidget()
@@ -375,6 +430,116 @@ class StudioWindow(QMainWindow):
         layout.addLayout(row)
         self.library_loaded = False
         self.library_scanning = False
+        return page
+
+    def build_music(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        top = QHBoxLayout()
+        self.music_on = QCheckBox("Fill the queue automatically from the hour clocks")
+        self.music_on.setToolTip("While playing, the queue is kept topped up with songs; RadiQ's events still cut in")
+        self.music_on.clicked.connect(lambda on: self.api.call("POST", "/music/enabled", {"value": on}, self.music_saved))
+        top.addWidget(self.music_on)
+        top.addStretch()
+        self.music_info = QLabel("")
+        self.music_info.setObjectName("muted")
+        top.addWidget(self.music_info)
+        layout.addLayout(top)
+
+        columns = QHBoxLayout()
+        # categories
+        box = QGroupBox("Categories")
+        inner = QVBoxLayout(box)
+        self.category_list = QListWidget()
+        self.category_list.doubleClicked.connect(lambda _: self.edit_category())
+        inner.addWidget(self.category_list)
+        row = QHBoxLayout()
+        for text, slot in (("Add…", self.add_category), ("Edit…", self.edit_category), ("Remove", self.remove_category)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        inner.addLayout(row)
+        columns.addWidget(box, 1)
+        # clocks and their slots
+        box = QGroupBox("Hour clocks")
+        inner = QVBoxLayout(box)
+        self.clock_list = QListWidget()
+        self.clock_list.currentRowChanged.connect(lambda _: self.show_slots())
+        self.clock_list.setMaximumHeight(110)
+        inner.addWidget(self.clock_list)
+        row = QHBoxLayout()
+        for text, slot in (("New…", self.new_clock), ("Rename…", self.rename_clock), ("Delete", self.delete_clock)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        inner.addLayout(row)
+        inner.addWidget(QLabel("Plays in turn, round and round through the hour:"))
+        self.slot_list = QListWidget()
+        inner.addWidget(self.slot_list)
+        row = QHBoxLayout()
+        self.slot_category = QComboBox()
+        self.slot_category.setMinimumWidth(150)
+        row.addWidget(self.slot_category, 1)
+        for text, slot in (("Add", self.add_slot), ("Remove", self.remove_slot), ("↑", lambda: self.move_slot(-1)), ("↓", lambda: self.move_slot(1))):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        inner.addLayout(row)
+        columns.addWidget(box, 1)
+        # the week
+        box = QGroupBox("Week: which clock runs when")
+        inner = QVBoxLayout(box)
+        self.week = QTableWidget(24, 7)
+        self.week.setHorizontalHeaderLabels(DAYS)
+        self.week.setVerticalHeaderLabels([f"{h:02d}" for h in range(24)])
+        self.week.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.week.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.week.verticalHeader().setDefaultSectionSize(18)
+        inner.addWidget(self.week)
+        row = QHBoxLayout()
+        self.week_clock = QComboBox()
+        row.addWidget(self.week_clock, 1)
+        button = QPushButton("Set for the selected hours")
+        button.clicked.connect(self.set_week_cells)
+        row.addWidget(button)
+        inner.addLayout(row)
+        columns.addWidget(box, 3)
+        layout.addLayout(columns, 1)
+
+        row = QHBoxLayout()
+        form = QFormLayout()
+        self.default_clock = QComboBox()
+        self.default_clock.setMinimumWidth(170)
+        self.default_clock.setToolTip("For the hours the week leaves empty")
+        form.addRow("Other hours", self.default_clock)
+        row.addLayout(form)
+        form = QFormLayout()
+        self.song_gap = QSpinBox()
+        self.song_gap.setMinimumWidth(130)
+        self.song_gap.setRange(0, 7 * 24 * 60)
+        self.song_gap.setSuffix(" min")
+        form.addRow("Same song again after", self.song_gap)
+        row.addLayout(form)
+        form = QFormLayout()
+        self.artist_gap = QSpinBox()
+        self.artist_gap.setMinimumWidth(130)
+        self.artist_gap.setRange(0, 24 * 60)
+        self.artist_gap.setSuffix(" min")
+        form.addRow("Same artist again after", self.artist_gap)
+        row.addLayout(form)
+        form = QFormLayout()
+        self.keep_queued = QSpinBox()
+        self.keep_queued.setMinimumWidth(80)
+        self.keep_queued.setRange(1, 20)
+        form.addRow("Songs kept in the queue", self.keep_queued)
+        row.addLayout(form)
+        row.addStretch()
+        save = QPushButton("Save")
+        save.setObjectName("primary")
+        save.clicked.connect(self.save_music)
+        row.addWidget(save)
+        layout.addLayout(row)
+        self.music = {}
         return page
 
     def build_events(self):
@@ -563,6 +728,180 @@ class StudioWindow(QMainWindow):
     def rescan_library(self):
         self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
 
+    # --- music scheduling ---
+
+    def load_music(self):
+        self.api.call("GET", "/music", done=self.show_music)
+
+    def show_music(self, music, error):
+        if error or not music:
+            if error:
+                self.music_info.setText(f"⚠ {error}")
+            return
+        self.music = music
+        self.music_on.setChecked(music.get("enabled", False))
+        self.song_gap.setValue(music.get("song_separation_minutes", 180))
+        self.artist_gap.setValue(music.get("artist_separation_minutes", 30))
+        self.keep_queued.setValue(music.get("keep_queued", 2))
+        self.cells = {(d, h): clock_at(music, d, h) for d in range(1, 8) for h in range(24)}
+        self.default_name = music.get("default_clock")
+        now = music.get("clock_now")
+        self.music_info.setText(f"Now: {now} clock" if now else "Now: no clock (any song of the library)")
+        self.redraw_music()
+
+    def redraw_music(self, keep_clock=None):
+        music = self.music
+        self.category_list.clear()
+        for c in music.get("categories", []):
+            count = c.get("tracks")
+            text = f"{c['name']}   ·  {count if count is not None else '?'} songs"
+            item = QListWidgetItem(text + ("   ⚠ empty" if count == 0 else ""))
+            item.setToolTip("\n".join(c.get("folders", [])))
+            self.category_list.addItem(item)
+        names = [c["name"] for c in music.get("categories", [])]
+        self.slot_category.clear()
+        self.slot_category.addItems(names)
+        current = keep_clock if keep_clock is not None else max(self.clock_list.currentRow(), 0)
+        self.clock_list.clear()
+        clocks = [c["name"] for c in music.get("clocks", [])]
+        self.clock_list.addItems(clocks)
+        if clocks:
+            self.clock_list.setCurrentRow(min(current, len(clocks) - 1))
+        self.show_slots()
+        for combo, first in ((self.week_clock, "(other hours)"), (self.default_clock, "Any song of the library")):
+            chosen = combo.currentText()
+            combo.clear()
+            combo.addItems([first] + clocks)
+            if chosen in clocks:
+                combo.setCurrentText(chosen)
+        self.default_clock.setCurrentText(self.default_name if self.default_name in clocks else "Any song of the library")
+        colors = ["#1f3b57", "#3b2f57", "#1f5745", "#57401f", "#571f3a", "#2f5719", "#19505a"]
+        for (day, hour), name in self.cells.items():
+            name = name if name in clocks else None
+            item = QTableWidgetItem(name or "")
+            if name:
+                item.setBackground(QColor(colors[clocks.index(name) % len(colors)]))
+            self.week.setItem(hour, day - 1, item)
+
+    def current_clock(self):
+        row = self.clock_list.currentRow()
+        clocks = self.music.get("clocks", [])
+        return clocks[row] if 0 <= row < len(clocks) else None
+
+    def show_slots(self):
+        self.slot_list.clear()
+        clock = self.current_clock()
+        if clock:
+            self.slot_list.addItems([f"{i + 1}. {s}" for i, s in enumerate(clock["slots"])])
+
+    def add_category(self):
+        dialog = CategoryDialog(parent=self)
+        if dialog.exec():
+            self.music.setdefault("categories", []).append({"name": dialog.name.text().strip(), "folders": dialog.folders()})
+            self.redraw_music()
+
+    def edit_category(self):
+        row = self.category_list.currentRow()
+        categories = self.music.get("categories", [])
+        if not 0 <= row < len(categories):
+            return
+        old = categories[row]
+        dialog = CategoryDialog(old["name"], old.get("folders", []), self)
+        if dialog.exec():
+            new = dialog.name.text().strip()
+            for clock in self.music.get("clocks", []):
+                clock["slots"] = [new if s == old["name"] else s for s in clock["slots"]]
+            categories[row] = {"name": new, "folders": dialog.folders()}
+            self.redraw_music()
+
+    def remove_category(self):
+        row = self.category_list.currentRow()
+        categories = self.music.get("categories", [])
+        if 0 <= row < len(categories):
+            name = categories.pop(row)["name"]
+            for clock in self.music.get("clocks", []):
+                clock["slots"] = [s for s in clock["slots"] if s != name]
+            self.redraw_music()
+
+    def new_clock(self):
+        name, ok = QInputDialog.getText(self, "New hour clock", "Name (e.g. Morning, Weekend):")
+        if ok and name.strip():
+            self.music.setdefault("clocks", []).append({"name": name.strip(), "slots": []})
+            self.redraw_music(len(self.music["clocks"]) - 1)
+
+    def rename_clock(self):
+        clock = self.current_clock()
+        if not clock:
+            return
+        name, ok = QInputDialog.getText(self, "Rename clock", "Name:", text=clock["name"])
+        if ok and name.strip():
+            old, clock["name"] = clock["name"], name.strip()
+            self.cells = {k: (clock["name"] if v == old else v) for k, v in self.cells.items()}
+            if self.default_name == old:
+                self.default_name = clock["name"]
+            self.redraw_music()
+
+    def delete_clock(self):
+        clock = self.current_clock()
+        if clock:
+            self.music["clocks"].remove(clock)
+            self.cells = {k: (None if v == clock["name"] else v) for k, v in self.cells.items()}
+            self.redraw_music()
+
+    def add_slot(self):
+        clock = self.current_clock()
+        if clock and self.slot_category.currentText():
+            clock["slots"].append(self.slot_category.currentText())
+            self.show_slots()
+            self.slot_list.setCurrentRow(len(clock["slots"]) - 1)
+
+    def remove_slot(self):
+        clock, row = self.current_clock(), self.slot_list.currentRow()
+        if clock and 0 <= row < len(clock["slots"]):
+            clock["slots"].pop(row)
+            self.show_slots()
+            self.slot_list.setCurrentRow(min(row, len(clock["slots"]) - 1))
+
+    def move_slot(self, step):
+        clock, row = self.current_clock(), self.slot_list.currentRow()
+        if clock and 0 <= row < len(clock["slots"]) and 0 <= row + step < len(clock["slots"]):
+            slots = clock["slots"]
+            slots[row], slots[row + step] = slots[row + step], slots[row]
+            self.show_slots()
+            self.slot_list.setCurrentRow(row + step)
+
+    def set_week_cells(self):
+        name = self.week_clock.currentText()
+        name = None if self.week_clock.currentIndex() <= 0 else name
+        for index in self.week.selectedIndexes():
+            self.cells[(index.column() + 1, index.row())] = name
+        self.redraw_music()
+
+    def save_music(self):
+        if not self.music:
+            return
+        default = None if self.default_clock.currentIndex() <= 0 else self.default_clock.currentText()
+        self.default_name = default
+        body = {
+            "enabled": self.music_on.isChecked(),
+            "categories": [{"name": c["name"], "folders": c.get("folders", [])} for c in self.music.get("categories", [])],
+            "clocks": self.music.get("clocks", []),
+            "grid": grid_rules({k: v for k, v in self.cells.items() if v}, default),
+            "default_clock": default,
+            "song_separation_minutes": self.song_gap.value(),
+            "artist_separation_minutes": self.artist_gap.value(),
+            "keep_queued": self.keep_queued.value(),
+        }
+        self.api.call("POST", "/music", body, self.music_saved)
+
+    def music_saved(self, music, error):
+        if error:
+            QMessageBox.warning(self, "Music scheduling", error)
+            self.load_music()
+            return
+        self.show_music(music, None)
+        self.footer.setText("Music scheduling saved")
+
     def refresh_lists(self):
         if self.library_scanning:
             self.refresh_library()
@@ -576,7 +915,8 @@ class StudioWindow(QMainWindow):
         selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.queue_list.selectedItems()}
         self.queue_list.clear()
         for entry in queue:
-            item = QListWidgetItem(entry["title"] + (f"   ·  {entry['event_name']}" if entry.get("event_name") else ""))
+            tag = entry.get("event_name") or entry.get("category")
+            item = QListWidgetItem(entry["title"] + (f"   ·  {tag}" if tag else ""))
             item.setToolTip(entry["file"])
             item.setData(Qt.ItemDataRole.UserRole, entry["id"])
             self.queue_list.addItem(item)
