@@ -1,0 +1,143 @@
+//! The local web API: RadiQ Desktop and the studio window control the engine through it.
+//! JSON in and out. See docs/API.md.
+
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tiny_http::{Header, Method, Response, Server};
+
+use crate::player::{ApiResult, Engine};
+use crate::schedule::Event;
+
+pub fn serve(engine: Arc<Engine>, listen: &str) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
+    let server = Arc::new(Server::http(listen).map_err(|e| format!("can't listen on {listen}: {e}"))?);
+    let mut threads = Vec::new();
+    for n in 0..4 {
+        let server = server.clone();
+        let engine = engine.clone();
+        threads.push(
+            std::thread::Builder::new()
+                .name(format!("radiq-api-{n}"))
+                .spawn(move || {
+                    while let Ok(request) = server.recv() {
+                        handle(&engine, request);
+                    }
+                })
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    Ok(threads)
+}
+
+fn handle(engine: &Engine, mut request: tiny_http::Request) {
+    let password = engine.config.lock().ok().and_then(|c| c.password.clone()).filter(|p| !p.is_empty());
+    let given = request.headers().iter().find(|h| h.field.equiv("X-RadiQ-Key")).map(|h| h.value.as_str().to_string());
+    let result = if password.is_some() && given != password {
+        Err((401, "wrong or missing X-RadiQ-Key".to_string()))
+    } else {
+        let mut body = String::new();
+        let _ = request.as_reader().read_to_string(&mut body);
+        let url = request.url().to_string();
+        let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
+        route(engine, request.method(), path.trim_end_matches('/'), query, &body)
+    };
+    let (code, value) = match result {
+        Ok(value) => (200, value),
+        Err((code, message)) => (code, json!({"error": message})),
+    };
+    let header = Header::from_bytes("Content-Type", "application/json; charset=utf-8").expect("header");
+    let response = Response::from_string(value.to_string()).with_status_code(code).with_header(header);
+    let _ = request.respond(response);
+}
+
+fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').filter_map(|pair| pair.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, (u16, String)> {
+    serde_json::from_str(body).map_err(|e| (400, format!("bad JSON: {e}")))
+}
+
+fn id_of(segment: &str) -> Result<u64, (u16, String)> {
+    segment.parse().map_err(|_| (400, format!("\"{segment}\" is not an id")))
+}
+
+#[derive(Deserialize)]
+struct AddFiles {
+    files: Vec<String>,
+    #[serde(default)]
+    next: bool,
+}
+
+#[derive(Deserialize)]
+struct Number {
+    value: f64,
+}
+
+fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str) -> ApiResult {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    match (method, parts.as_slice()) {
+        (Method::Get, ["api", "status"]) => Ok(engine.status()),
+        (Method::Post, ["api", "play"]) => engine.play(),
+        (Method::Post, ["api", "pause"]) => engine.pause(),
+        (Method::Post, ["api", "stop"]) => engine.stop(),
+        (Method::Post, ["api", "next"]) => engine.next(),
+        (Method::Get, ["api", "queue"]) => Ok(engine.queue()),
+        (Method::Post, ["api", "queue"]) => {
+            let add: AddFiles = parse(body)?;
+            engine.queue_add(&add.files, add.next)
+        }
+        (Method::Post, ["api", "queue", "clear"]) => engine.queue_clear(),
+        (Method::Delete, ["api", "queue", id]) => engine.queue_remove(id_of(id)?),
+        (Method::Get, ["api", "events"]) => Ok(engine.events()),
+        (Method::Post, ["api", "events"]) => engine.add_event(parse::<Event>(body)?),
+        (Method::Delete, ["api", "events", id]) => engine.delete_event(id_of(id)?),
+        (Method::Post, ["api", "events", id, "run"]) => engine.run_event(id_of(id)?),
+        (Method::Get, ["api", "played"]) => {
+            let limit = query_value(query, "limit").and_then(|v| v.parse().ok()).unwrap_or(50);
+            Ok(engine.played(limit))
+        }
+        (Method::Post, ["api", "volume"]) => engine.set_volume(parse::<Number>(body)?.value.round().max(0.0) as u32),
+        (Method::Post, ["api", "crossfade"]) => engine.set_crossfade(parse::<Number>(body)?.value),
+        (Method::Get, ["api", "devices"]) => Ok(json!(crate::audio::list_devices())),
+        (Method::Get, ["api", "probe"]) => {
+            let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
+            let info = crate::deck::probe(&file).map_err(|e| (404, e))?;
+            let seconds = info.frames.map(|f| f as f64 / info.rate.max(1) as f64);
+            Ok(json!({"file": file, "sample_rate": info.rate, "channels": info.channels, "seconds": seconds}))
+        }
+        _ => Err((404, format!("no {} {}", method, path))),
+    }
+}
+
+/// Decodes %XX and + in a query value.
+fn url_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() + 0 && i + 2 <= bytes.len() - 1 => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                match hex {
+                    Some(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+#[allow(dead_code)]
+pub fn value_or_null(v: Option<Value>) -> Value {
+    v.unwrap_or(Value::Null)
+}
