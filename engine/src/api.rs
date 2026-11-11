@@ -70,6 +70,10 @@ struct AddFiles {
     files: Vec<String>,
     #[serde(default)]
     next: bool,
+    #[serde(default)]
+    after: Option<u64>,
+    #[serde(default)]
+    voice_track: Option<crate::player::VoiceTrack>,
 }
 
 #[derive(Deserialize)]
@@ -99,7 +103,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Get, ["api", "queue"]) => Ok(engine.queue()),
         (Method::Post, ["api", "queue"]) => {
             let add: AddFiles = parse(body)?;
-            engine.queue_add(&add.files, add.next)
+            engine.queue_insert(&add.files, add.next, add.after, add.voice_track)
         }
         (Method::Post, ["api", "queue", "clear"]) => engine.queue_clear(),
         (Method::Delete, ["api", "queue", id]) => engine.queue_remove(id_of(id)?),
@@ -145,6 +149,9 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(answer)
         }
         (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
+        (Method::Get, ["api", "voicetracks"]) => Ok(engine.voice_tracks()),
+        (Method::Post, ["api", "voicetracks", "record"]) => engine.record_voice(&parse::<Value>(body).unwrap_or_default()["name"].as_str().unwrap_or("").to_string()),
+        (Method::Post, ["api", "voicetracks", "stop"]) => engine.stop_recording(),
         (Method::Get, ["api", "input"]) => Ok(engine.input()),
         (Method::Post, ["api", "input"]) => engine.set_input(parse(body)?),
         (Method::Post, ["api", "input", "open"]) => engine.set_mic(parse::<Toggle>(body)?.value),

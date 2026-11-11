@@ -199,6 +199,8 @@ pub struct Voice {
     taken: u64,
     /// A jingle button: plays even when paused, and dips the music while it plays.
     pub cart: bool,
+    /// A voice track: dips the music while it plays (but pauses with it).
+    pub talk: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -264,6 +266,7 @@ impl Voice {
             skip: 0,
             taken: 0,
             cart: false,
+            talk: false,
         });
         if fade_in > 0 {
             voice.gain = 0.0;
@@ -443,7 +446,8 @@ impl Mixer {
             let now = self.clock;
             let (mut left, mut right) = (0.0f32, 0.0f32);
             let (mut cart_left, mut cart_right) = (0.0f32, 0.0f32);
-            let carting = self.voices.iter().any(|v| v.cart && !v.ended && now >= v.at);
+            let paused = self.paused;
+            let carting = self.voices.iter().any(|v| (v.cart || (v.talk && !paused)) && !v.ended && now >= v.at);
             let target = if carting { self.duck_to.min(mic_duck) } else { mic_duck };
             if self.duck < target {
                 self.duck = (self.duck + duck_step).min(target);
@@ -482,7 +486,7 @@ impl Mixer {
                             voice.ramp_left -= 1;
                         }
                         voice.taken += 1;
-                        if voice.cart {
+                        if voice.cart || voice.talk {
                             cart_left += l * voice.gain;
                             cart_right += r * voice.gain;
                         } else {

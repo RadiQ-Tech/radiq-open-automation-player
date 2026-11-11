@@ -1,0 +1,123 @@
+"""Voice tracking against the engine (--device null, port 9386, a temp data folder), recorded from the
+built-in "test-tone" input: recording to a WAV, the list, a voice track put after the song on air,
+starting over its end and the next song starting over the voice's end, to the millisecond.
+
+    python tools/voicetrack_test.py [--log]
+"""
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import wave
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from e2e_test import EXE, check, tone  # noqa: E402
+
+PORT = 9386
+API = f"http://127.0.0.1:{PORT}/api"
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def peak_of(path):
+    with wave.open(path, "rb") as w:
+        frames = w.readframes(w.getnframes())
+        rate = w.getframerate()
+    values = struct.unpack(f"<{len(frames) // 2}h", frames)
+    return max(abs(v) for v in values) / 32768, rate
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix="radiq_vt_"))
+    tone(work / "a.wav", 5.0, rate=48000, freq=440)
+    tone(work / "b.wav", 4.0, rate=48000, freq=550)
+    data = work / "data"
+    data.mkdir()
+    (data / "config.json").write_text(json.dumps({"trim_silence": False, "normalize_loudness": False, "crossfade_seconds": 1, "resume_on_start": False,
+                                                  "input": {"device": "test-tone"}}), encoding="utf-8")
+    engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    results = []
+    try:
+        for _ in range(50):
+            try:
+                call("GET", "/status")
+                break
+            except Exception:
+                time.sleep(0.1)
+        time.sleep(0.5)
+        code, answer = call("POST", "/voicetracks/record", {"name": "Link one"})
+        results.append(check("recording starts", code == 200 and answer.get("recording") is True, answer))
+        code2, again = call("POST", "/voicetracks/record", {"name": "two"})
+        results.append(check("...only one at a time", code2 == 409, again.get("error")))
+        results.append(check("the status shows it", call("GET", "/status")[1]["mic"]["recording"] is True))
+        time.sleep(2.0)
+        code, track = call("POST", "/voicetracks/stop")
+        seconds = track.get("seconds") or 0
+        results.append(check("stopping gives the file and its length (~2 s)", code == 200 and 1.9 <= seconds <= 2.2, track))
+        peak, rate = peak_of(track["file"]) if code == 200 else (0, 0)
+        results.append(check("the WAV holds the input (-20 dBFS, 48 kHz)", abs(peak - 0.1) < 0.005 and rate == 48000, f"peak {peak:.3f}, {rate} Hz"))
+        listed = call("GET", "/voicetracks")[1]
+        exact = (listed["files"] or [{}])[0].get("seconds") or seconds
+        results.append(check("it is listed", listed["recording"] is None and listed["files"] and listed["files"][0]["file"] == track.get("file")
+                             and "Link one" in listed["files"][0]["name"], listed["files"][:1]))
+
+        # A on air, B queued; the voice track put after A while A plays
+        call("POST", "/queue", {"files": [str(work / "a.wav"), str(work / "b.wav")]})
+        call("POST", "/play")
+        time.sleep(1.0)
+        a_id = call("GET", "/status")[1]["now_playing"]["id"]
+        # B is scheduled by now (A's decoder reached its end at once): it has to be taken back
+        code, answer = call("POST", "/queue", {"files": [track["file"]], "after": a_id, "voice_track": {"overlap_before": 2, "overlap_after": 0.5}})
+        status = call("GET", "/status")[1]
+        queue = [q["title"] for q in call("GET", "/queue")[1]]
+        results.append(check("a voice track is put after the song on air (it is next, then B)", code == 200 and (status.get("next") or {}).get("title") == Path(track["file"]).stem
+                             and queue[-1:] == ["b"], (status.get("next"), queue)))
+        time.sleep(6.0)
+        plays = {p["title"]: p for p in call("GET", "/played?limit=5")[1]}
+        vt = plays.get(Path(track["file"]).stem)
+        start = lambda p: datetime.fromisoformat(p["start_time"])  # noqa: E731
+        if vt and "a" in plays and "b" in plays:
+            over = (start(vt) - start(plays["a"])).total_seconds()
+            next_in = (start(plays["b"]) - start(vt)).total_seconds()
+        else:
+            over = next_in = None
+        results.append(check("it starts 2 s before the song ends (5 - 2 = 3.000 s)", over is not None and abs(over - 3.0) < 0.002, over and f"{over:.4f} s"))
+        results.append(check("the next song starts 0.5 s before it ends", next_in is not None and abs(next_in - (exact - 0.5)) < 0.002,
+                             next_in and f"{next_in:.4f} s (voice {exact:.4f} s)"))
+        results.append(check("it is in the play log as a voice track", vt is not None and vt.get("category") == "Voice track", vt))
+        code, answer = call("POST", "/queue", {"files": [str(work / "a.wav")], "after": 999999})
+        results.append(check("after an item that isn't there: 404", code == 404, answer.get("error")))
+
+        call("POST", "/input", {"device": None})
+        code, answer = call("POST", "/voicetracks/record", {"name": "x"})
+        results.append(check("no input: can't record", code == 409, answer.get("error")))
+        results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
+    finally:
+        engine.terminate()
+        engine.wait(5)
+        if "--log" in sys.argv:
+            print((data / "engine.log").read_text(encoding="utf-8"))
+        shutil.rmtree(work, ignore_errors=True)
+    passed = sum(1 for r in results if r)
+    print(f"\n{passed}/{len(results)} passed")
+    sys.exit(0 if passed == len(results) else 1)
+
+
+if __name__ == "__main__":
+    main()
