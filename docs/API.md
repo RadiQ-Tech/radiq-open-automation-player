@@ -20,6 +20,9 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?}]` |
 | `POST /api/volume` | `{"value": 0-100}` | |
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
+| `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display}], scanning, scanned, last_scan, folders}`; `search` matches every word in artist, title, album or path |
+| `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
+| `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
 | `GET /api/devices` | | sound outputs on this PC |
 | `GET /api/probe?file=...` | | `{sample_rate, channels, seconds}` of a file |
 | `POST /api/debug/output-lost` | `{"value": seconds}` | only with `--debug`: the output stops for that long, as if the sound card was unplugged (tests) |
@@ -49,6 +52,16 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 - `category` and `source` are free labels; RadiQ uses `source: "radiq"` for the events it adds.
 - `files` that aren't sound (a presenter's PDF script) or no files make a **screen event**: it is listed
   with its countdown but plays nothing and leaves what is playing alone.
+
+## Library and silence
+
+- The library (`library.json`) holds the audio files in `music_folders` with their tags (title,
+  artist, album; MP3 ID3, FLAC, OGG, M4A) and length. It is scanned at start and when asked. The queue
+  and the play log show a library file as "Artist - Title". (WAV tags aren't read: Symphonia 0.6 drops
+  them.)
+- `trim_silence` (config.json, default true): the silence at the start and the end of every file is
+  skipped (quieter than `silence_db`, default -45 dBFS), so songs, ads and breaks follow tightly. A
+  play's `start_time` is its first audible sample; the next song starts from the last audible one.
 
 ## Running unattended
 

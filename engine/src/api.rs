@@ -32,7 +32,7 @@ pub fn serve(engine: Arc<Engine>, listen: &str, debug: bool) -> Result<Vec<std::
     Ok(threads)
 }
 
-fn handle(engine: &Engine, mut request: tiny_http::Request, debug: bool) {
+fn handle(engine: &Arc<Engine>, mut request: tiny_http::Request, debug: bool) {
     let password = engine.config.lock().ok().and_then(|c| c.password.clone()).filter(|p| !p.is_empty());
     let given = request.headers().iter().find(|h| h.field.equiv("X-RadiQ-Key")).map(|h| h.value.as_str().to_string());
     let result = if password.is_some() && given != password {
@@ -73,11 +73,16 @@ struct AddFiles {
 }
 
 #[derive(Deserialize)]
+struct Folders {
+    folders: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Number {
     value: f64,
 }
 
-fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str, debug: bool) -> ApiResult {
+fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &str, debug: bool) -> ApiResult {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
         (Method::Get, ["api", "status"]) => Ok(engine.status()),
@@ -118,6 +123,17 @@ fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str, 
         // the engine stops answering (its state stays locked), as if it hung
         (Method::Post, ["api", "debug", "hang"]) if debug => engine.hang(),
         (Method::Post, ["api", "debug", "panic"]) if debug => panic!("asked through POST /api/debug/panic"),
+        (Method::Get, ["api", "library"]) => {
+            let search = query_value(query, "search").map(url_decode).unwrap_or_default();
+            let offset = query_value(query, "offset").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let limit = query_value(query, "limit").and_then(|v| v.parse().ok()).unwrap_or(200);
+            let mut answer = engine.library.search(&search, offset, limit);
+            answer["folders"] = engine.library_folders();
+            Ok(answer)
+        }
+        (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
+        (Method::Get, ["api", "library", "folders"]) => Ok(engine.library_folders()),
+        (Method::Post, ["api", "library", "folders"]) => engine.set_library_folders(parse::<Folders>(body)?.folders),
         _ => Err((404, format!("no {} {}", method, path))),
     }
 }

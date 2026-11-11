@@ -45,6 +45,34 @@ def tone(path, seconds, rate=44100, channels=2, freq=440.0):
         w.writeframes(bytes(frames))
 
 
+def padded(path, before, seconds, after, rate=48000, freq=500.0):
+    # silence, a tone, silence
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        quiet = bytes(4)  # one silent stereo frame
+        frames = bytearray(quiet * int(before * rate))
+        for i in range(int(seconds * rate)):
+            frames += struct.pack("<h", int(8000 * math.cos(2 * math.pi * freq * i / rate))) * 2
+        frames += quiet * int(after * rate)
+        w.writeframes(bytes(frames))
+
+
+def tagged_mp3(path, title, artist, seconds=1.0):
+    # an MP3 of silent frames (MPEG-1 Layer III, 128 kbit/s, 44.1 kHz) with an ID3v2.3 title and artist.
+    # (Symphonia 0.6 drops WAV INFO tags, so MP3, the usual radio format, is what is tested.)
+    def frame(key, text):
+        data = b"\x00" + text.encode("latin-1")
+        return key + struct.pack(">I", len(data)) + b"\x00\x00" + data
+    body = frame(b"TIT2", title) + frame(b"TPE1", artist)
+    size = len(body)
+    syncsafe = bytes([(size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F])
+    header = bytes([0xFF, 0xFB, 0x90, 0x64])  # 128 kbit/s, 44.1 kHz, no padding, joint stereo
+    mpeg = (header + bytes(417 - 4)) * int(seconds * 44100 / 1152)
+    Path(path).write_bytes(b"ID3\x03\x00\x00" + syncsafe + body + mpeg)
+
+
 def call(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
@@ -74,6 +102,12 @@ def main():
     tone(media / "long.wav", 20.0, freq=330)
     tone(media / "ad.wav", 2.0, freq=880)
     tone(media / "soft.wav", 1.0, freq=990)
+    padded(media / "padded.wav", 1.5, 2.0, 2.0)
+    music = work / "music"
+    (music / "Bongo").mkdir(parents=True)
+    tagged_mp3(music / "Bongo" / "track01.mp3", "Kamwambie", "Diamond")
+    tone(music / "plain song.wav", 1.5, freq=350)
+    (music / "notes.txt").write_text("not audio")
     (work / "data").mkdir()
     (work / "data" / "config.json").write_text(json.dumps({"volume": VOLUME}), encoding="utf-8")
     engine = subprocess.Popen([str(EXE), "--device", DEVICE, "--data-dir", str(work / "data"), "--listen", f"127.0.0.1:{PORT}", "--debug"],
@@ -202,7 +236,42 @@ def main():
         results.append(check("the last event plays when the card is back", late is not None and 3.0 <= late < 3.4 and now_on == "ad",
                              f"{late:.2f} s after the loss, on air: {now_on}" if late is not None else now_on))
 
-        # 8. stop, the log on disk, underruns
+        # 8. silence at the start and end of a file is skipped: 1.5 s + 2 s of sound + 2 s, crossfade 1 s
+        call("POST", "/stop")
+        call("POST", "/queue/clear")
+        time.sleep(0.5)
+        call("POST", "/queue", {"files": [str(media / "padded.wav"), str(media / "c.wav")]})
+        call("POST", "/play")
+        time.sleep(3.5)
+        plays = {p["title"]: when(p["start_time"]) for p in call("GET", "/played?limit=3")}
+        gap = (plays["c"] - plays["padded"]).total_seconds() if "c" in plays and "padded" in plays else None
+        results.append(check("silence trimmed: the next song starts 1.000 s after (2 s of sound - 1 s)", gap is not None and abs(gap - 1.0) < 0.002,
+                             f"{gap:.4f} s" if gap is not None else list(plays)))
+
+        # 9. the music library: folders scanned with their subfolders, tags read, search, queue titles
+        call("POST", "/library/folders", {"folders": [str(music), str(work / "nowhere")]})
+        for _ in range(40):
+            library = call("GET", "/library")
+            if not library.get("scanning"):
+                break
+            time.sleep(0.25)
+        shown = sorted(t["display"] for t in library.get("tracks", []))
+        results.append(check("the library holds the audio files of the folders", shown == ["Diamond - Kamwambie", "plain song"], shown))
+        tagged = next((t for t in library["tracks"] if t.get("artist")), {})
+        results.append(check("...with tags and length", tagged.get("title") == "Kamwambie" and abs((tagged.get("seconds") or 0) - 1.0) < 0.05, tagged))
+        results.append(check("...and a missing folder reported", library.get("last_scan", {}).get("missing_folders") == [str(work / "nowhere")]))
+        found = call("GET", "/library?search=diamond%20kam")
+        results.append(check("search matches every word", [t["display"] for t in found["tracks"]] == ["Diamond - Kamwambie"], found["total"]))
+        call("POST", "/library/scan", {})
+        time.sleep(0.5)
+        again = call("GET", "/library").get("last_scan", {})
+        results.append(check("a rescan reads only changed files", again.get("new") == 0 and again.get("changed") == 0 and again.get("tracks") == 2, again))
+        call("POST", "/queue", {"files": [tagged.get("path", "")]})
+        titles = [q["title"] for q in call("GET", "/queue")]
+        results.append(check("the queue shows the tags", "Diamond - Kamwambie" in titles, titles))
+        call("POST", "/queue/clear", {})
+
+        # 10. stop, the log on disk, underruns
         call("POST", "/stop")
         time.sleep(0.6)
         log = (work / "data" / "playlog.jsonl").read_text(encoding="utf-8").splitlines()

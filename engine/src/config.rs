@@ -37,6 +37,19 @@ pub struct Config {
     /// After a restart (a crash, a power cut, the PC starting), play on if it was playing.
     #[serde(default = "yes")]
     pub resume_on_start: bool,
+    /// Drop the silence at the start and end of every file, so songs, ads and breaks follow tightly.
+    #[serde(default = "yes")]
+    pub trim_silence: bool,
+    /// Quieter than this (dBFS) is silence.
+    #[serde(default = "default_silence_db")]
+    pub silence_db: f64,
+    /// The music library's folders (scanned with their subfolders).
+    #[serde(default)]
+    pub music_folders: Vec<String>,
+}
+
+fn default_silence_db() -> f64 {
+    -45.0
 }
 
 fn yes() -> bool {
@@ -45,7 +58,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new() }
     }
 }
 

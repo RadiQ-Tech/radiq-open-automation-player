@@ -37,8 +37,9 @@ pub fn title_of(path: &str) -> String {
 }
 
 /// Starts decoding `path` for an engine running at `out_rate`. Returns the deck and the ring the
-/// mixer reads, once the file has opened (or why it couldn't).
-pub fn open(id: u64, path: &str, out_rate: u32) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
+/// mixer reads, once the file has opened (or why it couldn't). With `silence` (a level, 0-1), the
+/// silence at the start is dropped and the deck ends at its last sound louder than that.
+pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
     let shared = Arc::new(DeckShared::new(id, path, &title_of(path)));
     let (producer, consumer) = rtrb::RingBuffer::<f32>::new((out_rate * RING_SECONDS) as usize * CHANNELS);
     let (opened_tx, opened_rx) = mpsc::channel::<Result<FileInfo, String>>();
@@ -47,7 +48,7 @@ pub fn open(id: u64, path: &str, out_rate: u32) -> Result<(Arc<DeckShared>, rtrb
     std::thread::Builder::new()
         .name(format!("radiq-deck-{id}"))
         .spawn(move || {
-            decode(&file, out_rate, &deck, producer, opened_tx);
+            decode(&file, out_rate, silence, &deck, producer, opened_tx);
             deck.done.store(true, Ordering::Release);
         })
         .map_err(|e| e.to_string())?;
@@ -79,6 +80,40 @@ pub fn probe(path: &str) -> Result<FileInfo, String> {
     })
 }
 
+/// A file's tags (empty when it has none).
+#[derive(Default, Debug, Clone)]
+pub struct Tags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+}
+
+/// Reads a file's tags and its length in seconds (when the file says), without decoding it.
+pub fn read_tags(path: &str) -> Result<(Tags, Option<f64>), String> {
+    use symphonia::core::meta::StandardTag;
+    let mut format = open_format(path)?;
+    let seconds = format.default_track(TrackType::Audio).and_then(|track| {
+        let rate = track.codec_params.as_ref().and_then(|p| p.audio()).and_then(|a| a.sample_rate)?;
+        track.num_frames.map(|frames| frames as f64 / rate.max(1) as f64)
+    });
+    let mut tags = Tags::default();
+    let mut metadata = format.metadata();
+    metadata.skip_to_latest();
+    if let Some(revision) = metadata.current() {
+        let all = revision.media.tags.iter().chain(revision.per_track.iter().flat_map(|t| t.metadata.tags.iter()));
+        for tag in all {
+            let clean = |text: &str| Some(text.trim().to_string()).filter(|t| !t.is_empty());
+            match &tag.std {
+                Some(StandardTag::TrackTitle(text)) if tags.title.is_none() => tags.title = clean(text),
+                Some(StandardTag::Artist(text)) if tags.artist.is_none() => tags.artist = clean(text),
+                Some(StandardTag::Album(text)) if tags.album.is_none() => tags.album = clean(text),
+                _ => {}
+            }
+        }
+    }
+    Ok((tags, seconds))
+}
+
 fn open_format(path: &str) -> Result<Box<dyn symphonia::core::formats::FormatReader>, String> {
     let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -94,6 +129,7 @@ fn open_format(path: &str) -> Result<Box<dyn symphonia::core::formats::FormatRea
 fn decode(
     path: &str,
     out_rate: u32,
+    silence: Option<f32>,
     deck: &DeckShared,
     mut ring: rtrb::Producer<f32>,
     opened: mpsc::Sender<Result<FileInfo, String>>,
@@ -121,7 +157,7 @@ fn decode(
     let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
     let _ = opened.send(Ok(FileInfo { rate: in_rate, channels, frames }));
 
-    let mut out = Pusher::new(in_rate, out_rate);
+    let mut out = Pusher::new(in_rate, out_rate, silence);
     let mut samples: Vec<f32> = Vec::new();
     loop {
         if deck.stop.load(Ordering::Acquire) {
@@ -166,6 +202,9 @@ fn decode(
         }
     }
     out.flush(&mut ring, deck, true);
+    if out.silence.is_some() {
+        deck.end_frames.store(out.last_loud, Ordering::Release);
+    }
 }
 
 /// Converts the decoded stereo to the engine's rate and pushes it into the ring, waiting for room.
@@ -178,10 +217,17 @@ struct Pusher {
     frames_in: u64,
     frames_out: u64,
     ratio: f64,
+    /// Silence trimming: the level below which it is silence...
+    silence: Option<f32>,
+    /// ...still at the start (silence is dropped)...
+    leading: bool,
+    /// ...frames pushed so far, and the count up to the last audible one.
+    pushed: u64,
+    last_loud: u64,
 }
 
 impl Pusher {
-    fn new(in_rate: u32, out_rate: u32) -> Self {
+    fn new(in_rate: u32, out_rate: u32, silence: Option<f32>) -> Self {
         let ratio = out_rate as f64 / in_rate.max(1) as f64;
         let resampler = if in_rate == out_rate {
             None
@@ -192,15 +238,44 @@ impl Pusher {
             Some(r) => (vec![0.0; r.output_frames_max() * CHANNELS], r.output_delay()),
             None => (Vec::new(), 0),
         };
-        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio }
+        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0 }
+    }
+
+    /// Pushes stereo frames at the engine's rate, dropping the silence at the start and noting the
+    /// last audible frame. False when the deck was stopped.
+    fn emit(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, data: &[f32]) -> bool {
+        let Some(level) = self.silence else { return push(ring, deck, data) };
+        let loud = |frame: &[f32]| frame[0].abs() > level || frame[1].abs() > level;
+        let mut data = data;
+        if self.leading {
+            match data.chunks_exact(CHANNELS).position(|f| loud(f)) {
+                Some(first) => {
+                    self.leading = false;
+                    data = &data[first * CHANNELS..];
+                }
+                None => return true,
+            }
+        }
+        if let Some(last) = data.chunks_exact(CHANNELS).rposition(|f| loud(f)) {
+            self.last_loud = self.pushed + last as u64 + 1;
+        }
+        self.pushed += (data.len() / CHANNELS) as u64;
+        push(ring, deck, data)
     }
 
     /// Pushes what's ready (all of it at the end of the file). False when the deck was stopped.
     fn flush(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, last: bool) -> bool {
-        let Some(resampler) = self.resampler.as_mut() else {
+        if self.resampler.is_none() {
             let data = std::mem::take(&mut self.pending);
-            return push(ring, deck, &data);
-        };
+            return self.emit(ring, deck, &data);
+        }
+        let mut resampler = self.resampler.take().expect("resampler");
+        let ok = self.resample(&mut resampler, ring, deck, last);
+        self.resampler = Some(resampler);
+        ok
+    }
+
+    fn resample(&mut self, resampler: &mut Async<f32>, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, last: bool) -> bool {
         loop {
             let need = resampler.input_frames_next();
             let have = self.pending.len() / CHANNELS;
@@ -242,7 +317,7 @@ impl Pusher {
             }
             if end > start {
                 let chunk = self.out_buf[start * CHANNELS..end * CHANNELS].to_vec();
-                if !push(ring, deck, &chunk) {
+                if !self.emit(ring, deck, &chunk) {
                     return false;
                 }
                 self.frames_out += (end - start) as u64;

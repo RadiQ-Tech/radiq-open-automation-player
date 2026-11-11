@@ -54,13 +54,22 @@ air, or with headphones, before a station uses it.
   the engine, which goes on after the window closes.
 - `tools/service_test.py`: 12 checks.
 
+## Library and silence trimming (0.3.0, 2026-11-11)
+
+- Music folders scanned in the background (subfolders too) into `library.json`: tags and lengths,
+  unchanged files skipped on a rescan (250 files of D:\music and the ads folder in 2.6 s, rescan 0 s).
+- Search by every word; the window's Library tab (search, add to queue, play next, music folders,
+  rescan). Queue and play log titles from the tags.
+- Silence at the start and end of every file is trimmed while it is decoded (no analysis beforehand),
+  for music and RadiQ's ads alike.
+- Not done: manual cue in/out points per song, and a mix point earlier than the end (start the next
+  song during a long fade-out); these fit with the music scheduling step.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. **Library**: music folders, tags (title/artist) and lengths, search; cue in/out and automatic
-   silence trimming at the start and end of songs.
-3. **Loudness**: EBU R128 analysis per file, played at the same level.
-4. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
-5. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
+2. **Loudness**: EBU R128 analysis per file, played at the same level.
+3. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
+4. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
    silence detection and alerts.
-6. Builds for macOS and Linux (CI).
+5. Builds for macOS and Linux (CI).

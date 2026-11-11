@@ -120,6 +120,41 @@ class Api:
         reply.finished.connect(finished)
 
 
+class FoldersDialog(QDialog):
+    """The music library's folders."""
+
+    def __init__(self, folders, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Music folders")
+        self.resize(560, 320)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("The library holds the audio files in these folders and their subfolders."))
+        self.list = QListWidget()
+        self.list.addItems(folders)
+        layout.addWidget(self.list)
+        row = QHBoxLayout()
+        add = QPushButton("Add folder…")
+        add.clicked.connect(self.add)
+        remove = QPushButton("Remove")
+        remove.clicked.connect(lambda: [self.list.takeItem(self.list.row(i)) for i in self.list.selectedItems()])
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch()
+        layout.addLayout(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def add(self):
+        folder = QFileDialog.getExistingDirectory(self, "Add a music folder")
+        if folder:
+            self.list.addItem(os.path.normpath(folder))
+
+    def folders(self):
+        return [self.list.item(i).text() for i in range(self.list.count())]
+
+
 class EventDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -265,6 +300,7 @@ class StudioWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.build_queue(), "Queue")
+        self.tabs.addTab(self.build_library(), "Library")
         self.tabs.addTab(self.build_events(), "Timed events")
         self.tabs.addTab(self.build_played(), "Played")
         layout.addWidget(self.tabs, 1)
@@ -280,6 +316,7 @@ class StudioWindow(QMainWindow):
         layout.addLayout(bottom)
         self.setCentralWidget(root)
         self.show_start_with_windows()
+        self.tabs.currentChanged.connect(lambda _: self.library_tab_shown())
 
     def build_queue(self):
         page = QWidget()
@@ -296,6 +333,48 @@ class StudioWindow(QMainWindow):
             row.addWidget(button)
         row.addStretch()
         layout.addLayout(row)
+        return page
+
+    def build_library(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        top = QHBoxLayout()
+        self.library_search = QLineEdit()
+        self.library_search.setPlaceholderText("Search artist, title, album or file…")
+        self.library_search.setClearButtonEnabled(True)
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(250)
+        self.search_timer.timeout.connect(self.refresh_library)
+        self.library_search.textChanged.connect(lambda _: self.search_timer.start())
+        top.addWidget(self.library_search, 1)
+        self.library_info = QLabel("")
+        self.library_info.setObjectName("muted")
+        top.addWidget(self.library_info)
+        layout.addLayout(top)
+        self.library_table = QTableWidget(0, 4)
+        self.library_table.setHorizontalHeaderLabels(["Artist", "Title", "Length", "File"])
+        header = self.library_table.horizontalHeader()
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.library_table.setColumnWidth(0, 220)
+        self.library_table.setColumnWidth(1, 300)
+        self.library_table.setColumnWidth(2, 70)
+        self.library_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.library_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.library_table.verticalHeader().hide()
+        self.library_table.setAlternatingRowColors(True)
+        self.library_table.doubleClicked.connect(lambda _: self.queue_from_library(False))
+        layout.addWidget(self.library_table)
+        row = QHBoxLayout()
+        for text, slot in (("Add to queue", lambda: self.queue_from_library(False)), ("Play next", lambda: self.queue_from_library(True)),
+                           ("Music folders…", self.edit_folders), ("Rescan", self.rescan_library)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        row.addStretch()
+        layout.addLayout(row)
+        self.library_loaded = False
+        self.library_scanning = False
         return page
 
     def build_events(self):
@@ -422,7 +501,71 @@ class StudioWindow(QMainWindow):
             problems.append(f"{status['underruns']} frames played late")
         self.footer.setText("   ".join(problems) or f"Output: {status.get('output')}  ·  {status.get('sample_rate')} Hz  ·  engine {status.get('version')}")
 
+    def library_tab_shown(self):
+        if self.tabs.currentIndex() == 1 and not self.library_loaded:
+            self.refresh_library()
+
+    def refresh_library(self):
+        search = self.library_search.text().strip()
+        path = "/library?limit=2000" + (f"&search={QUrl.toPercentEncoding(search).data().decode()}" if search else "")
+        self.api.call("GET", path, done=self.show_library)
+
+    def show_library(self, library, error):
+        if error or not library:
+            if error:
+                self.library_info.setText(f"⚠ {error}")
+            return
+        self.library_loaded = True
+        self.library_scanning = library.get("scanning", False)
+        tracks = library.get("tracks", [])
+        self.library_table.setRowCount(len(tracks))
+        for row, track in enumerate(tracks):
+            artist = track.get("artist") or ""
+            title = track.get("title") or (track["display"] if not artist else "")
+            seconds = track.get("seconds")
+            cells = [artist, title, clock_text(seconds) if seconds else "", track["path"]]
+            for column, text in enumerate(cells):
+                cell = QTableWidgetItem(text)
+                if column == 0:
+                    cell.setData(Qt.ItemDataRole.UserRole, track["path"])
+                self.library_table.setItem(row, column, cell)
+        shown = f"{library['total']} of {library['count']}" if library["total"] != library["count"] else f"{library['count']}"
+        text = f"{shown} tracks" + (f"  ·  scanning… {library.get('scanned', 0)} files" if self.library_scanning else "")
+        if not library.get("folders"):
+            text = "No music folders yet: add them with Music folders…"
+        missing = (library.get("last_scan") or {}).get("missing_folders") or []
+        if missing:
+            text += "  ·  ⚠ not found: " + ", ".join(missing)
+        if library["total"] > len(tracks):
+            text += f"  ·  first {len(tracks)} shown, search to narrow"
+        self.library_info.setText(text)
+
+    def selected_library_files(self):
+        rows = sorted({index.row() for index in self.library_table.selectedIndexes()})
+        return [self.library_table.item(row, 0).data(Qt.ItemDataRole.UserRole) for row in rows]
+
+    def queue_from_library(self, next_up):
+        files = self.selected_library_files()
+        if files:
+            self.api.call("POST", "/queue", {"files": files, "next": next_up}, self.after)
+            self.footer.setText(f"{len(files)} added {'to play next' if next_up else 'to the queue'}")
+
+    def edit_folders(self):
+        def got(folders, error):
+            if error:
+                QMessageBox.warning(self, "Music folders", error)
+                return
+            dialog = FoldersDialog(folders or [], self)
+            if dialog.exec():
+                self.api.call("POST", "/library/folders", {"folders": dialog.folders()}, lambda *_: self.refresh_library())
+        self.api.call("GET", "/library/folders", done=got)
+
+    def rescan_library(self):
+        self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
+
     def refresh_lists(self):
+        if self.library_scanning:
+            self.refresh_library()
         self.api.call("GET", "/queue", done=self.show_queue)
         self.api.call("GET", "/events", done=self.show_events)
         self.api.call("GET", "/played?limit=200", done=self.show_played)

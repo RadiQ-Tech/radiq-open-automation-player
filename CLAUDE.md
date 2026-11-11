@@ -36,7 +36,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `cd engine && cargo test` - schedule rules and playlists.
 - `python tools/e2e_test.py [--log]` - runs the release engine with `--device null` on port 9399 and a
   temp data folder: crossfade gaps exact, hard event within 2 ms (it is 0 ms), soft event, missing file,
-  play log, no underruns, events close together, sound card lost and back (`--debug`). 26 checks.
+  play log, no underruns, events close together, sound card lost and back (`--debug`), silence
+  trimming, the library (a generated ID3-tagged MP3). 33 checks.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
@@ -53,6 +54,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Time is frames played. Anything that must happen at a moment is sent as "at frame N", computed from
   the wall clock with `Engine::frame_of`; the play log converts back with `time_of`. The output's reported
   latency is included, so a frame's time is when it reaches the card's output.
+- Silence trimming happens in the decoder (`Pusher::emit`): leading silence is never pushed, and
+  `DeckShared::end_frames` (the last audible frame) stops the mixer and gives `final_length`.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.
