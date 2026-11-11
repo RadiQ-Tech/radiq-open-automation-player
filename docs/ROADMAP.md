@@ -86,9 +86,17 @@ air, or with headphones, before a station uses it.
 - Not done: timing the hour (filling exactly to the top of the hour or to RadiQ's next event),
   per-song rules (no-repeat for jingles/ads, rotation weights), tempo/mood rules.
 
+## Jingle buttons (0.6.0, 2026-11-11)
+
+- 24 buttons in the window (48 in the API), F1-F12 for the first 12; each plays at once over the
+  music, which dips (`duck_db`, -8 dB by default) while it plays; click again to stop. Colors, names.
+- The mixer sums music and jingles apart and dips the music itself (no lock, no command per song).
+- An output level meter (`level_db` in the status; in the window beside the volume), also used by
+  the jingle test to measure the dip.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
-   silence detection and alerts.
+2. Silence detection and alerts (the output level meter is there), mic/line input, voice tracking,
+   streaming (Icecast/Shoutcast).
 3. Builds for macOS and Linux (CI).

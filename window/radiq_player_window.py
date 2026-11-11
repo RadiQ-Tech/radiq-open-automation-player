@@ -1,5 +1,5 @@
-"""RadiQ Player studio window: what's on air, the queue, the library, music scheduling, timed events
-and the play log.
+"""RadiQ Player studio window: what's on air, the queue, the library, music scheduling, jingle
+buttons, timed events and the play log.
 
 It only talks to the engine's local API; the audio never depends on this window, so closing it (or
 a crash) doesn't stop the music.
@@ -19,8 +19,9 @@ from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+from PyQt6.QtGui import QColor, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
+                             QGridLayout, QMenu,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
                              QPushButton, QSlider, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit,
@@ -82,6 +83,8 @@ QLabel#title { font-size: 20pt; font-weight: 600; }
 QLabel#clock { font-size: 22pt; font-weight: 300; color: #9aa3b2; }
 QLabel#muted { color: #8b93a1; }
 QLabel#badge { background: #232831; border-radius: 9px; padding: 2px 10px; }
+QProgressBar#meter { height: 6px; }
+QProgressBar#meter::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #22c55e, stop:0.8 #eab308, stop:1 #ef4444); }
 """
 
 
@@ -276,6 +279,7 @@ class StudioWindow(QMainWindow):
         self.lists_timer.start(2000)
         self.refresh_status()
         self.refresh_lists()
+        self.load_carts()
 
     # --- layout ---
 
@@ -349,12 +353,21 @@ class StudioWindow(QMainWindow):
         self.volume.setFixedWidth(140)
         self.volume.sliderReleased.connect(lambda: self.api.call("POST", "/volume", {"value": self.volume.value()}, self.after))
         controls.addWidget(self.volume)
+        controls.addSpacing(12)
+        self.meter = QProgressBar()
+        self.meter.setObjectName("meter")
+        self.meter.setRange(0, 600)  # -60 to 0 dBFS, in tenths
+        self.meter.setTextVisible(False)
+        self.meter.setFixedSize(110, 8)
+        self.meter.setToolTip("Output level")
+        controls.addWidget(self.meter)
         layout.addLayout(controls)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.build_queue(), "Queue")
         self.tabs.addTab(self.build_library(), "Library")
         self.tabs.addTab(self.build_music(), "Music")
+        self.tabs.addTab(self.build_carts(), "Jingles")
         self.tabs.addTab(self.build_events(), "Timed events")
         self.tabs.addTab(self.build_played(), "Played")
         layout.addWidget(self.tabs, 1)
@@ -372,6 +385,8 @@ class StudioWindow(QMainWindow):
         self.show_start_with_windows()
         self.tabs.currentChanged.connect(lambda _: self.library_tab_shown())
         self.tabs.currentChanged.connect(lambda index: index == 2 and self.load_music())
+        for n in range(1, 13):
+            QShortcut(QKeySequence(f"F{n}"), self, activated=lambda n=n: self.press_cart(n))
 
     def build_queue(self):
         page = QWidget()
@@ -542,6 +557,45 @@ class StudioWindow(QMainWindow):
         self.music = {}
         return page
 
+    def build_carts(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        top = QHBoxLayout()
+        hint = QLabel("Click to play, click again to stop  ·  right-click to set a button  ·  F1-F12 play buttons 1-12")
+        hint.setObjectName("muted")
+        top.addWidget(hint)
+        top.addStretch()
+        top.addWidget(QLabel("Music dips by"))
+        self.duck = QSpinBox()
+        self.duck.setRange(0, 40)
+        self.duck.setSuffix(" dB")
+        self.duck.setMinimumWidth(100)
+        self.duck.setToolTip("How much quieter the music gets while a jingle plays (0 = not at all)")
+        self.duck.editingFinished.connect(self.save_carts)
+        top.addWidget(self.duck)
+        stop = QPushButton("■  Stop all")
+        stop.setObjectName("stop")
+        stop.clicked.connect(lambda: self.api.call("POST", "/carts/stop", {}, lambda *_: self.load_carts()))
+        top.addWidget(stop)
+        layout.addLayout(top)
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self.cart_buttons = {}
+        for n in range(1, 25):
+            button = QPushButton()
+            button.setMinimumHeight(74)
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            button.customContextMenuRequested.connect(lambda _, n=n: self.cart_menu(n))
+            button.clicked.connect(lambda _, n=n: self.press_cart(n))
+            grid.addWidget(button, (n - 1) // 6, (n - 1) % 6)
+            self.cart_buttons[n] = button
+        layout.addLayout(grid)
+        layout.addStretch()
+        self.carts = {}
+        self.carts_playing = []
+        self.draw_carts({})
+        return page
+
     def build_events(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -632,6 +686,12 @@ class StudioWindow(QMainWindow):
                 self.start_engine()
             return
         self.status = status
+        level = max(status.get("level_db") or [-100])
+        self.meter.setValue(int(max(0, min(600, (level + 60) * 10))))
+        playing = status.get("carts_playing") or []
+        if playing or self.carts_playing:
+            self.load_carts()
+        self.carts_playing = playing
         state = status.get("state", "")
         self.state.setText(state.upper())
         self.state.setStyleSheet({"playing": "background:#14532d;", "paused": "background:#78350f;"}.get(state, "background:#232831;"))
@@ -727,6 +787,98 @@ class StudioWindow(QMainWindow):
 
     def rescan_library(self):
         self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
+
+    # --- jingle buttons ---
+
+    def load_carts(self):
+        self.api.call("GET", "/carts", done=self.show_carts)
+
+    def show_carts(self, answer, error):
+        if error or not answer:
+            return
+        self.carts = {c["button"]: c for c in answer.get("carts", [])}
+        if not self.duck.hasFocus():
+            self.duck.setValue(int(round(-answer.get("duck_db", -8))))
+        self.draw_carts(self.carts)
+
+    def draw_carts(self, carts):
+        for n, button in self.cart_buttons.items():
+            cart = carts.get(n)
+            if not cart:
+                button.setText(f"{n}\n(empty)")
+                button.setToolTip("Right-click or click to choose a file")
+                button.setStyleSheet("color: #5b6270; border-style: dashed;")
+                continue
+            name = cart.get("name") or Path(cart["file"]).stem
+            key = f"F{n}  " if n <= 12 else ""
+            text = f"{key}{name}"
+            color = cart.get("color") or "#232831"
+            if cart.get("playing"):
+                text += f"\n▶ {clock_text(cart.get('remaining') or 0)}"
+                style = f"background: {color}; border: 3px solid #22c55e; font-weight: bold;"
+            else:
+                style = f"background: {color};"
+            button.setText(text)
+            button.setToolTip(cart["file"])
+            button.setStyleSheet(style)
+
+    def press_cart(self, n):
+        cart = self.carts.get(n)
+        if not cart:
+            self.choose_cart_file(n)
+        elif cart.get("playing"):
+            self.api.call("POST", f"/carts/{n}/stop", {}, lambda *_: self.load_carts())
+        else:
+            self.api.call("POST", f"/carts/{n}/play", {}, self.cart_pressed)
+
+    def cart_pressed(self, _answer, error):
+        if error:
+            self.footer.setText(f"⚠ {error}")
+        self.load_carts()
+
+    def cart_menu(self, n):
+        menu = QMenu(self)
+        menu.addAction("Choose file…", lambda: self.choose_cart_file(n))
+        if n in self.carts:
+            menu.addAction("Rename…", lambda: self.rename_cart(n))
+            menu.addAction("Color…", lambda: self.color_cart(n))
+            menu.addSeparator()
+            menu.addAction("Clear", lambda: self.clear_cart(n))
+        menu.exec(self.cart_buttons[n].mapToGlobal(self.cart_buttons[n].rect().center()))
+
+    def choose_cart_file(self, n):
+        path, _ = QFileDialog.getOpenFileName(self, f"Jingle for button {n}", "", AUDIO_FILTER)
+        if path:
+            old = self.carts.get(n, {})
+            self.carts[n] = {"button": n, "name": old.get("name") or Path(path).stem, "file": os.path.normpath(path), "color": old.get("color")}
+            self.save_carts()
+
+    def rename_cart(self, n):
+        name, ok = QInputDialog.getText(self, "Rename", f"Name of button {n}:", text=self.carts[n].get("name", ""))
+        if ok:
+            self.carts[n]["name"] = name.strip()
+            self.save_carts()
+
+    def color_cart(self, n):
+        color = QColorDialog.getColor(QColor(self.carts[n].get("color") or "#232831"), self, "Button color")
+        if color.isValid():
+            self.carts[n]["color"] = color.name()
+            self.save_carts()
+
+    def clear_cart(self, n):
+        self.carts.pop(n, None)
+        self.save_carts()
+
+    def save_carts(self):
+        carts = [{k: c[k] for k in ("button", "name", "file", "color") if c.get(k) is not None} for c in sorted(self.carts.values(), key=lambda c: c["button"])]
+        self.api.call("POST", "/carts", {"duck_db": -self.duck.value(), "carts": carts}, self.carts_saved)
+
+    def carts_saved(self, answer, error):
+        if error:
+            QMessageBox.warning(self, "Jingle buttons", error)
+            self.load_carts()
+            return
+        self.show_carts(answer, None)
 
     # --- music scheduling ---
 

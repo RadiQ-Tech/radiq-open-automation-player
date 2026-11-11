@@ -145,6 +145,11 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(answer)
         }
         (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
+        (Method::Get, ["api", "carts"]) => Ok(engine.carts()),
+        (Method::Post, ["api", "carts"]) => engine.set_carts(parse(body)?),
+        (Method::Post, ["api", "carts", "stop"]) => engine.stop_cart(None),
+        (Method::Post, ["api", "carts", button, "play"]) => engine.play_cart(id_of(button)? as u32),
+        (Method::Post, ["api", "carts", button, "stop"]) => engine.stop_cart(Some(id_of(button)? as u32)),
         (Method::Get, ["api", "music"]) => Ok(engine.music()),
         (Method::Post, ["api", "music"]) => engine.set_music(parse(body)?),
         (Method::Post, ["api", "music", "enabled"]) => engine.set_music_enabled(parse::<Toggle>(body)?.value),

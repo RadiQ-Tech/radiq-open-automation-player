@@ -5,7 +5,7 @@
 //! out) and gets notes back (this deck started at frame N, that one ended). Time is counted in
 //! frames played, so a deck asked to start at frame N starts exactly there.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -91,9 +91,19 @@ pub struct Clock {
     /// ...and when (nanoseconds after `epoch`) that frame reaches the speakers.
     anchor_nanos: AtomicU64,
     pub underruns: AtomicU64,
+    /// The output's peak level, left and right (0-1, as f32 bits): it falls back 20 dB a second.
+    level: [AtomicU32; 2],
 }
 
 impl Clock {
+    /// The output's peak level (dBFS, left and right; -100 for silence).
+    pub fn level_db(&self) -> [f64; 2] {
+        self.level.each_ref().map(|l| {
+            let v = f32::from_bits(l.load(Ordering::Relaxed)) as f64;
+            if v > 1e-5 { (20.0 * v.log10() * 10.0).round() / 10.0 } else { -100.0 }
+        })
+    }
+
     pub fn new(rate: u32) -> Self {
         Clock {
             rate,
@@ -101,6 +111,7 @@ impl Clock {
             anchor_frame: AtomicU64::new(0),
             anchor_nanos: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            level: [AtomicU32::new(0), AtomicU32::new(0)],
         }
     }
 
@@ -171,6 +182,8 @@ pub struct Voice {
     skip: u64,
     /// Frames taken from its ring so far (played or skipped).
     taken: u64,
+    /// A jingle button: plays even when paused, and dips the music while it plays.
+    pub cart: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -189,6 +202,8 @@ pub enum Cmd {
     Stop { id: u64 },
     Pause(bool),
     Master(f32),
+    /// The music's level while a jingle button plays (1 = no dip).
+    Duck(f32),
 }
 
 #[allow(dead_code)]
@@ -214,6 +229,7 @@ impl Voice {
             ended: false,
             skip: 0,
             taken: 0,
+            cart: false,
         });
         if fade_in > 0 {
             voice.gain = 0.0;
@@ -247,11 +263,19 @@ pub struct Mixer {
     /// stream's first buffers say they play earlier than they do).
     keep_to: (u64, u64),
     keep_checks: u32,
+    /// The music's level now, and while a jingle plays (it moves between them over DUCK_SECONDS).
+    duck: f32,
+    duck_to: f32,
+    /// The level meter's held peaks.
+    held: [f32; 2],
 }
+
+/// How long the music takes to dip, and to come back, around a jingle.
+const DUCK_SECONDS: f32 = 0.25;
 
 impl Mixer {
     pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0 }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2] }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -276,6 +300,7 @@ impl Mixer {
             }
             Cmd::Pause(paused) => self.paused = paused,
             Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
+            Cmd::Duck(level) => self.duck_to = level.clamp(0.0, 1.0),
         }
     }
 
@@ -349,12 +374,22 @@ impl Mixer {
             }
         }
         let frames = out.len() / out_channels.max(1);
+        let duck_step = 1.0 / (DUCK_SECONDS * self.shared.rate as f32);
+        let mut peak = [0.0f32; 2];
         for f in 0..frames {
             let now = self.clock;
             let (mut left, mut right) = (0.0f32, 0.0f32);
-            if !self.paused {
+            let (mut cart_left, mut cart_right) = (0.0f32, 0.0f32);
+            let carting = self.voices.iter().any(|v| v.cart && !v.ended && now >= v.at);
+            let target = if carting { self.duck_to } else { 1.0 };
+            if self.duck < target {
+                self.duck = (self.duck + duck_step).min(target);
+            } else if self.duck > target {
+                self.duck = (self.duck - duck_step).max(target);
+            }
+            {
                 for voice in self.voices.iter_mut() {
-                    if voice.ended || now < voice.at {
+                    if voice.ended || now < voice.at || (self.paused && !voice.cart) {
                         continue;
                     }
                     if !voice.started {
@@ -384,8 +419,13 @@ impl Mixer {
                             voice.ramp_left -= 1;
                         }
                         voice.taken += 1;
-                        left += l * voice.gain;
-                        right += r * voice.gain;
+                        if voice.cart {
+                            cart_left += l * voice.gain;
+                            cart_right += r * voice.gain;
+                        } else {
+                            left += l * voice.gain;
+                            right += r * voice.gain;
+                        }
                         voice.shared.consumed.fetch_add(1, Ordering::Relaxed);
                     } else if voice.shared.done.load(Ordering::Acquire) && voice.ring.slots() < CHANNELS {
                         voice.ended = true; // played to the end
@@ -398,8 +438,10 @@ impl Mixer {
                     }
                 }
             }
-            left = (left * self.master).clamp(-1.0, 1.0);
-            right = (right * self.master).clamp(-1.0, 1.0);
+            left = ((left * self.duck + cart_left) * self.master).clamp(-1.0, 1.0);
+            right = ((right * self.duck + cart_right) * self.master).clamp(-1.0, 1.0);
+            peak[0] = peak[0].max(left.abs());
+            peak[1] = peak[1].max(right.abs());
             let frame = &mut out[f * out_channels..(f + 1) * out_channels];
             match out_channels {
                 1 => frame[0] = 0.5 * (left + right),
@@ -412,6 +454,12 @@ impl Mixer {
                 }
             }
             self.clock += 1;
+        }
+        // the level meter: the peak, or the held one falling 20 dB a second
+        let fall = 0.1f32.powf(frames as f32 / self.shared.rate as f32);
+        for ch in 0..2 {
+            self.held[ch] = peak[ch].max(self.held[ch] * fall);
+            self.shared.level[ch].store(self.held[ch].to_bits(), Ordering::Relaxed);
         }
         // hand finished decks back to the control thread
         let mut i = 0;
