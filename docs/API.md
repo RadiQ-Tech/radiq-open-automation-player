@@ -1,0 +1,53 @@
+# RadiQ Player engine API
+
+The engine listens on `http://127.0.0.1:9310` (this PC only; set `listen` in `config.json` to change it).
+Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. When `password` is set in
+`config.json`, send it in the `X-RadiQ-Key` header.
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /api/status` | | engine state, what's on air (`now_playing`: title, file, started, position, duration, remaining, event), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `sample_rate`, `underruns`, `last_error` |
+| `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
+| `GET /api/queue` | | `[{id, file, title, event_id?, event_name?}]` |
+| `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first |
+| `DELETE /api/queue/{id}` | | `{"removed": id}` |
+| `POST /api/queue/clear` | `{}` | |
+| `GET /api/events` | | `[event]` |
+| `POST /api/events` | event (below) | `{"id": n}` |
+| `DELETE /api/events/{id}` | | `{"deleted": id}` |
+| `POST /api/events/{id}/run` | `{}` | runs it now, as a hard start |
+| `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?}]` |
+| `POST /api/volume` | `{"value": 0-100}` | |
+| `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
+| `GET /api/devices` | | sound outputs on this PC |
+| `GET /api/probe?file=...` | | `{sample_rate, channels, seconds}` of a file |
+
+## Event
+
+```json
+{
+  "name": "Mon_09_30 Ads Block",
+  "time": "09:30:00",
+  "days": [1],
+  "start_date": "2026-11-16",
+  "end_date": "2026-11-17",
+  "files": ["C:\\RadiQ\\files\\playlists\\Mon_09_30.m3u"],
+  "hard": true,
+  "enabled": true,
+  "category": "jingle",
+  "source": "radiq"
+}
+```
+
+- `time`: local time, `HH:MM` or `HH:MM:SS`.
+- `days`: 1 = Monday ... 7 = Sunday; empty = every day. `start_date` / `end_date` (optional) limit it.
+- `hard: true` starts exactly on time, fading out what is playing so it is silent at that moment.
+  `hard: false` plays after the current song.
+- `category` and `source` are free labels; RadiQ uses `source: "radiq"` for the events it adds.
+
+## Timing
+
+- `start_time` in the play log is when the first sample reached the sound card's output, to the
+  millisecond (the engine counts frames played and the card's reported latency).
+- An event whose time passed less than 5 s ago (e.g. the engine was starting) still runs; older ones wait
+  for their next day.

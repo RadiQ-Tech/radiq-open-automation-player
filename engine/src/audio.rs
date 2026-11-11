@@ -1,0 +1,462 @@
+//! The audio side: the mixer that runs on the sound card's own thread, and the output it feeds.
+//!
+//! Nothing here waits, locks or allocates while audio plays. The control thread talks to the
+//! mixer through lock-free queues: it sends commands (start this deck at frame N, fade that one
+//! out) and gets notes back (this deck started at frame N, that one ended). Time is counted in
+//! frames played, so a deck asked to start at frame N starts exactly there.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample};
+
+/// The engine mixes in stereo; decks are converted to it.
+pub const CHANNELS: usize = 2;
+/// The most decks that can play or wait at once (a crossfade needs two, a hard event a third).
+pub const MAX_VOICES: usize = 16;
+
+/// What the control thread and a deck's decoder know about one playing file.
+#[allow(dead_code)]
+pub struct DeckShared {
+    pub id: u64,
+    pub path: String,
+    pub title: String,
+    /// Frames pushed into the deck's ring by its decoder (at the engine's rate).
+    pub pushed: AtomicU64,
+    /// The decoder reached the end of the file (or failed): `pushed` is final.
+    pub done: AtomicBool,
+    pub failed: AtomicBool,
+    /// Asks the decoder to stop early.
+    pub stop: AtomicBool,
+    /// Frames the mixer has played from this deck.
+    pub consumed: AtomicU64,
+    /// The engine frame its first sample played at; u64::MAX until it starts.
+    pub start_frame: AtomicU64,
+    /// The mixer is done with it (played out, faded out or stopped).
+    pub finished: AtomicBool,
+    /// Length in engine frames, when the file says so (before it is fully decoded).
+    pub length_hint: AtomicU64,
+    /// Frames the mixer wanted from this deck but its decoder had not ready yet.
+    pub underruns: AtomicU64,
+}
+
+impl DeckShared {
+    pub fn new(id: u64, path: &str, title: &str) -> Self {
+        DeckShared {
+            id,
+            path: path.to_string(),
+            title: title.to_string(),
+            pushed: AtomicU64::new(0),
+            done: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            consumed: AtomicU64::new(0),
+            start_frame: AtomicU64::new(u64::MAX),
+            finished: AtomicBool::new(false),
+            length_hint: AtomicU64::new(0),
+            underruns: AtomicU64::new(0),
+        }
+    }
+
+    pub fn started_at(&self) -> Option<u64> {
+        let frame = self.start_frame.load(Ordering::Acquire);
+        (frame != u64::MAX).then_some(frame)
+    }
+
+    /// The deck's full length in frames, once its decoder has finished.
+    pub fn final_length(&self) -> Option<u64> {
+        self.done.load(Ordering::Acquire).then(|| self.pushed.load(Ordering::Acquire))
+    }
+}
+
+/// The engine clock shared with the control thread: which frame plays at which moment.
+pub struct Clock {
+    pub rate: u32,
+    pub epoch: Instant,
+    /// The frame at the start of the last buffer the mixer filled...
+    anchor_frame: AtomicU64,
+    /// ...and when (nanoseconds after `epoch`) that frame reaches the speakers.
+    anchor_nanos: AtomicU64,
+    pub underruns: AtomicU64,
+}
+
+impl Clock {
+    pub fn new(rate: u32) -> Self {
+        Clock {
+            rate,
+            epoch: Instant::now(),
+            anchor_frame: AtomicU64::new(0),
+            anchor_nanos: AtomicU64::new(0),
+            underruns: AtomicU64::new(0),
+        }
+    }
+
+    fn publish(&self, frame: u64, plays_at: Instant) {
+        let nanos = plays_at.saturating_duration_since(self.epoch).as_nanos() as u64;
+        self.anchor_nanos.store(nanos, Ordering::Release);
+        self.anchor_frame.store(frame, Ordering::Release);
+    }
+
+    /// The frame that reaches the speakers at `instant`.
+    pub fn frame_at(&self, instant: Instant) -> u64 {
+        let frame = self.anchor_frame.load(Ordering::Acquire) as i128;
+        let anchor = self.anchor_nanos.load(Ordering::Acquire) as i128;
+        let nanos = instant.saturating_duration_since(self.epoch).as_nanos() as i128;
+        let scaled = (nanos - anchor) * self.rate as i128;
+        let frames = (scaled + scaled.signum() * 500_000_000) / 1_000_000_000; // to the nearest frame
+        (frame + frames).max(0) as u64
+    }
+
+    /// The moment `frame` reaches (or reached) the speakers.
+    pub fn instant_of(&self, frame: u64) -> Instant {
+        let anchor_frame = self.anchor_frame.load(Ordering::Acquire) as i128;
+        let anchor = self.anchor_nanos.load(Ordering::Acquire) as i128;
+        let nanos = anchor + (frame as i128 - anchor_frame) * 1_000_000_000 / self.rate as i128;
+        if nanos >= 0 {
+            self.epoch + Duration::from_nanos(nanos as u64)
+        } else {
+            self.epoch.checked_sub(Duration::from_nanos((-nanos) as u64)).unwrap_or(self.epoch)
+        }
+    }
+
+    pub fn now_frame(&self) -> u64 {
+        self.frame_at(Instant::now())
+    }
+
+    pub fn seconds(&self, frames: u64) -> f64 {
+        frames as f64 / self.rate as f64
+    }
+
+    pub fn frames(&self, seconds: f64) -> u64 {
+        (seconds.max(0.0) * self.rate as f64).round() as u64
+    }
+}
+
+/// A deck as the mixer holds it.
+pub struct Voice {
+    pub shared: Arc<DeckShared>,
+    pub ring: rtrb::Consumer<f32>,
+    at: u64,
+    gain: f32,
+    ramp_step: f32,
+    ramp_left: u32,
+    stop_after_ramp: bool,
+    pending_fade: Option<Fade>,
+    started: bool,
+    ended: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Fade {
+    at: u64,
+    frames: u32,
+    to: f32,
+    stop: bool,
+}
+
+pub enum Cmd {
+    /// Play a deck from engine frame `at` (now, if `at` has passed), fading in over `fade_in`.
+    Start { voice: Box<Voice> },
+    /// From frame `at`, ramp the deck's gain to `to` over `frames`; stop it there if `stop`.
+    Fade { id: u64, at: u64, frames: u32, to: f32, stop: bool },
+    Stop { id: u64 },
+    Pause(bool),
+    Master(f32),
+}
+
+#[allow(dead_code)]
+pub enum Note {
+    Started { id: u64, frame: u64 },
+    Ended { id: u64, frame: u64 },
+    /// A finished deck handed back, so its memory is freed off the audio thread.
+    Release(Box<Voice>),
+}
+
+impl Voice {
+    pub fn new(shared: Arc<DeckShared>, ring: rtrb::Consumer<f32>, at: u64, fade_in: u32) -> Box<Voice> {
+        let mut voice = Box::new(Voice {
+            shared,
+            ring,
+            at,
+            gain: 1.0,
+            ramp_step: 0.0,
+            ramp_left: 0,
+            stop_after_ramp: false,
+            pending_fade: None,
+            started: false,
+            ended: false,
+        });
+        if fade_in > 0 {
+            voice.gain = 0.0;
+            voice.ramp_to(1.0, fade_in);
+        }
+        voice
+    }
+
+    fn ramp_to(&mut self, to: f32, frames: u32) {
+        if frames == 0 {
+            self.gain = to;
+            self.ramp_left = 0;
+        } else {
+            self.ramp_step = (to - self.gain) / frames as f32;
+            self.ramp_left = frames;
+        }
+    }
+}
+
+/// Mixes the decks. Owned by the audio thread.
+pub struct Mixer {
+    cmds: rtrb::Consumer<Cmd>,
+    notes: rtrb::Producer<Note>,
+    voices: Vec<Box<Voice>>,
+    clock: u64,
+    paused: bool,
+    master: f32,
+    shared: Arc<Clock>,
+}
+
+impl Mixer {
+    pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared }
+    }
+
+    fn apply(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Start { voice } => {
+                if self.voices.len() < MAX_VOICES {
+                    self.voices.push(voice);
+                } else {
+                    voice.shared.finished.store(true, Ordering::Release);
+                    let _ = self.notes.push(Note::Release(voice));
+                }
+            }
+            Cmd::Fade { id, at, frames, to, stop } => {
+                if let Some(voice) = self.voices.iter_mut().find(|v| v.shared.id == id) {
+                    voice.pending_fade = Some(Fade { at, frames, to, stop });
+                }
+            }
+            Cmd::Stop { id } => {
+                if let Some(voice) = self.voices.iter_mut().find(|v| v.shared.id == id) {
+                    voice.ended = true;
+                }
+            }
+            Cmd::Pause(paused) => self.paused = paused,
+            Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
+        }
+    }
+
+    /// Fills `out` (interleaved, `out_channels` per frame) and tells the clock that its first
+    /// frame reaches the speakers at `plays_at`.
+    pub fn render(&mut self, out: &mut [f32], out_channels: usize, plays_at: Instant) {
+        while let Ok(cmd) = self.cmds.pop() {
+            self.apply(cmd);
+        }
+        self.shared.publish(self.clock, plays_at);
+        let frames = out.len() / out_channels.max(1);
+        for f in 0..frames {
+            let now = self.clock;
+            let (mut left, mut right) = (0.0f32, 0.0f32);
+            if !self.paused {
+                for voice in self.voices.iter_mut() {
+                    if voice.ended || now < voice.at {
+                        continue;
+                    }
+                    if !voice.started {
+                        voice.started = true;
+                        voice.shared.start_frame.store(now, Ordering::Release);
+                        let _ = self.notes.push(Note::Started { id: voice.shared.id, frame: now });
+                    }
+                    if let Some(fade) = voice.pending_fade {
+                        if now >= fade.at {
+                            voice.pending_fade = None;
+                            voice.stop_after_ramp = fade.stop;
+                            voice.ramp_to(fade.to, fade.frames);
+                        }
+                    }
+                    if voice.ring.slots() >= CHANNELS {
+                        let l = voice.ring.pop().unwrap_or(0.0);
+                        let r = voice.ring.pop().unwrap_or(0.0);
+                        if voice.ramp_left > 0 {
+                            voice.gain += voice.ramp_step;
+                            voice.ramp_left -= 1;
+                        }
+                        left += l * voice.gain;
+                        right += r * voice.gain;
+                        voice.shared.consumed.fetch_add(1, Ordering::Relaxed);
+                    } else if voice.shared.done.load(Ordering::Acquire) && voice.ring.slots() < CHANNELS {
+                        voice.ended = true; // played to the end
+                    } else {
+                        self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                        voice.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if voice.stop_after_ramp && voice.ramp_left == 0 {
+                        voice.ended = true;
+                    }
+                }
+            }
+            left = (left * self.master).clamp(-1.0, 1.0);
+            right = (right * self.master).clamp(-1.0, 1.0);
+            let frame = &mut out[f * out_channels..(f + 1) * out_channels];
+            match out_channels {
+                1 => frame[0] = 0.5 * (left + right),
+                _ => {
+                    frame[0] = left;
+                    frame[1] = right;
+                    for extra in frame.iter_mut().skip(2) {
+                        *extra = 0.0;
+                    }
+                }
+            }
+            self.clock += 1;
+        }
+        // hand finished decks back to the control thread
+        let mut i = 0;
+        while i < self.voices.len() {
+            if self.voices[i].ended {
+                let voice = self.voices.swap_remove(i);
+                voice.shared.stop.store(true, Ordering::Release);
+                voice.shared.finished.store(true, Ordering::Release);
+                let _ = self.notes.push(Note::Ended { id: voice.shared.id, frame: self.clock });
+                let _ = self.notes.push(Note::Release(voice));
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Keeps the sound output running; dropping it stops the audio.
+pub enum Output {
+    Device { _stream: cpal::Stream, name: String },
+    Null { stop: Arc<AtomicBool>, thread: Option<std::thread::JoinHandle<()>> },
+}
+
+impl Output {
+    pub fn name(&self) -> String {
+        match self {
+            Output::Device { name, .. } => name.clone(),
+            Output::Null { .. } => "none (silent clock)".to_string(),
+        }
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        if let Output::Null { stop, thread } = self {
+            stop.store(true, Ordering::Release);
+            if let Some(thread) = thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+}
+
+pub fn list_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let mut names = Vec::new();
+    if let Ok(devices) = host.output_devices() {
+        for device in devices {
+            if let Ok(description) = device.description() {
+                names.push(description.name().to_string());
+            }
+        }
+    }
+    names
+}
+
+/// The sound card to use: one whose name contains `wanted` (any case), or the default.
+pub fn find_device(wanted: Option<&str>) -> Result<(cpal::Device, String), String> {
+    let host = cpal::default_host();
+    if let Some(wanted) = wanted.filter(|w| !w.is_empty()) {
+        let wanted = wanted.to_lowercase();
+        for device in host.output_devices().map_err(|e| e.to_string())? {
+            if let Ok(description) = device.description() {
+                if description.name().to_lowercase().contains(&wanted) {
+                    return Ok((device, description.name().to_string()));
+                }
+            }
+        }
+        return Err(format!("no sound output named like \"{wanted}\""));
+    }
+    let device = host.default_output_device().ok_or("no default sound output")?;
+    let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "default".into());
+    Ok((device, name))
+}
+
+/// The sound card's rate, to build the mixer with before the stream starts.
+pub fn device_rate(device: &cpal::Device) -> Result<u32, String> {
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    Ok(config.sample_rate() as u32)
+}
+
+pub fn start_device(device: cpal::Device, name: String, mixer: Mixer) -> Result<Output, String> {
+    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+    let format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let stream = match format {
+        cpal::SampleFormat::F32 => build::<f32>(&device, &config, mixer)?,
+        cpal::SampleFormat::I16 => build::<i16>(&device, &config, mixer)?,
+        cpal::SampleFormat::I32 => build::<i32>(&device, &config, mixer)?,
+        cpal::SampleFormat::U16 => build::<u16>(&device, &config, mixer)?,
+        cpal::SampleFormat::F64 => build::<f64>(&device, &config, mixer)?,
+        other => return Err(format!("unsupported sample format {other}")),
+    };
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(Output::Device { _stream: stream, name })
+}
+
+fn build<T>(device: &cpal::Device, config: &cpal::StreamConfig, mut mixer: Mixer) -> Result<cpal::Stream, String>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let channels = config.channels as usize;
+    let mut scratch: Vec<f32> = vec![0.0; 16384 * channels];
+    let stream = device
+        .build_output_stream(
+            config.clone(),
+            move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+                let stamp = info.timestamp();
+                let latency = stamp.playback.duration_since(stamp.callback);
+                let plays_at = Instant::now() + latency;
+                if scratch.len() < data.len() {
+                    scratch.resize(data.len(), 0.0); // only if the card asks for a bigger buffer than ever before
+                }
+                let buf = &mut scratch[..data.len()];
+                mixer.render(buf, channels, plays_at);
+                for (out, sample) in data.iter_mut().zip(buf.iter()) {
+                    *out = T::from_sample(*sample);
+                }
+            },
+            |err| eprintln!("audio output: {err}"),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(stream)
+}
+
+/// No sound card: the mixer runs on a timer so the clock, schedule and play log work (tests, servers).
+pub fn start_null(mut mixer: Mixer, rate: u32) -> Output {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let thread = std::thread::Builder::new()
+        .name("radiq-null-output".into())
+        .spawn(move || {
+            let block = (rate / 100) as usize; // 10 ms
+            let mut buf = vec![0.0f32; block * CHANNELS];
+            let start = Instant::now();
+            let mut blocks: u64 = 0;
+            while !stop_flag.load(Ordering::Acquire) {
+                let due = start + Duration::from_millis(10 * blocks);
+                let now = Instant::now();
+                if due > now {
+                    std::thread::sleep(due - now);
+                }
+                mixer.render(&mut buf, CHANNELS, due);
+                blocks += 1;
+            }
+        })
+        .expect("start the silent output");
+    Output::Null { stop, thread: Some(thread) }
+}

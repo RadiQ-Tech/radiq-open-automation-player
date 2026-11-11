@@ -1,0 +1,279 @@
+//! Opening a file: a decoder thread reads it, converts it to stereo at the engine's rate and
+//! keeps the deck's ring buffer filled ahead of the mixer.
+
+use std::fs::File;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
+use rubato::{Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error as SymError;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+
+use crate::audio::{DeckShared, CHANNELS};
+
+/// Seconds of audio decoded ahead of the mixer. A crossfade can't be longer than this (minus a margin):
+/// the next deck is started when the current one's decoder reaches the end of the file.
+pub const RING_SECONDS: u32 = 8;
+const RESAMPLE_CHUNK: usize = 1024;
+
+pub struct FileInfo {
+    pub rate: u32,
+    pub channels: usize,
+    /// Length in the file's own frames, when the file says.
+    pub frames: Option<u64>,
+}
+
+/// The title shown for a file: its name without folder and extension.
+pub fn title_of(path: &str) -> String {
+    Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
+}
+
+/// Starts decoding `path` for an engine running at `out_rate`. Returns the deck and the ring the
+/// mixer reads, once the file has opened (or why it couldn't).
+pub fn open(id: u64, path: &str, out_rate: u32) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
+    let shared = Arc::new(DeckShared::new(id, path, &title_of(path)));
+    let (producer, consumer) = rtrb::RingBuffer::<f32>::new((out_rate * RING_SECONDS) as usize * CHANNELS);
+    let (opened_tx, opened_rx) = mpsc::channel::<Result<FileInfo, String>>();
+    let deck = shared.clone();
+    let file = path.to_string();
+    std::thread::Builder::new()
+        .name(format!("radiq-deck-{id}"))
+        .spawn(move || {
+            decode(&file, out_rate, &deck, producer, opened_tx);
+            deck.done.store(true, Ordering::Release);
+        })
+        .map_err(|e| e.to_string())?;
+    match opened_rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Ok(info)) => {
+            if let Some(frames) = info.frames {
+                let hint = frames as f64 * out_rate as f64 / info.rate.max(1) as f64;
+                shared.length_hint.store(hint.round() as u64, Ordering::Release);
+            }
+            Ok((shared, consumer))
+        }
+        Ok(Err(error)) => Err(error),
+        Err(_) => {
+            shared.stop.store(true, Ordering::Release);
+            Err(format!("{path}: took too long to open"))
+        }
+    }
+}
+
+/// Reads a file's rate, channels and length without playing it.
+pub fn probe(path: &str) -> Result<FileInfo, String> {
+    let format = open_format(path)?;
+    let track = format.default_track(TrackType::Audio).ok_or("no audio in the file")?;
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("no audio in the file")?;
+    Ok(FileInfo {
+        rate: params.sample_rate.unwrap_or(44100),
+        channels: params.channels.as_ref().map(|c| c.count()).unwrap_or(2),
+        frames: track.num_frames,
+    })
+}
+
+fn open_format(path: &str) -> Result<Box<dyn symphonia::core::formats::FormatReader>, String> {
+    let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    symphonia::default::get_probe()
+        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+fn decode(
+    path: &str,
+    out_rate: u32,
+    deck: &DeckShared,
+    mut ring: rtrb::Producer<f32>,
+    opened: mpsc::Sender<Result<FileInfo, String>>,
+) {
+    let fail = |deck: &DeckShared, opened: &mpsc::Sender<Result<FileInfo, String>>, error: String| {
+        deck.failed.store(true, Ordering::Release);
+        let _ = opened.send(Err(error));
+    };
+    let mut format = match open_format(path) {
+        Ok(format) => format,
+        Err(error) => return fail(deck, &opened, error),
+    };
+    let (track_id, params, frames) = match format.default_track(TrackType::Audio) {
+        Some(track) => match track.codec_params.as_ref().and_then(|p| p.audio()) {
+            Some(params) => (track.id, params.clone(), track.num_frames),
+            None => return fail(deck, &opened, format!("{path}: no audio in the file")),
+        },
+        None => return fail(deck, &opened, format!("{path}: no audio in the file")),
+    };
+    let mut decoder = match symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default()) {
+        Ok(decoder) => decoder,
+        Err(error) => return fail(deck, &opened, format!("{path}: {error}")),
+    };
+    let in_rate = params.sample_rate.unwrap_or(out_rate);
+    let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
+    let _ = opened.send(Ok(FileInfo { rate: in_rate, channels, frames }));
+
+    let mut out = Pusher::new(in_rate, out_rate);
+    let mut samples: Vec<f32> = Vec::new();
+    loop {
+        if deck.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            Err(SymError::IoError(_)) => break, // end of a file without a proper end marker
+            Err(SymError::ResetRequired) => break,
+            Err(_) => break,
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(buf) => {
+                let c = buf.num_planes().max(1);
+                samples.resize(buf.samples_interleaved(), 0.0);
+                buf.copy_to_slice_interleaved(&mut samples);
+                // to stereo: a mono file plays on both sides, extra channels are folded in
+                let frames_in = samples.len() / c;
+                for f in 0..frames_in {
+                    let frame = &samples[f * c..(f + 1) * c];
+                    let (l, r) = match c {
+                        1 => (frame[0], frame[0]),
+                        2 => (frame[0], frame[1]),
+                        _ => {
+                            let rest: f32 = frame[2..].iter().sum::<f32>() / (c - 2) as f32 * 0.5;
+                            (frame[0] + rest, frame[1] + rest)
+                        }
+                    };
+                    out.pending.push(l);
+                    out.pending.push(r);
+                }
+                if !out.flush(&mut ring, deck, false) {
+                    return;
+                }
+            }
+            Err(SymError::DecodeError(_)) => continue, // a damaged frame: skip it
+            Err(_) => break,
+        }
+    }
+    out.flush(&mut ring, deck, true);
+}
+
+/// Converts the decoded stereo to the engine's rate and pushes it into the ring, waiting for room.
+struct Pusher {
+    pending: Vec<f32>,
+    resampler: Option<Async<f32>>,
+    out_buf: Vec<f32>,
+    /// Output frames still to drop: the resampler's delay at the start.
+    skip: usize,
+    frames_in: u64,
+    frames_out: u64,
+    ratio: f64,
+}
+
+impl Pusher {
+    fn new(in_rate: u32, out_rate: u32) -> Self {
+        let ratio = out_rate as f64 / in_rate.max(1) as f64;
+        let resampler = if in_rate == out_rate {
+            None
+        } else {
+            Async::<f32>::new_sinc(ratio, 1.0, &SincInterpolationParameters::default(), RESAMPLE_CHUNK, CHANNELS, FixedAsync::Input).ok()
+        };
+        let (out_buf, skip) = match &resampler {
+            Some(r) => (vec![0.0; r.output_frames_max() * CHANNELS], r.output_delay()),
+            None => (Vec::new(), 0),
+        };
+        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio }
+    }
+
+    /// Pushes what's ready (all of it at the end of the file). False when the deck was stopped.
+    fn flush(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, last: bool) -> bool {
+        let Some(resampler) = self.resampler.as_mut() else {
+            let data = std::mem::take(&mut self.pending);
+            return push(ring, deck, &data);
+        };
+        loop {
+            let need = resampler.input_frames_next();
+            let have = self.pending.len() / CHANNELS;
+            if have < need && !last {
+                return true;
+            }
+            let expected = (self.frames_in as f64 * self.ratio).round() as u64;
+            if last && have == 0 && self.frames_out >= expected {
+                return true;
+            }
+            let used = have.min(need);
+            let indexing = (used < need).then(|| Indexing { input_offset: 0, output_offset: 0, partial_len: Some(used), active_channels_mask: None });
+            let mut input = self.pending[..used * CHANNELS].to_vec();
+            if input.is_empty() {
+                input.push(0.0);
+                input.push(0.0);
+            }
+            let in_frames = (input.len() / CHANNELS).max(1);
+            let out_frames_max = self.out_buf.len() / CHANNELS;
+            let result = {
+                let Ok(adapter_in) = InterleavedSlice::new(&input[..], CHANNELS, in_frames) else { return false };
+                let Ok(mut adapter_out) = InterleavedSlice::new_mut(&mut self.out_buf[..], CHANNELS, out_frames_max) else { return false };
+                resampler.process_into_buffer(&adapter_in, &mut adapter_out, indexing.as_ref())
+            };
+            let Ok((_read, written)) = result else { return false };
+            self.pending.drain(..used * CHANNELS);
+            self.frames_in += used as u64;
+            let expected = (self.frames_in as f64 * self.ratio).round() as u64;
+            let mut start = 0;
+            if self.skip > 0 {
+                start = self.skip.min(written);
+                self.skip -= start;
+            }
+            let mut end = written;
+            if last {
+                // don't push the silence the flush adds past the file's real end
+                let room = expected.saturating_sub(self.frames_out) as usize;
+                end = end.min(start + room);
+            }
+            if end > start {
+                let chunk = self.out_buf[start * CHANNELS..end * CHANNELS].to_vec();
+                if !push(ring, deck, &chunk) {
+                    return false;
+                }
+                self.frames_out += (end - start) as u64;
+            }
+            if last && self.pending.is_empty() && self.frames_out >= expected {
+                return true;
+            }
+            if last && written == 0 {
+                return true;
+            }
+        }
+    }
+}
+
+fn push(ring: &mut rtrb::Producer<f32>, deck: &DeckShared, data: &[f32]) -> bool {
+    let mut i = 0;
+    while i < data.len() {
+        if deck.stop.load(Ordering::Acquire) {
+            return false;
+        }
+        let room = ring.slots().min(data.len() - i);
+        if room < CHANNELS {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        let room = room - room % CHANNELS;
+        if let Ok(chunk) = ring.write_chunk_uninit(room) {
+            let written = chunk.fill_from_iter(data[i..i + room].iter().copied());
+            i += written;
+            deck.pushed.fetch_add((written / CHANNELS) as u64, Ordering::Release);
+        }
+    }
+    true
+}

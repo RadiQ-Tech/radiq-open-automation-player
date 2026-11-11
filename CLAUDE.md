@@ -1,0 +1,54 @@
+# RadiQ Player - notes for Claude
+
+A radio automation player for RadiQ stations (see README.md, docs/API.md, docs/ROADMAP.md). Started
+2026-11-11 from a RadiQ Desktop session. Its first job is to be a seventh player RadiQ Desktop can drive,
+like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
+
+## Related projects
+
+- RadiQ Desktop (PyQt6): `D:\TheCoverage\radiq_desktop_app\radiq_desktop_app_v3`. Players live in
+  `Players/` (`base.py` RadioPlayer: get_status, get_events, add_event, delete_event, run_event,
+  get_last_played; optional playback info, mic, volume), registered in `Players/registry.py`. RadiQ adds
+  each ad break as one event whose file is a .m3u playlist, and each pre-recorded program as an event with
+  its recording; it confirms plays from `get_last_played` (matching by file name and start time).
+- RadiQ Online backend (Laravel): `D:\TheCoverage\radiq_backend\radiq_backend_version_2`.
+
+## Build
+
+- Rust 1.99, **GNU toolchain** (`stable-x86_64-pc-windows-gnu`, rustup in `%USERPROFILE%\.cargo`). The MSVC
+  build tools are not installed.
+- MinGW-w64 at `D:\dev\mingw64` (first on the user PATH). It must be a path without spaces: the user
+  folder is `C:\Users\ABBASI MUSSA` and gcc's linker breaks on the space (the winget copy under
+  AppData doesn't work).
+- In the Bash tool, set the PATH first:
+  `export PATH="$HOME/.cargo/bin:/d/dev/mingw64/bin:$PATH"`
+- `cargo build --release` takes ~9 minutes from clean on this PC (low memory); incremental ~1 minute.
+- Window: system Python 3.12 with PyQt6 (already installed for RadiQ Desktop).
+
+## Test
+
+- `cd engine && cargo test` - schedule rules and playlists.
+- `python tools/e2e_test.py [--log]` - runs the release engine with `--device null` on port 9399 and a
+  temp data folder: crossfade gaps exact, hard event within 2 ms (it is 0 ms), soft event, missing file,
+  play log, no underruns. 15 checks.
+- **This PC is the user's on-air studio PC** (RadiQ + RadioBOSS run on it). Never play test audio aloud
+  on the default output without asking; use `--device null`.
+
+## Design rules
+
+- The audio thread (`audio.rs` Mixer::render) never locks, waits or allocates. The control thread talks
+  to it only through the rtrb queues (`Cmd` in, `Note` out); finished decks are sent back to be freed.
+- Time is frames played. Anything that must happen at a moment is sent as "at frame N", computed from
+  the wall clock with `Engine::frame_of`; the play log converts back with `time_of`. The output's reported
+  latency is included, so a frame's time is when it reaches the card's output.
+- Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
+  current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
+  can be up to 6 s.
+- The API (tiny_http, 4 threads) only calls `Engine` methods; all state is behind one mutex.
+
+## Working with the user
+
+- They run RadiQ stations in Tanzania; explanations in plain language, short updates.
+- Mention a to-do for them once; don't repeat reminder lists.
+- Pushes and uploads are public: confirm once unless they already asked to publish. This repo has no
+  GitHub remote yet (ask before creating one).

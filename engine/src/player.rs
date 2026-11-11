@@ -1,0 +1,688 @@
+//! The control side: the playlist, crossfades, timed events and the play log. A control thread
+//! looks at it every 10 ms; the API calls into it. It tells the mixer what to play and exactly
+//! when (in frames), so the timing does not depend on how quickly this thread runs.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration as StdDuration, Instant};
+
+use chrono::{Duration, Local, NaiveDateTime, TimeZone};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::audio::{Clock, Cmd, DeckShared, Note, Voice};
+use crate::config::Config;
+use crate::deck;
+use crate::schedule::{expand, Event};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Decks are opened this far ahead of their start so their decoder has filled some audio.
+const LEAD_SECONDS: f64 = 0.15;
+/// A hard event fades out what was playing over this long, ending as it starts.
+const HARD_FADE_SECONDS: f64 = 0.5;
+/// Stop and Next fade out over this long.
+const QUICK_FADE_SECONDS: f64 = 0.3;
+/// Events are prepared this long before their time (hard ones are then placed to the frame).
+const PREPARE_SECONDS: i64 = 3;
+/// An event whose time passed less than this ago (e.g. the engine was busy starting) still runs.
+const LATE_GRACE_SECONDS: i64 = 5;
+const PLAYED_KEPT: usize = 2000;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QueueItem {
+    pub id: u64,
+    pub file: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Played {
+    pub file: String,
+    pub title: String,
+    /// When it started on air, local time to the millisecond.
+    pub start_time: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_name: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PlayState {
+    Stopped,
+    Playing,
+    Paused,
+}
+
+struct Active {
+    deck: Arc<DeckShared>,
+    item: QueueItem,
+    /// The frame it was asked to start at.
+    at: u64,
+    /// Fading out or stopped: no longer what is on air.
+    outgoing: bool,
+    /// The next item has been scheduled after it.
+    followed: bool,
+}
+
+struct State {
+    play: PlayState,
+    queue: VecDeque<QueueItem>,
+    active: Vec<Active>,
+    events: Vec<Event>,
+    /// Each event's last occurrence that ran.
+    fired: HashMap<u64, NaiveDateTime>,
+    played: VecDeque<Played>,
+    next_id: u64,
+    last_error: Option<String>,
+    cmds: rtrb::Producer<Cmd>,
+    notes: rtrb::Consumer<Note>,
+}
+
+pub struct Engine {
+    pub clock: Arc<Clock>,
+    pub data_dir: PathBuf,
+    pub output_name: String,
+    pub config: Mutex<Config>,
+    state: Mutex<State>,
+}
+
+pub type ApiResult = Result<Value, (u16, String)>;
+
+fn bad(message: impl Into<String>) -> (u16, String) {
+    (400, message.into())
+}
+
+impl Engine {
+    pub fn new(clock: Arc<Clock>, cmds: rtrb::Producer<Cmd>, notes: rtrb::Consumer<Note>, data_dir: PathBuf, config: Config, output_name: String) -> Arc<Engine> {
+        let events: Vec<Event> = std::fs::read_to_string(data_dir.join("events.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let queue: VecDeque<QueueItem> = std::fs::read_to_string(data_dir.join("queue.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let next_id = events.iter().map(|e| e.id).chain(queue.iter().map(|q| q.id)).max().unwrap_or(0) + 1;
+        let played = read_played(&data_dir);
+        let engine = Arc::new(Engine {
+            clock,
+            data_dir,
+            output_name,
+            config: Mutex::new(config),
+            state: Mutex::new(State {
+                play: PlayState::Stopped,
+                queue,
+                active: Vec::new(),
+                events,
+                fired: HashMap::new(),
+                played,
+                next_id,
+                last_error: None,
+                cmds,
+                notes,
+            }),
+        });
+        let volume = engine.config.lock().unwrap().volume;
+        engine.send(&mut engine.lock(), Cmd::Master(volume as f32 / 100.0));
+        // events whose time is already past when the engine starts don't run late
+        {
+            let mut st = engine.lock();
+            let now = Local::now().naive_local();
+            let past: Vec<(u64, NaiveDateTime)> = st
+                .events
+                .iter()
+                .filter_map(|e| e.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS + 3600)).filter(|at| *at < now - Duration::seconds(LATE_GRACE_SECONDS)).map(|at| (e.id, at)))
+                .collect();
+            st.fired.extend(past);
+        }
+        engine
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        let engine = self.clone();
+        std::thread::Builder::new()
+            .name("radiq-control".into())
+            .spawn(move || {
+                let mut next = Instant::now();
+                loop {
+                    engine.tick();
+                    next += StdDuration::from_millis(10);
+                    let now = Instant::now();
+                    if next > now {
+                        std::thread::sleep(next - now);
+                    } else {
+                        next = now;
+                    }
+                }
+            })
+            .expect("start the control thread");
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn send(&self, st: &mut State, cmd: Cmd) {
+        if st.cmds.push(cmd).is_err() {
+            self.log("the mixer's command queue is full");
+        }
+    }
+
+    pub fn log(&self, message: &str) {
+        let line = format!("{} {}\n", Local::now().format("%Y-%m-%d %H:%M:%S%.3f"), message);
+        eprint!("{line}");
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("engine.log")) {
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+
+    fn crossfade_frames(&self) -> u64 {
+        let seconds = self.config.lock().map(|c| c.crossfade_seconds).unwrap_or(0.0);
+        let limit = deck::RING_SECONDS as f64 - 2.0;
+        self.clock.frames(seconds.clamp(0.0, limit))
+    }
+
+    // --- time ---
+
+    /// The engine frame that reaches the speakers at a local date and time.
+    pub fn frame_of(&self, at: NaiveDateTime) -> u64 {
+        let target = Local.from_local_datetime(&at).earliest().unwrap_or_else(Local::now);
+        let now_wall = Local::now();
+        let now = Instant::now();
+        let delta = target - now_wall;
+        let instant = match delta.to_std() {
+            Ok(ahead) => now + ahead,
+            Err(_) => now.checked_sub((-delta).to_std().unwrap_or_default()).unwrap_or(now),
+        };
+        self.clock.frame_at(instant)
+    }
+
+    /// The local time a frame reached (or reaches) the speakers.
+    pub fn time_of(&self, frame: u64) -> chrono::DateTime<Local> {
+        let instant = self.clock.instant_of(frame);
+        let now = Instant::now();
+        let now_wall = Local::now();
+        if instant >= now {
+            now_wall + Duration::from_std(instant - now).unwrap_or_default()
+        } else {
+            now_wall - Duration::from_std(now - instant).unwrap_or_default()
+        }
+    }
+
+    fn new_id(st: &mut State) -> u64 {
+        st.next_id += 1;
+        st.next_id - 1
+    }
+
+    fn item(st: &mut State, file: &str, event: Option<&Event>) -> QueueItem {
+        QueueItem {
+            id: Self::new_id(st),
+            file: file.to_string(),
+            title: deck::title_of(file),
+            event_id: event.map(|e| e.id),
+            event_name: event.map(|e| e.name.clone()),
+        }
+    }
+
+    // --- the control loop ---
+
+    pub fn tick(&self) {
+        let mut st = self.lock();
+        self.drain_notes(&mut st);
+        self.run_schedule(&mut st);
+        if st.play == PlayState::Playing {
+            self.advance(&mut st);
+        }
+    }
+
+    fn drain_notes(&self, st: &mut State) {
+        let mut played = Vec::new();
+        while let Ok(note) = st.notes.pop() {
+            match note {
+                Note::Started { id, frame } => {
+                    if let Some(active) = st.active.iter().find(|a| a.deck.id == id) {
+                        if active.deck.failed.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        played.push(Played {
+                            file: active.item.file.clone(),
+                            title: active.item.title.clone(),
+                            start_time: stamp(self.time_of(frame)),
+                            event_id: active.item.event_id,
+                            event_name: active.item.event_name.clone(),
+                        });
+                    }
+                }
+                Note::Ended { id, .. } => {
+                    if let Some(i) = st.active.iter().position(|a| a.deck.id == id) {
+                        let active = st.active.remove(i);
+                        let short = active.deck.underruns.load(Ordering::Relaxed);
+                        if short > 0 {
+                            self.log(&format!("{}: {} frames not ready in time (started {:?}, consumed {}, pushed {})", active.item.title, short,
+                                active.deck.started_at(), active.deck.consumed.load(Ordering::Relaxed), active.deck.pushed.load(Ordering::Relaxed)));
+                        }
+                        if active.deck.failed.load(Ordering::Acquire) {
+                            let error = format!("could not play {}", active.item.file);
+                            self.log(&error);
+                            st.last_error = Some(error);
+                        }
+                    }
+                }
+                Note::Release(voice) => drop(voice), // its ring buffer is freed here, not on the audio thread
+            }
+        }
+        for play in played {
+            self.log(&format!("on air: {} ({})", play.title, play.file));
+            if let Ok(line) = serde_json::to_string(&play) {
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("playlog.jsonl")) {
+                    let _ = writeln!(file, "{line}");
+                }
+            }
+            st.played.push_back(play);
+            while st.played.len() > PLAYED_KEPT {
+                st.played.pop_front();
+            }
+        }
+    }
+
+    /// Starts the next item when nothing is on air, and schedules the next song to the frame
+    /// where the current one ends (minus the crossfade).
+    fn advance(&self, st: &mut State) {
+        let now = self.clock.now_frame();
+        let lead = self.clock.frames(LEAD_SECONDS);
+        let current = st.active.iter().rposition(|a| !a.outgoing);
+        let Some(i) = current else {
+            self.start_next(st, now + lead, 0);
+            return;
+        };
+        if st.active[i].followed || st.queue.is_empty() {
+            return;
+        }
+        let deck = st.active[i].deck.clone();
+        let (Some(start), Some(length)) = (deck.started_at(), deck.final_length()) else { return };
+        let end = start + length;
+        let fade = self.crossfade_frames().min(length / 2);
+        let at = end.saturating_sub(fade).max(now + lead);
+        if fade > 0 {
+            self.send(st, Cmd::Fade { id: deck.id, at: end - fade, frames: fade as u32, to: 0.0, stop: true });
+        }
+        st.active[i].followed = true;
+        if !self.start_next(st, at, 0) {
+            st.active[i].followed = false;
+        }
+    }
+
+    /// Opens the first playable item of the queue to start at `at`. False when the queue ran out.
+    fn start_next(&self, st: &mut State, at: u64, fade_in: u32) -> bool {
+        while let Some(item) = st.queue.pop_front() {
+            if self.start_item(st, item, at, fade_in) {
+                self.save_queue(st);
+                return true;
+            }
+        }
+        self.save_queue(st);
+        false
+    }
+
+    fn start_item(&self, st: &mut State, item: QueueItem, at: u64, fade_in: u32) -> bool {
+        let id = Self::new_id(st);
+        match deck::open(id, &item.file, self.clock.rate) {
+            Ok((shared, ring)) => {
+                let voice = Voice::new(shared.clone(), ring, at, fade_in);
+                self.send(st, Cmd::Start { voice });
+                st.active.push(Active { deck: shared, item, at, outgoing: false, followed: false });
+                true
+            }
+            Err(error) => {
+                self.log(&format!("skipped: {error}"));
+                st.last_error = Some(error);
+                false
+            }
+        }
+    }
+
+    /// Takes back decks scheduled to start at or after `from` that haven't started: their items go
+    /// back to the front of the queue, in order.
+    fn unschedule(&self, st: &mut State, from: u64) {
+        let mut taken = Vec::new();
+        let mut i = 0;
+        while i < st.active.len() {
+            let a = &st.active[i];
+            if !a.outgoing && a.deck.started_at().is_none() && a.at >= from {
+                let a = st.active.remove(i);
+                self.send(st, Cmd::Stop { id: a.deck.id });
+                a.deck.stop.store(true, Ordering::Release);
+                taken.push(a.item);
+            } else {
+                i += 1;
+            }
+        }
+        for item in taken.into_iter().rev() {
+            st.queue.push_front(item);
+        }
+        // whatever they followed is the end of the line again
+        if let Some(last) = st.active.iter_mut().rev().find(|a| !a.outgoing) {
+            last.followed = false;
+        }
+    }
+
+    fn run_schedule(&self, st: &mut State) {
+        let now = Local::now().naive_local();
+        let due: Vec<(Event, NaiveDateTime)> = st
+            .events
+            .iter()
+            .filter(|e| e.enabled)
+            .filter_map(|e| e.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS)).map(|at| (e.clone(), at)))
+            .filter(|(e, at)| *at <= now + Duration::seconds(PREPARE_SECONDS) && st.fired.get(&e.id) != Some(at))
+            .collect();
+        for (event, at) in due {
+            if event.hard {
+                self.fire_hard(st, &event, at);
+            } else if at <= now {
+                self.fire_soft(st, &event, at);
+            }
+        }
+    }
+
+    /// Starts an event exactly at `at`: what is playing fades out to end there.
+    fn fire_hard(&self, st: &mut State, event: &Event, at: NaiveDateTime) {
+        st.fired.insert(event.id, at);
+        let files = expand(&event.files);
+        if files.is_empty() {
+            self.log(&format!("event \"{}\" has no files to play", event.name));
+            return;
+        }
+        let now = self.clock.now_frame();
+        let start = self.frame_of(at).max(now + self.clock.frames(LEAD_SECONDS));
+        self.unschedule(st, 0);
+        let fade = self.clock.frames(HARD_FADE_SECONDS);
+        let fading: Vec<u64> = st.active.iter().filter(|a| !a.outgoing).map(|a| a.deck.id).collect();
+        for id in fading {
+            self.send(st, Cmd::Fade { id, at: start.saturating_sub(fade), frames: fade as u32, to: 0.0, stop: true });
+        }
+        for a in st.active.iter_mut() {
+            a.outgoing = true;
+        }
+        let mut items: Vec<QueueItem> = files.iter().map(|f| Self::item(st, f, Some(event))).collect();
+        let first = items.remove(0);
+        for item in items.into_iter().rev() {
+            st.queue.push_front(item);
+        }
+        st.play = PlayState::Playing;
+        self.send(st, Cmd::Pause(false));
+        self.log(&format!("event \"{}\" ({}) starts at {}", event.name, if event.hard { "hard" } else { "now" }, stamp(self.time_of(start))));
+        if !self.start_item(st, first, start, 0) {
+            self.start_next(st, start, 0);
+        }
+        self.save_queue(st);
+    }
+
+    /// Puts an event's files next in the queue: they play when the current song ends.
+    fn fire_soft(&self, st: &mut State, event: &Event, at: NaiveDateTime) {
+        st.fired.insert(event.id, at);
+        let files = expand(&event.files);
+        self.unschedule(st, 0);
+        let items: Vec<QueueItem> = files.iter().map(|f| Self::item(st, f, Some(event))).collect();
+        for item in items.into_iter().rev() {
+            st.queue.push_front(item);
+        }
+        st.play = PlayState::Playing;
+        self.send(st, Cmd::Pause(false));
+        self.log(&format!("event \"{}\" (soft) queued next", event.name));
+        self.save_queue(st);
+    }
+
+    fn save_queue(&self, st: &State) {
+        if let Ok(text) = serde_json::to_string_pretty(&st.queue) {
+            let _ = std::fs::write(self.data_dir.join("queue.json"), text);
+        }
+    }
+
+    fn save_events(&self, st: &State) {
+        if let Ok(text) = serde_json::to_string_pretty(&st.events) {
+            let _ = std::fs::write(self.data_dir.join("events.json"), text);
+        }
+    }
+
+    // --- the API ---
+
+    pub fn status(&self) -> Value {
+        let st = self.lock();
+        let now_frame = self.clock.now_frame();
+        let on_air = st.active.iter().filter(|a| a.deck.started_at().is_some_and(|s| s <= now_frame) && !a.deck.finished.load(Ordering::Acquire)).filter(|a| !a.outgoing).last()
+            .or_else(|| st.active.iter().filter(|a| a.deck.started_at().is_some()).last());
+        let now = on_air.map(|a| {
+            let start = a.deck.started_at().unwrap_or(now_frame);
+            let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
+            let position = now_frame.saturating_sub(start).min(length.max(1));
+            json!({
+                "id": a.item.id, "file": a.item.file, "title": a.item.title,
+                "event_id": a.item.event_id, "event_name": a.item.event_name,
+                "started": stamp(self.time_of(start)),
+                "position": self.clock.seconds(position), "duration": self.clock.seconds(length),
+                "remaining": self.clock.seconds(length.saturating_sub(position)),
+            })
+        });
+        let scheduled = st.active.iter().find(|a| !a.outgoing && a.deck.started_at().is_none());
+        let next = scheduled.map(|a| &a.item).or_else(|| st.queue.front()).map(|i| json!({"id": i.id, "file": i.file, "title": i.title}));
+        let wall = Local::now().naive_local();
+        let next_event = st.events.iter().filter(|e| e.enabled).filter_map(|e| e.next_at_or_after(wall).map(|at| (at, e))).min_by_key(|(at, _)| *at)
+            .map(|(at, e)| json!({"id": e.id, "name": e.name, "at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "hard": e.hard, "in_seconds": (at - wall).num_milliseconds() as f64 / 1000.0}));
+        let config = self.config.lock().unwrap().clone();
+        json!({
+            "name": "RadiQ Player",
+            "version": VERSION,
+            "state": match st.play { PlayState::Playing => "playing", PlayState::Paused => "paused", PlayState::Stopped => "stopped" },
+            "output": self.output_name,
+            "sample_rate": self.clock.rate,
+            "underruns": self.clock.underruns.load(Ordering::Relaxed),
+            "time": Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
+            "now_playing": now,
+            "next": next,
+            "queue_length": st.queue.len(),
+            "next_event": next_event,
+            "crossfade_seconds": config.crossfade_seconds,
+            "volume": config.volume,
+            "last_error": st.last_error,
+        })
+    }
+
+    pub fn play(&self) -> ApiResult {
+        let mut st = self.lock();
+        st.play = PlayState::Playing;
+        self.send(&mut st, Cmd::Pause(false));
+        Ok(json!({"state": "playing"}))
+    }
+
+    pub fn pause(&self) -> ApiResult {
+        let mut st = self.lock();
+        if st.play == PlayState::Playing {
+            st.play = PlayState::Paused;
+            self.send(&mut st, Cmd::Pause(true));
+        }
+        Ok(json!({"state": "paused"}))
+    }
+
+    pub fn stop(&self) -> ApiResult {
+        let mut st = self.lock();
+        st.play = PlayState::Stopped;
+        self.unschedule(&mut st, 0);
+        let fade = self.clock.frames(QUICK_FADE_SECONDS) as u32;
+        let now = self.clock.now_frame();
+        let ids: Vec<u64> = st.active.iter().map(|a| a.deck.id).collect();
+        for id in ids {
+            self.send(&mut st, Cmd::Fade { id, at: now, frames: fade, to: 0.0, stop: true });
+        }
+        for a in st.active.iter_mut() {
+            a.outgoing = true;
+        }
+        self.send(&mut st, Cmd::Pause(false));
+        self.save_queue(&st);
+        Ok(json!({"state": "stopped"}))
+    }
+
+    pub fn next(&self) -> ApiResult {
+        let mut st = self.lock();
+        self.unschedule(&mut st, 0);
+        let now = self.clock.now_frame();
+        let fade = self.clock.frames(QUICK_FADE_SECONDS);
+        let ids: Vec<u64> = st.active.iter().filter(|a| !a.outgoing).map(|a| a.deck.id).collect();
+        for id in ids {
+            self.send(&mut st, Cmd::Fade { id, at: now, frames: fade as u32, to: 0.0, stop: true });
+        }
+        for a in st.active.iter_mut() {
+            a.outgoing = true;
+        }
+        st.play = PlayState::Playing;
+        self.send(&mut st, Cmd::Pause(false));
+        let started = self.start_next(&mut st, now + self.clock.frames(LEAD_SECONDS), 0);
+        Ok(json!({"started": started}))
+    }
+
+    pub fn queue(&self) -> Value {
+        let st = self.lock();
+        json!(st.queue)
+    }
+
+    /// Adds files (playlists are opened) at the end, or next when `next` is set.
+    pub fn queue_add(&self, files: &[String], next: bool) -> ApiResult {
+        if files.is_empty() {
+            return Err(bad("no files"));
+        }
+        let mut st = self.lock();
+        let items: Vec<QueueItem> = expand(files).iter().map(|f| Self::item(&mut st, f, None)).collect();
+        let count = items.len();
+        if next {
+            self.unschedule(&mut st, 0);
+            for item in items.into_iter().rev() {
+                st.queue.push_front(item);
+            }
+        } else {
+            st.queue.extend(items);
+        }
+        self.save_queue(&st);
+        Ok(json!({"added": count}))
+    }
+
+    pub fn queue_remove(&self, id: u64) -> ApiResult {
+        let mut st = self.lock();
+        let before = st.queue.len();
+        st.queue.retain(|i| i.id != id);
+        if st.queue.len() == before {
+            return Err((404, "not in the queue".into()));
+        }
+        self.save_queue(&st);
+        Ok(json!({"removed": id}))
+    }
+
+    pub fn queue_clear(&self) -> ApiResult {
+        let mut st = self.lock();
+        self.unschedule(&mut st, 0);
+        st.queue.clear();
+        self.save_queue(&st);
+        Ok(json!({"cleared": true}))
+    }
+
+    pub fn events(&self) -> Value {
+        let st = self.lock();
+        json!(st.events)
+    }
+
+    pub fn add_event(&self, mut event: Event) -> ApiResult {
+        event.validate().map_err(bad)?;
+        let mut st = self.lock();
+        event.id = Self::new_id(&mut st);
+        let id = event.id;
+        // a time already passed today waits for its next day
+        let now = Local::now().naive_local();
+        if let Some(at) = event.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS)) {
+            if at < now {
+                st.fired.insert(id, at);
+            }
+        }
+        st.events.push(event);
+        self.save_events(&st);
+        Ok(json!({"id": id}))
+    }
+
+    pub fn delete_event(&self, id: u64) -> ApiResult {
+        let mut st = self.lock();
+        let before = st.events.len();
+        st.events.retain(|e| e.id != id);
+        if st.events.len() == before {
+            return Err((404, "no such event".into()));
+        }
+        st.fired.remove(&id);
+        self.save_events(&st);
+        Ok(json!({"deleted": id}))
+    }
+
+    /// Runs an event now, as a hard start.
+    pub fn run_event(&self, id: u64) -> ApiResult {
+        let mut st = self.lock();
+        let event = st.events.iter().find(|e| e.id == id).cloned().ok_or((404, "no such event".to_string()))?;
+        let now = Local::now().naive_local();
+        let mut now_event = event.clone();
+        now_event.hard = true;
+        self.fire_hard(&mut st, &now_event, now);
+        // its scheduled time today still runs
+        st.fired.remove(&id);
+        if let Some(at) = event.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS)) {
+            if at <= now {
+                st.fired.insert(id, at);
+            }
+        }
+        Ok(json!({"running": id}))
+    }
+
+    /// The latest plays, newest first.
+    pub fn played(&self, limit: usize) -> Value {
+        let st = self.lock();
+        json!(st.played.iter().rev().take(limit).cloned().collect::<Vec<_>>())
+    }
+
+    pub fn set_volume(&self, volume: u32) -> ApiResult {
+        let volume = volume.min(100);
+        {
+            let mut config = self.config.lock().unwrap();
+            config.volume = volume;
+            config.save(&self.data_dir);
+        }
+        let mut st = self.lock();
+        self.send(&mut st, Cmd::Master(volume as f32 / 100.0));
+        Ok(json!({"volume": volume}))
+    }
+
+    pub fn set_crossfade(&self, seconds: f64) -> ApiResult {
+        let limit = deck::RING_SECONDS as f64 - 2.0;
+        if !(0.0..=limit).contains(&seconds) {
+            return Err(bad(format!("crossfade is 0 to {limit} seconds")));
+        }
+        let mut config = self.config.lock().unwrap();
+        config.crossfade_seconds = seconds;
+        config.save(&self.data_dir);
+        Ok(json!({"crossfade_seconds": seconds}))
+    }
+}
+
+/// A local time to the nearest millisecond, e.g. 2026-11-11T09:30:00.000.
+pub fn stamp(at: chrono::DateTime<Local>) -> String {
+    (at + Duration::microseconds(500)).format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
+}
+
+fn read_played(dir: &std::path::Path) -> VecDeque<Played> {
+    let mut played = VecDeque::new();
+    if let Ok(text) = std::fs::read_to_string(dir.join("playlog.jsonl")) {
+        for line in text.lines() {
+            if let Ok(play) = serde_json::from_str::<Played>(line) {
+                played.push_back(play);
+                if played.len() > PLAYED_KEPT {
+                    played.pop_front();
+                }
+            }
+        }
+    }
+    played
+}
