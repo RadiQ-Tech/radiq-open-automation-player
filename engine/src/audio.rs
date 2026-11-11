@@ -42,6 +42,9 @@ pub struct DeckShared {
     pub length_hint: AtomicU64,
     /// Frames the mixer wanted from this deck but its decoder had not ready yet.
     pub underruns: AtomicU64,
+    /// With silence trimming: the frame after the last audible one (set before `done`); u64::MAX if
+    /// not trimmed. The mixer stops the deck there.
+    pub end_frames: AtomicU64,
 }
 
 impl DeckShared {
@@ -59,6 +62,7 @@ impl DeckShared {
             finished: AtomicBool::new(false),
             length_hint: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            end_frames: AtomicU64::new(u64::MAX),
         }
     }
 
@@ -67,9 +71,11 @@ impl DeckShared {
         (frame != u64::MAX).then_some(frame)
     }
 
-    /// The deck's full length in frames, once its decoder has finished.
+    /// The deck's length in frames (to its audible end when trimmed), once its decoder has finished.
     pub fn final_length(&self) -> Option<u64> {
-        self.done.load(Ordering::Acquire).then(|| self.pushed.load(Ordering::Acquire))
+        self.done
+            .load(Ordering::Acquire)
+            .then(|| self.pushed.load(Ordering::Acquire).min(self.end_frames.load(Ordering::Acquire)))
     }
 }
 
@@ -160,6 +166,8 @@ pub struct Voice {
     ended: bool,
     /// Frames to drop before playing on: what it would have played while the sound card was gone.
     skip: u64,
+    /// Frames taken from its ring so far (played or skipped).
+    taken: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +210,7 @@ impl Voice {
             started: false,
             ended: false,
             skip: 0,
+            taken: 0,
         });
         if fade_in > 0 {
             voice.gain = 0.0;
@@ -331,6 +340,7 @@ impl Mixer {
                 if let Ok(chunk) = voice.ring.read_chunk(frames * CHANNELS) {
                     chunk.commit_all();
                     voice.skip -= frames as u64;
+                    voice.taken += frames as u64;
                     voice.shared.consumed.fetch_add(frames as u64, Ordering::Relaxed);
                 }
             }
@@ -356,7 +366,9 @@ impl Mixer {
                             voice.ramp_to(fade.to, fade.frames);
                         }
                     }
-                    if voice.skip > 0 {
+                    if voice.taken >= voice.shared.end_frames.load(Ordering::Acquire) {
+                        voice.ended = true; // its audible end (the rest is silence)
+                    } else if voice.skip > 0 {
                         // still dropping missed audio: silent, and not an underrun
                         if voice.shared.done.load(Ordering::Acquire) && voice.ring.slots() < CHANNELS {
                             voice.ended = true;
@@ -368,6 +380,7 @@ impl Mixer {
                             voice.gain += voice.ramp_step;
                             voice.ramp_left -= 1;
                         }
+                        voice.taken += 1;
                         left += l * voice.gain;
                         right += r * voice.gain;
                         voice.shared.consumed.fetch_add(1, Ordering::Relaxed);

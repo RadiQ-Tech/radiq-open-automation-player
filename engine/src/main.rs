@@ -16,6 +16,7 @@ mod api;
 mod audio;
 mod config;
 mod deck;
+mod library;
 mod player;
 mod schedule;
 mod service;
@@ -155,6 +156,7 @@ fn main() {
     }
     engine.log(&format!("API on http://{listen}/api/status"));
     engine.resume_if_playing();
+    let _ = engine.scan_library();
 
     // Watches the sound output: when it is lost, waits for the sound card and goes on with the mixer.
     let mut next_try = Instant::now();

@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::audio::{Clock, Cmd, DeckShared, Mixer, Note, Voice};
 use crate::config::Config;
 use crate::deck;
+use crate::library::Library;
 use crate::schedule::{self, expand, sounds, Event};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -99,6 +100,7 @@ pub struct Engine {
     /// It was playing when it last stopped (state.json, read at start).
     was_playing: bool,
     pub config: Mutex<Config>,
+    pub library: Arc<Library>,
     state: Mutex<State>,
 }
 
@@ -119,7 +121,9 @@ impl Engine {
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .and_then(|v| v["playing"].as_bool())
             .unwrap_or(false);
+        let library = Library::load(&data_dir);
         let engine = Arc::new(Engine {
+            library,
             clock,
             data_dir,
             output_name: Mutex::new(output_name),
@@ -277,11 +281,11 @@ impl Engine {
         st.next_id - 1
     }
 
-    fn item(st: &mut State, file: &str, event: Option<&Event>) -> QueueItem {
+    fn item(&self, st: &mut State, file: &str, event: Option<&Event>) -> QueueItem {
         QueueItem {
             id: Self::new_id(st),
             file: file.to_string(),
-            title: deck::title_of(file),
+            title: self.library.display(file).unwrap_or_else(|| deck::title_of(file)),
             event_id: event.map(|e| e.id),
             event_name: event.map(|e| e.name.clone()),
         }
@@ -301,6 +305,30 @@ impl Engine {
             let playing = st.play == PlayState::Playing;
             let _ = std::fs::write(self.data_dir.join("state.json"), json!({"playing": playing}).to_string());
         }
+    }
+
+    /// Scans the music folders in the background (at start, and when asked or the folders change).
+    pub fn scan_library(self: &Arc<Self>) -> ApiResult {
+        let folders = self.config.lock().map(|c| c.music_folders.clone()).unwrap_or_default();
+        let engine = self.clone();
+        let started = self.library.scan(folders, move |message| engine.log(message));
+        Ok(json!({"scanning": true, "started": started}))
+    }
+
+    pub fn library_folders(&self) -> Value {
+        json!(self.config.lock().map(|c| c.music_folders.clone()).unwrap_or_default())
+    }
+
+    pub fn set_library_folders(self: &Arc<Self>, folders: Vec<String>) -> ApiResult {
+        let folders: Vec<String> = folders.into_iter().map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect();
+        {
+            let mut config = self.config.lock().unwrap();
+            config.music_folders = folders.clone();
+            config.save(&self.data_dir);
+        }
+        self.log(&format!("music folders: {}", if folders.is_empty() { "none".to_string() } else { folders.join(", ") }));
+        self.scan_library()?;
+        Ok(json!({"folders": folders}))
     }
 
     /// At start: plays on if the engine was playing when it stopped (resume_on_start).
@@ -402,7 +430,8 @@ impl Engine {
 
     fn start_item(&self, st: &mut State, item: QueueItem, at: u64, fade_in: u32) -> bool {
         let id = Self::new_id(st);
-        match deck::open(id, &item.file, self.clock.rate) {
+        let silence = self.config.lock().ok().filter(|c| c.trim_silence).map(|c| 10f32.powf(c.silence_db as f32 / 20.0));
+        match deck::open(id, &item.file, self.clock.rate, silence) {
             Ok((shared, ring)) => {
                 let voice = Voice::new(shared.clone(), ring, at, fade_in);
                 self.send(st, Cmd::Start { voice });
@@ -480,7 +509,7 @@ impl Engine {
             .map(|a| a.item.event_id);
         if let Some(first) = same_time {
             let after = st.queue.iter().take_while(|q| q.event_id == first).count();
-            let items: Vec<QueueItem> = files.iter().map(|f| Self::item(st, f, Some(event))).collect();
+            let items: Vec<QueueItem> = files.iter().map(|f| self.item(st, f, Some(event))).collect();
             for (n, item) in items.into_iter().enumerate() {
                 st.queue.insert(after + n, item);
             }
@@ -498,7 +527,7 @@ impl Engine {
         for a in st.active.iter_mut() {
             a.outgoing = true;
         }
-        let mut items: Vec<QueueItem> = files.iter().map(|f| Self::item(st, f, Some(event))).collect();
+        let mut items: Vec<QueueItem> = files.iter().map(|f| self.item(st, f, Some(event))).collect();
         let first = items.remove(0);
         for item in items.into_iter().rev() {
             st.queue.push_front(item);
@@ -521,7 +550,7 @@ impl Engine {
             return;
         }
         self.unschedule(st, 0);
-        let items: Vec<QueueItem> = files.iter().map(|f| Self::item(st, f, Some(event))).collect();
+        let items: Vec<QueueItem> = files.iter().map(|f| self.item(st, f, Some(event))).collect();
         for item in items.into_iter().rev() {
             st.queue.push_front(item);
         }
@@ -672,7 +701,7 @@ impl Engine {
             return Err(bad("no files"));
         }
         let mut st = self.lock();
-        let items: Vec<QueueItem> = expand(files).iter().map(|f| Self::item(&mut st, f, None)).collect();
+        let items: Vec<QueueItem> = expand(files).iter().map(|f| self.item(&mut st, f, None)).collect();
         let count = items.len();
         if next {
             self.unschedule(&mut st, 0);
