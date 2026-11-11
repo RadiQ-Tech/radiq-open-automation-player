@@ -50,5 +50,5 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 
 - They run RadiQ stations in Tanzania; explanations in plain language, short updates.
 - Mention a to-do for them once; don't repeat reminder lists.
-- Pushes and uploads are public: confirm once unless they already asked to publish. This repo has no
-  GitHub remote yet (ask before creating one).
+- Pushes and uploads are public: confirm once unless they already asked to publish.
+- GitHub: private repo AbbasiMussa/radiq_player (origin, branch main), created 2026-11-11.
