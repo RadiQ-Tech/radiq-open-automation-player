@@ -38,8 +38,9 @@ pub fn title_of(path: &str) -> String {
 
 /// Starts decoding `path` for an engine running at `out_rate`. Returns the deck and the ring the
 /// mixer reads, once the file has opened (or why it couldn't). With `silence` (a level, 0-1), the
-/// silence at the start is dropped and the deck ends at its last sound louder than that.
-pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
+/// silence at the start is dropped and the deck ends at its last sound louder than that. `gain`
+/// (linear) is the loudness correction.
+pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>, gain: f32) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
     let shared = Arc::new(DeckShared::new(id, path, &title_of(path)));
     let (producer, consumer) = rtrb::RingBuffer::<f32>::new((out_rate * RING_SECONDS) as usize * CHANNELS);
     let (opened_tx, opened_rx) = mpsc::channel::<Result<FileInfo, String>>();
@@ -48,7 +49,7 @@ pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>) -> Result<
     std::thread::Builder::new()
         .name(format!("radiq-deck-{id}"))
         .spawn(move || {
-            decode(&file, out_rate, silence, &deck, producer, opened_tx);
+            decode(&file, out_rate, silence, gain, &deck, producer, opened_tx);
             deck.done.store(true, Ordering::Release);
         })
         .map_err(|e| e.to_string())?;
@@ -130,6 +131,7 @@ fn decode(
     path: &str,
     out_rate: u32,
     silence: Option<f32>,
+    gain: f32,
     deck: &DeckShared,
     mut ring: rtrb::Producer<f32>,
     opened: mpsc::Sender<Result<FileInfo, String>>,
@@ -158,6 +160,7 @@ fn decode(
     let _ = opened.send(Ok(FileInfo { rate: in_rate, channels, frames }));
 
     let mut out = Pusher::new(in_rate, out_rate, silence);
+    out.gain = gain;
     let mut samples: Vec<f32> = Vec::new();
     loop {
         if deck.stop.load(Ordering::Acquire) {
@@ -178,21 +181,7 @@ fn decode(
                 let c = buf.num_planes().max(1);
                 samples.resize(buf.samples_interleaved(), 0.0);
                 buf.copy_to_slice_interleaved(&mut samples);
-                // to stereo: a mono file plays on both sides, extra channels are folded in
-                let frames_in = samples.len() / c;
-                for f in 0..frames_in {
-                    let frame = &samples[f * c..(f + 1) * c];
-                    let (l, r) = match c {
-                        1 => (frame[0], frame[0]),
-                        2 => (frame[0], frame[1]),
-                        _ => {
-                            let rest: f32 = frame[2..].iter().sum::<f32>() / (c - 2) as f32 * 0.5;
-                            (frame[0] + rest, frame[1] + rest)
-                        }
-                    };
-                    out.pending.push(l);
-                    out.pending.push(r);
-                }
+                to_stereo(&samples, c, &mut out.pending);
                 if !out.flush(&mut ring, deck, false) {
                     return;
                 }
@@ -205,6 +194,68 @@ fn decode(
     if out.silence.is_some() {
         deck.end_frames.store(out.last_loud, Ordering::Release);
     }
+}
+
+/// Appends `samples` (interleaved, `c` channels) as stereo: a mono file plays on both sides, extra
+/// channels are folded in. A sample no real file has (not a number, or above 4 = +12 dBFS: a
+/// corrupt MP3 frame) is made silent rather than played as a full-scale click.
+fn to_stereo(samples: &[f32], c: usize, out: &mut Vec<f32>) {
+    let sane = |s: f32| if s.is_finite() && s.abs() <= 4.0 { s } else { 0.0 };
+    for frame in samples.chunks_exact(c.max(1)) {
+        let (l, r) = match c {
+            1 => (sane(frame[0]), sane(frame[0])),
+            2 => (sane(frame[0]), sane(frame[1])),
+            _ => {
+                let rest: f32 = frame[2..].iter().map(|&s| sane(s)).sum::<f32>() / (c - 2) as f32 * 0.5;
+                (sane(frame[0]) + rest, sane(frame[1]) + rest)
+            }
+        };
+        out.push(l);
+        out.push(r);
+    }
+}
+
+/// A file's integrated loudness (EBU R128, LUFS; None if silent) and its loudest sample (0-1), as it
+/// plays (stereo). Decodes the whole file.
+pub fn measure(path: &str) -> Result<(Option<f64>, f64), String> {
+    use ebur128::{EbuR128, Mode};
+    let mut format = open_format(path)?;
+    let (track_id, params) = {
+        let track = format.default_track(TrackType::Audio).ok_or_else(|| format!("{path}: no audio in the file"))?;
+        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| format!("{path}: no audio in the file"))?;
+        (track.id, params.clone())
+    };
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
+        .map_err(|e| format!("{path}: {e}"))?;
+    let rate = params.sample_rate.unwrap_or(44100);
+    let mut meter = EbuR128::new(CHANNELS as u32, rate, Mode::I | Mode::SAMPLE_PEAK).map_err(|e| format!("{path}: {e:?}"))?;
+    let mut samples: Vec<f32> = Vec::new();
+    let mut stereo: Vec<f32> = Vec::new();
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            _ => break,
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(buf) => {
+                let c = buf.num_planes().max(1);
+                samples.resize(buf.samples_interleaved(), 0.0);
+                buf.copy_to_slice_interleaved(&mut samples);
+                stereo.clear();
+                to_stereo(&samples, c, &mut stereo);
+                let _ = meter.add_frames_f32(&stereo);
+            }
+            Err(SymError::DecodeError(_)) => continue,
+            Err(_) => break,
+        }
+    }
+    let lufs = meter.loudness_global().ok().filter(|l| l.is_finite());
+    let peak = (0..CHANNELS as u32).filter_map(|ch| meter.sample_peak(ch).ok()).fold(0.0, f64::max);
+    Ok((lufs, peak))
 }
 
 /// Converts the decoded stereo to the engine's rate and pushes it into the ring, waiting for room.
@@ -224,6 +275,8 @@ struct Pusher {
     /// ...frames pushed so far, and the count up to the last audible one.
     pushed: u64,
     last_loud: u64,
+    /// Loudness correction (linear), applied to what is pushed.
+    gain: f32,
 }
 
 impl Pusher {
@@ -238,12 +291,20 @@ impl Pusher {
             Some(r) => (vec![0.0; r.output_frames_max() * CHANNELS], r.output_delay()),
             None => (Vec::new(), 0),
         };
-        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0 }
+        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0, gain: 1.0 }
     }
 
     /// Pushes stereo frames at the engine's rate, dropping the silence at the start and noting the
     /// last audible frame. False when the deck was stopped.
     fn emit(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, data: &[f32]) -> bool {
+        if self.gain != 1.0 {
+            let gain = self.gain;
+            let scaled: Vec<f32> = data.iter().map(|s| s * gain).collect();
+            self.gain = 1.0;
+            let ok = self.emit(ring, deck, &scaled);
+            self.gain = gain;
+            return ok;
+        }
         let Some(level) = self.silence else { return push(ring, deck, data) };
         let loud = |frame: &[f32]| frame[0].abs() > level || frame[1].abs() > level;
         let mut data = data;

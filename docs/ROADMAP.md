@@ -65,11 +65,19 @@ air, or with headphones, before a station uses it.
 - Not done: manual cue in/out points per song, and a mix point earlier than the end (start the next
   song during a long fade-out); these fit with the music scheduling step.
 
+## Loudness (0.4.0, 2026-11-11)
+
+- Every file measured once in the background (EBU R128, the `ebur128` crate) and cached in
+  `loudness.json`; events and the queue first, then the library. Played at -16 LUFS by default.
+- Boost limited to +10 dB and by the peak (-1 dBFS); loud masters (D:\music: median -10 LUFS) are
+  turned down about 6 dB.
+- Not done: a limiter (needed to boost quiet files further without clipping), and settings in the
+  window (config.json only for now).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. **Loudness**: EBU R128 analysis per file, played at the same level.
-3. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
-4. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
+2. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
+3. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
    silence detection and alerts.
-5. Builds for macOS and Linux (CI).
+4. Builds for macOS and Linux (CI).

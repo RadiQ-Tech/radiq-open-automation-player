@@ -17,6 +17,7 @@ use crate::audio::{Clock, Cmd, DeckShared, Mixer, Note, Voice};
 use crate::config::Config;
 use crate::deck;
 use crate::library::Library;
+use crate::loudness::{self, Loudness};
 use crate::schedule::{self, expand, sounds, Event};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -101,6 +102,7 @@ pub struct Engine {
     was_playing: bool,
     pub config: Mutex<Config>,
     pub library: Arc<Library>,
+    pub loudness: Arc<Loudness>,
     state: Mutex<State>,
 }
 
@@ -122,8 +124,11 @@ impl Engine {
             .and_then(|v| v["playing"].as_bool())
             .unwrap_or(false);
         let library = Library::load(&data_dir);
+        let log_dir = data_dir.clone();
+        let loudness = Loudness::start(&data_dir, move |message| log_line(&log_dir, message));
         let engine = Arc::new(Engine {
             library,
+            loudness,
             clock,
             data_dir,
             output_name: Mutex::new(output_name),
@@ -236,11 +241,25 @@ impl Engine {
     }
 
     pub fn log(&self, message: &str) {
-        let line = format!("{} {}\n", Local::now().format("%Y-%m-%d %H:%M:%S%.3f"), message);
-        eprint!("{line}");
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("engine.log")) {
-            let _ = file.write_all(line.as_bytes());
+        log_line(&self.data_dir, message);
+    }
+
+    /// The loudness correction for `file` (dB): 0 when it isn't measured yet or normalizing is off.
+    fn gain_for(&self, file: &str) -> f64 {
+        let (on, target) = self.config.lock().map(|c| (c.normalize_loudness, c.loudness_target)).unwrap_or((false, 0.0));
+        if !on {
+            return 0.0;
         }
+        self.loudness.get(file).map(|e| loudness::gain_db(e.lufs, e.peak, target)).unwrap_or(0.0)
+    }
+
+    /// Measures the files of the events and the queue (at start), first.
+    pub fn measure_upcoming(&self) {
+        let files: Vec<String> = {
+            let st = self.lock();
+            st.events.iter().flat_map(|e| sounds(&e.files)).chain(st.queue.iter().map(|q| q.file.clone())).collect()
+        };
+        self.loudness.request(&files, true);
     }
 
     fn crossfade_frames(&self) -> u64 {
@@ -311,7 +330,10 @@ impl Engine {
     pub fn scan_library(self: &Arc<Self>) -> ApiResult {
         let folders = self.config.lock().map(|c| c.music_folders.clone()).unwrap_or_default();
         let engine = self.clone();
-        let started = self.library.scan(folders, move |message| engine.log(message));
+        let started = self.library.scan(folders, move |message, paths| {
+            engine.log(message);
+            engine.loudness.request(&paths, false);
+        });
         Ok(json!({"scanning": true, "started": started}))
     }
 
@@ -431,8 +453,10 @@ impl Engine {
     fn start_item(&self, st: &mut State, item: QueueItem, at: u64, fade_in: u32) -> bool {
         let id = Self::new_id(st);
         let silence = self.config.lock().ok().filter(|c| c.trim_silence).map(|c| 10f32.powf(c.silence_db as f32 / 20.0));
-        match deck::open(id, &item.file, self.clock.rate, silence) {
+        let gain_db = self.gain_for(&item.file);
+        match deck::open(id, &item.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0)) {
             Ok((shared, ring)) => {
+                shared.gain_millibels.store((gain_db * 100.0).round() as i64, Ordering::Relaxed);
                 let voice = Voice::new(shared.clone(), ring, at, fade_in);
                 self.send(st, Cmd::Start { voice });
                 st.active.push(Active { deck: shared, item, at, outgoing: false, followed: false });
@@ -589,6 +613,7 @@ impl Engine {
                 "started": stamp(self.time_of(start)),
                 "position": self.clock.seconds(position), "duration": self.clock.seconds(length),
                 "remaining": self.clock.seconds(length.saturating_sub(position)),
+                "gain_db": a.deck.gain_millibels.load(Ordering::Relaxed) as f64 / 100.0,
             })
         });
         let scheduled = st.active.iter().find(|a| !a.outgoing && a.deck.started_at().is_none());
@@ -700,8 +725,10 @@ impl Engine {
         if files.is_empty() {
             return Err(bad("no files"));
         }
+        let expanded = expand(files);
+        self.loudness.request(&expanded, true);
         let mut st = self.lock();
-        let items: Vec<QueueItem> = expand(files).iter().map(|f| self.item(&mut st, f, None)).collect();
+        let items: Vec<QueueItem> = expanded.iter().map(|f| self.item(&mut st, f, None)).collect();
         let count = items.len();
         if next {
             self.unschedule(&mut st, 0);
@@ -756,6 +783,7 @@ impl Engine {
 
     pub fn add_event(&self, mut event: Event) -> ApiResult {
         event.validate().map_err(bad)?;
+        self.loudness.request(&sounds(&event.files), true);
         let mut st = self.lock();
         event.id = Self::new_id(&mut st);
         let id = event.id;
@@ -832,6 +860,14 @@ impl Engine {
 }
 
 /// A local time to the nearest millisecond, e.g. 2026-11-11T09:30:00.000.
+fn log_line(data_dir: &std::path::Path, message: &str) {
+    let line = format!("{} {}\n", Local::now().format("%Y-%m-%d %H:%M:%S%.3f"), message);
+    eprint!("{line}");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("engine.log")) {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
 pub fn stamp(at: chrono::DateTime<Local>) -> String {
     (at + Duration::microseconds(500)).format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
 }

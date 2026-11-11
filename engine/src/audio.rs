@@ -5,7 +5,7 @@
 //! out) and gets notes back (this deck started at frame N, that one ended). Time is counted in
 //! frames played, so a deck asked to start at frame N starts exactly there.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,8 @@ pub struct DeckShared {
     /// With silence trimming: the frame after the last audible one (set before `done`); u64::MAX if
     /// not trimmed. The mixer stops the deck there.
     pub end_frames: AtomicU64,
+    /// The loudness correction it plays with, in hundredths of a dB (for the status).
+    pub gain_millibels: AtomicI64,
 }
 
 impl DeckShared {
@@ -63,6 +65,7 @@ impl DeckShared {
             length_hint: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
             end_frames: AtomicU64::new(u64::MAX),
+            gain_millibels: AtomicI64::new(0),
         }
     }
 

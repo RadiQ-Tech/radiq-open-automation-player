@@ -125,7 +125,8 @@ impl Library {
     }
 
     /// Scans `folders` in the background, unless a scan is already running. `log` gets a summary.
-    pub fn scan(self: &Arc<Self>, folders: Vec<String>, log: impl Fn(&str) + Send + 'static) -> bool {
+    /// `done` gets the summary and every track's path.
+    pub fn scan(self: &Arc<Self>, folders: Vec<String>, done: impl Fn(&str, Vec<String>) + Send + 'static) -> bool {
         if self.scanning.swap(true, Ordering::AcqRel) {
             return false;
         }
@@ -174,11 +175,12 @@ impl Library {
                 let _ = std::fs::write(library.data_dir.join("library.json"), text);
             }
             let count = tracks.len();
+            let paths: Vec<String> = tracks.iter().map(|t| t.path.clone()).collect();
             *library.contents.lock().unwrap() = Contents::new(tracks);
             let summary = json!({"tracks": count, "new": new, "changed": read_again, "gone": gone,
                                  "seconds": (begun.elapsed().as_secs_f64() * 10.0).round() / 10.0, "missing_folders": missing});
-            log(&format!("library scanned: {count} tracks ({new} new, {read_again} changed, {gone} gone) in {:.1} s{}", begun.elapsed().as_secs_f64(),
-                if missing.is_empty() { String::new() } else { format!("; folders not found: {}", missing.join(", ")) }));
+            done(&format!("library scanned: {count} tracks ({new} new, {read_again} changed, {gone} gone) in {:.1} s{}", begun.elapsed().as_secs_f64(),
+                if missing.is_empty() { String::new() } else { format!("; folders not found: {}", missing.join(", ")) }), paths);
             *library.last_scan.lock().unwrap() = summary;
             library.scanning.store(false, Ordering::Release);
         });
