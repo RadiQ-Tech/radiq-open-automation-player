@@ -9,6 +9,9 @@
         README.txt
     dist/RadiQ-Player-<version>-windows.zip
 
+On Linux the same, without .exe (RadiQ-Player-<version>-linux.zip). On macOS the package is
+"RadiQ Player.app" with the engine inside it (Contents/MacOS), zipped as RadiQ-Player-<version>-macos.zip.
+
 The engine is built with cargo (PATH as in CLAUDE.md), the window with PyInstaller. build/ holds
 PyInstaller's work files.
 """
@@ -21,6 +24,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
+PLATFORM = "windows" if WINDOWS else "macos" if MACOS else "linux"
 ENGINE = "radiq-engine.exe" if WINDOWS else "radiq-engine"
 NAME = "RadiQ Player"
 
@@ -35,9 +40,9 @@ the engine's settings if one is set.
 
 - Start with Windows: tick it at the bottom of the window. The engine then starts when you log in,
   under its watchdog, which restarts it if it ever stops. If it was playing, it plays on.
-- Settings: {data}\\config.json (sound output, password, crossfade, volume, output_delay_ms).
+- Settings: {data}{sep}config.json (sound output, password, crossfade, volume, output_delay_ms).
   Restart the engine after changing it.
-- Logs: {data}\\engine.log and playlog.jsonl.
+- Logs: {data}{sep}engine.log and playlog.jsonl.
 - Keep this folder where it is (not under Program Files); move it before ticking Start with Windows.
 """
 
@@ -59,15 +64,27 @@ def main():
                    check=True)
     folder = dist / NAME
     shutil.copy2(ROOT / "engine" / "target" / "release" / ENGINE, folder / ENGINE)
-    data = r"%APPDATA%\RadiQ Player" if WINDOWS else "~/.local/share/radiq-player"
-    window = f"{NAME}.exe" if WINDOWS else NAME
-    (folder / "README.txt").write_text(README.format(version=ver, window=window, data=data), encoding="utf-8")
-    archive = dist / f"RadiQ-Player-{ver}-{'windows' if WINDOWS else sys.platform}.zip"
+    data = {"windows": r"%APPDATA%\RadiQ Player", "macos": "~/Library/Application Support/RadiQ Player"}.get(PLATFORM, "~/.local/share/radiq-player")
+    window = {"windows": f"{NAME}.exe", "macos": f"{NAME}.app"}.get(PLATFORM, NAME)
+    readme = README.format(version=ver, window=window, data=data, sep="\\" if WINDOWS else "/")
+    if not WINDOWS:
+        readme = readme.replace("Start with Windows", "Start when I log in").replace("Program Files", "Applications")
+    (folder / "README.txt").write_text(readme, encoding="utf-8")
+    archive = dist / f"RadiQ-Player-{ver}-{PLATFORM}.zip"
     archive.unlink(missing_ok=True)
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-        for path in sorted(folder.rglob("*")):
-            if path.is_file():
-                z.write(path, Path(NAME) / path.relative_to(folder))
+    if MACOS:
+        # the window finds the engine next to its own executable, inside the bundle
+        app = dist / f"{NAME}.app"
+        engine = app / "Contents" / "MacOS" / ENGINE
+        shutil.copy2(ROOT / "engine" / "target" / "release" / ENGINE, engine)
+        shutil.copy2(folder / "README.txt", dist / "README.txt")
+        # ditto keeps the bundle's links and permissions
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)], check=True)
+    else:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+            for path in sorted(folder.rglob("*")):
+                if path.is_file():
+                    z.write(path, Path(NAME) / path.relative_to(folder))
     size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
     print(f"\n{folder} ({size / 1e6:.0f} MB)\n{archive} ({archive.stat().st_size / 1e6:.0f} MB)")
 

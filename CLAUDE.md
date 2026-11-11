@@ -27,6 +27,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `export PATH="$HOME/.cargo/bin:/d/dev/mingw64/bin:$PATH"`
 - `cargo build --release` takes ~9 minutes from clean on this PC (low memory); incremental ~1 minute.
 - Window: system Python 3.12 with PyQt6 (already installed for RadiQ Desktop).
+- CI: `.github/workflows/build.yml` builds, packages and runs the no-sound-card tests on Windows,
+  Linux and macOS (zips as run artifacts). macOS gets `RadiQ Player.app` with the engine inside.
 - Package: `python tools/make_package.py` (cargo + PyInstaller 6.10) -> `dist/RadiQ Player/` and the zip.
 - The engine is a Windows GUI-subsystem exe (no console); it attaches to the terminal that starts it.
 - This PC's own engine data: `%APPDATA%\RadiQ Player` (config has output_delay_ms 31 for the Realtek).

@@ -1,0 +1,89 @@
+# Builds RadiQ Player on Windows, Linux and macOS, packages it and runs the tests that need no sound
+# card (the engine plays to its "null" output). The zips are kept as the run's artifacts.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-22.04
+            name: linux
+          - os: macos-latest
+            name: macos
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux libraries (ALSA for the sound card, xcb for Qt)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libegl1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages
+        run: python -m pip install PyQt6 pyinstaller==6.10.0
+
+      - name: Engine
+        working-directory: engine
+        run: cargo build --release
+
+      - name: Unit tests
+        working-directory: engine
+        run: cargo test --release
+
+      - name: Package
+        run: python tools/make_package.py --skip-engine
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RadiQ-Player-${{ matrix.name }}
+          path: dist/*.zip
+
+      - name: Playback, events, play log, library, loudness
+        run: python tools/e2e_test.py
+      - name: Music scheduling
+        if: success() || failure()
+        run: python tools/music_test.py
+      - name: Jingle buttons
+        if: success() || failure()
+        run: python tools/cart_test.py
+      - name: Silence alarm
+        if: success() || failure()
+        run: python tools/silence_test.py
+      - name: Voice tracks
+        if: success() || failure()
+        run: python tools/voicetrack_test.py
+      - name: Streaming
+        if: success() || failure()
+        run: python tools/stream_test.py
+
+      - name: The window opens
+        if: success() || failure()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -c "import sys; sys.path.insert(0, 'window'); import radiq_player_window as w; from PyQt6.QtWidgets import QApplication; app = QApplication(sys.argv); d = w.StreamDialog({}); d.show(); app.processEvents(); print('ok')"
