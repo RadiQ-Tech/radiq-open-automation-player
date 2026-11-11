@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error` |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error` |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?}]` |
@@ -20,9 +20,10 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?}]` |
 | `POST /api/volume` | `{"value": 0-100}` | |
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
-| `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display}], scanning, scanned, last_scan, folders}`; `search` matches every word in artist, title, album or path |
+| `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
+| `GET /api/loudness?file=D:\a.mp3` | | `{file, loudness: {lufs, peak, gain_db} or null, pending}`; a file not measured yet is measured next |
 | `GET /api/devices` | | sound outputs on this PC |
 | `GET /api/probe?file=...` | | `{sample_rate, channels, seconds}` of a file |
 | `POST /api/debug/output-lost` | `{"value": seconds}` | only with `--debug`: the output stops for that long, as if the sound card was unplugged (tests) |
@@ -62,6 +63,18 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 - `trim_silence` (config.json, default true): the silence at the start and the end of every file is
   skipped (quieter than `silence_db`, default -45 dBFS), so songs, ads and breaks follow tightly. A
   play's `start_time` is its first audible sample; the next song starts from the last audible one.
+
+## Loudness
+
+- `normalize_loudness` (config.json, default true): every file plays at the same loudness,
+  `loudness_target` (default -16 LUFS). Each file is measured once (EBU R128, integrated loudness and
+  peak) in the background and kept in `loudness.json`; it is measured again only when it changes.
+- The files of RadiQ's events and the queue are measured first (when added, and at start), the
+  library after (153 songs take about a minute on this PC). A file not measured yet plays as it is.
+- A file is turned up at most 10 dB, and never so far that its peak goes above -1 dBFS; it is turned
+  down at most 24 dB. The correction is in the status (`now_playing.gain_db`).
+- Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
+  a full-scale click.
 
 ## Running unattended
 

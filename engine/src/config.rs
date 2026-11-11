@@ -46,6 +46,16 @@ pub struct Config {
     /// The music library's folders (scanned with their subfolders).
     #[serde(default)]
     pub music_folders: Vec<String>,
+    /// Play every file at the same loudness (each is measured once, EBU R128).
+    #[serde(default = "yes")]
+    pub normalize_loudness: bool,
+    /// The loudness files are brought to, in LUFS.
+    #[serde(default = "default_loudness_target")]
+    pub loudness_target: f64,
+}
+
+fn default_loudness_target() -> f64 {
+    -16.0
 }
 
 fn default_silence_db() -> f64 {
@@ -58,7 +68,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new() }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target() }
     }
 }
 

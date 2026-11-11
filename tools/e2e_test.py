@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import wave
 from datetime import datetime, timedelta
@@ -33,14 +34,14 @@ VOLUME = int(option("--volume", "30"))
 API = f"http://127.0.0.1:{PORT}/api"
 
 
-def tone(path, seconds, rate=44100, channels=2, freq=440.0):
+def tone(path, seconds, rate=44100, channels=2, freq=440.0, amp=8000):
     with wave.open(str(path), "wb") as w:
         w.setnchannels(channels)
         w.setsampwidth(2)
         w.setframerate(rate)
         frames = bytearray()
         for i in range(int(seconds * rate)):
-            v = int(8000 * math.sin(2 * math.pi * freq * i / rate))
+            v = int(amp * math.sin(2 * math.pi * freq * i / rate))
             frames += struct.pack("<h", v) * channels
         w.writeframes(bytes(frames))
 
@@ -103,6 +104,8 @@ def main():
     tone(media / "ad.wav", 2.0, freq=880)
     tone(media / "soft.wav", 1.0, freq=990)
     padded(media / "padded.wav", 1.5, 2.0, 2.0)
+    tone(media / "loud.wav", 3.0, freq=1000, amp=16000)
+    tone(media / "quiet.wav", 3.0, freq=1000, amp=4000)  # 12 dB quieter
     music = work / "music"
     (music / "Bongo").mkdir(parents=True)
     tagged_mp3(music / "Bongo" / "track01.mp3", "Kamwambie", "Diamond")
@@ -266,12 +269,34 @@ def main():
         time.sleep(0.5)
         again = call("GET", "/library").get("last_scan", {})
         results.append(check("a rescan reads only changed files", again.get("new") == 0 and again.get("changed") == 0 and again.get("tracks") == 2, again))
+        call("POST", "/stop")  # (playing, an empty queue would take the silent MP3 at once)
         call("POST", "/queue", {"files": [tagged.get("path", "")]})
         titles = [q["title"] for q in call("GET", "/queue")]
         results.append(check("the queue shows the tags", "Diamond - Kamwambie" in titles, titles))
         call("POST", "/queue/clear", {})
 
-        # 10. stop, the log on disk, underruns
+        # 10. loudness: each file measured (EBU R128) and brought to -16 LUFS
+        measured = {}
+        for name in ("loud.wav", "quiet.wav"):
+            path = urllib.parse.quote(str(media / name))
+            for _ in range(40):
+                measured[name] = call("GET", f"/loudness?file={path}").get("loudness")
+                if measured[name]:
+                    break
+                time.sleep(0.25)
+        loud, quiet = measured.get("loud.wav") or {}, measured.get("quiet.wav") or {}
+        apart = (loud.get("lufs") or 0) - (quiet.get("lufs") or 0)
+        results.append(check("loudness measured: the files are 12 dB apart", abs(apart - 12.0) < 0.3, measured))
+        results.append(check("...and turned to the same level (gains 12 dB apart)", abs((quiet.get("gain_db", 0) - loud.get("gain_db", 0)) - 12.0) < 0.3
+                             and abs(loud.get("lufs", 0) + loud.get("gain_db", 0) + 16.0) < 0.2, (loud.get("gain_db"), quiet.get("gain_db"))))
+        call("POST", "/queue", {"files": [str(media / "quiet.wav")]})
+        call("POST", "/play")
+        time.sleep(0.5)
+        now = call("GET", "/status").get("now_playing") or {}
+        results.append(check("the quiet file plays turned up", abs((now.get("gain_db") or 0) - quiet.get("gain_db", 99)) < 0.05, now.get("gain_db")))
+        call("POST", "/queue/clear", {})
+
+        # 11. stop, the log on disk, underruns
         call("POST", "/stop")
         time.sleep(0.6)
         log = (work / "data" / "playlog.jsonl").read_text(encoding="utf-8").splitlines()

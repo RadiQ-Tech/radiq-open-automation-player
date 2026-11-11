@@ -129,9 +129,23 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             let limit = query_value(query, "limit").and_then(|v| v.parse().ok()).unwrap_or(200);
             let mut answer = engine.library.search(&search, offset, limit);
             answer["folders"] = engine.library_folders();
+            let target = engine.config.lock().map(|c| c.loudness_target).unwrap_or(-16.0);
+            if let Some(tracks) = answer["tracks"].as_array_mut() {
+                for track in tracks {
+                    let path = track["path"].as_str().unwrap_or_default().to_string();
+                    track["loudness"] = engine.loudness.to_json(&path, target);
+                }
+            }
+            answer["loudness_pending"] = json!(engine.loudness.pending());
             Ok(answer)
         }
         (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
+        (Method::Get, ["api", "loudness"]) => {
+            let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
+            engine.loudness.request(std::slice::from_ref(&file), true);
+            let target = engine.config.lock().map(|c| c.loudness_target).unwrap_or(-16.0);
+            Ok(json!({"file": file, "loudness": engine.loudness.to_json(&file, target), "pending": engine.loudness.pending()}))
+        }
         (Method::Get, ["api", "library", "folders"]) => Ok(engine.library_folders()),
         (Method::Post, ["api", "library", "folders"]) => engine.set_library_folders(parse::<Folders>(body)?.folders),
         _ => Err((404, format!("no {} {}", method, path))),
