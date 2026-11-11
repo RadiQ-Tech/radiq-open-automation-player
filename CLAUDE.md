@@ -11,6 +11,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   get_last_played; optional playback info, mic, volume), registered in `Players/registry.py`. RadiQ adds
   each ad break as one event whose file is a .m3u playlist, and each pre-recorded program as an event with
   its recording; it confirms plays from `get_last_played` (matching by file name and start time).
+- The adapter for RadiQ Desktop is kept in `integration/radiq_desktop/RadiqPlayer/` (README there). The user
+  asked (2026-11-11) not to edit RadiQ Desktop until the player is finished; the test only reads its
+  `Players/base.py`.
 - RadiQ Online backend (Laravel): `D:\TheCoverage\radiq_backend\radiq_backend_version_2`.
 
 ## Build
@@ -31,6 +34,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/e2e_test.py [--log]` - runs the release engine with `--device null` on port 9399 and a
   temp data folder: crossfade gaps exact, hard event within 2 ms (it is 0 ms), soft event, missing file,
   play log, no underruns. 15 checks.
+- `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - **This PC is the user's on-air studio PC** (RadiQ + RadioBOSS run on it). Never play test audio aloud
   on the default output without asking; use `--device null`.
 

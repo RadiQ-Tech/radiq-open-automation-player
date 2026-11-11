@@ -21,19 +21,17 @@
 Not yet tried on a real sound card: the tests run with `--device null`. Try it on a PC that isn't on
 air, or with headphones, before a station uses it.
 
+## Ready for RadiQ Desktop (2026-11-11)
+
+- The adapter `integration/radiq_desktop/RadiqPlayer/` (RadiQ's `RadioPlayer`: status, events, add,
+  delete, run, last played, playback info, volume) and how to install it (`integration/radiq_desktop/README.md`).
+  RadiQ Desktop itself is not changed until the player is finished.
+- Engine: events list their next start and countdown; screen events (a mention's script) play nothing.
+- `tools/radiq_link_test.py`: 21 checks of the adapter against the engine.
+
 ## Next
 
-1. **Link with RadiQ Desktop** (in radiq_desktop_app_v3): `Players/RadiqPlayer/` implementing
-   `Players/base.py` `RadioPlayer`, registered in `Players/registry.py`:
-   - `get_status` → `GET /api/status` (`version`)
-   - `get_events` → `GET /api/events` → `player_event(...)` rows (RadiQ's events have `source: "radiq"`)
-   - `add_event(event)` → `POST /api/events` with name = task_name, time = start_time, days from `day`,
-     start/end date, files = [file_path] (RadiQ's break playlist .m3u or a program's recording),
-     hard = true, category, source = "radiq"; returns the id
-   - `delete_event` → `DELETE /api/events/{id}`, `run_event` → `POST /api/events/{id}/run`
-   - `get_last_played` → `GET /api/played` → `[{'filename', 'start_time': datetime}]`
-   - optional: `get_playback_info` (current/prev/next), `set_volume`
-   - Settings: host/port/key like RadioBOSS; the week schedule's signatures work unchanged.
+1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
 2. **Real sound card**: check latency and the play log's start times against a recording; device
    change / unplug handling (re-open the output, keep the clock).
 3. **Run as a background service** (Windows service / launchd / systemd) and start with the PC;

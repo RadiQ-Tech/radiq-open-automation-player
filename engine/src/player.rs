@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::audio::{Clock, Cmd, DeckShared, Note, Voice};
 use crate::config::Config;
 use crate::deck;
-use crate::schedule::{expand, Event};
+use crate::schedule::{self, expand, sounds, Event};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Decks are opened this far ahead of their start so their decoder has filled some audio.
@@ -389,9 +389,10 @@ impl Engine {
     /// Starts an event exactly at `at`: what is playing fades out to end there.
     fn fire_hard(&self, st: &mut State, event: &Event, at: NaiveDateTime) {
         st.fired.insert(event.id, at);
-        let files = expand(&event.files);
+        let files = sounds(&event.files);
         if files.is_empty() {
-            self.log(&format!("event \"{}\" has no files to play", event.name));
+            // a screen event (a presenter's script) or a playlist with nothing in it: what is playing goes on
+            self.log(&format!("event \"{}\" has nothing to play", event.name));
             return;
         }
         let now = self.clock.now_frame();
@@ -422,7 +423,11 @@ impl Engine {
     /// Puts an event's files next in the queue: they play when the current song ends.
     fn fire_soft(&self, st: &mut State, event: &Event, at: NaiveDateTime) {
         st.fired.insert(event.id, at);
-        let files = expand(&event.files);
+        let files = sounds(&event.files);
+        if files.is_empty() {
+            self.log(&format!("event \"{}\" has nothing to play", event.name));
+            return;
+        }
         self.unschedule(st, 0);
         let items: Vec<QueueItem> = files.iter().map(|f| Self::item(st, f, Some(event))).collect();
         for item in items.into_iter().rev() {
@@ -585,9 +590,24 @@ impl Engine {
         Ok(json!({"cleared": true}))
     }
 
+    /// The events, each with its next start (`next_at`, `in_seconds`; null when it won't run again) and
+    /// `plays: false` for a screen event.
     pub fn events(&self) -> Value {
         let st = self.lock();
-        json!(st.events)
+        let wall = Local::now().naive_local();
+        let list: Vec<Value> = st
+            .events
+            .iter()
+            .map(|e| {
+                let mut value = json!(e);
+                let next = if e.enabled { e.next_at_or_after(wall) } else { None };
+                value["next_at"] = json!(next.map(|at| at.format("%Y-%m-%dT%H:%M:%S").to_string()));
+                value["in_seconds"] = json!(next.map(|at| (at - wall).num_milliseconds() as f64 / 1000.0));
+                value["plays"] = json!(e.files.iter().any(|f| schedule::is_playlist(f) || schedule::is_sound(f)));
+                value
+            })
+            .collect();
+        json!(list)
     }
 
     pub fn add_event(&self, mut event: Event) -> ApiResult {

@@ -23,7 +23,10 @@ pub struct Event {
     pub start_date: Option<String>,
     #[serde(default)]
     pub end_date: Option<String>,
-    /// Audio files and playlists (.m3u / .m3u8 / .pls), played in order.
+    /// Audio files and playlists (.m3u / .m3u8 / .pls), played in order. Files that aren't sound (a
+    /// presenter's PDF script) and an empty list make a "screen" event: it is listed with its countdown
+    /// but plays nothing and leaves what is playing alone.
+    #[serde(default)]
     pub files: Vec<String>,
     /// Hard: starts exactly on time, fading out what is playing. Soft: plays after the current song.
     #[serde(default = "yes")]
@@ -74,9 +77,6 @@ impl Event {
         if parse_time(&self.time).is_none() {
             return Err(format!("time \"{}\" is not HH:MM or HH:MM:SS", self.time));
         }
-        if self.files.is_empty() {
-            return Err("an event needs at least one file".into());
-        }
         if self.days.iter().any(|d| !(1..=7).contains(d)) {
             return Err("days are 1 (Monday) to 7 (Sunday)".into());
         }
@@ -89,11 +89,30 @@ impl Event {
     }
 }
 
+fn extension(path: &str) -> Option<String> {
+    Path::new(path).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase())
+}
+
+/// False for a file that is clearly not sound (a .pdf or .docx script, an image...): an event doesn't
+/// try to play it. A file with no extension is tried.
+pub fn is_sound(path: &str) -> bool {
+    const SOUND: &[&str] = &[
+        "mp3", "mp2", "mp1", "wav", "wave", "flac", "ogg", "oga", "opus", "aac", "m4a", "mp4", "alac", "aif", "aiff",
+        "aifc", "caf", "wma", "mka", "webm",
+    ];
+    match extension(path) {
+        None => true,
+        Some(ext) => SOUND.contains(&ext.as_str()),
+    }
+}
+
+/// What an event plays: its files with playlists opened, minus anything that isn't sound.
+pub fn sounds(files: &[String]) -> Vec<String> {
+    expand(files).into_iter().filter(|f| is_sound(f)).collect()
+}
+
 pub fn is_playlist(path: &str) -> bool {
-    matches!(
-        Path::new(path).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref(),
-        Some("m3u") | Some("m3u8") | Some("pls")
-    )
+    matches!(extension(path).as_deref(), Some("m3u") | Some("m3u8") | Some("pls"))
 }
 
 /// The audio files an event or queue entry plays: playlists are opened (one level), their relative
@@ -180,6 +199,17 @@ mod tests {
         assert!(event("25:00", vec![]).validate().is_err());
         assert!(event("09:30", vec![8]).validate().is_err());
         assert!(event("09:30", vec![1, 7]).validate().is_ok());
+        let mut screen = event("09:30", vec![]);
+        screen.files.clear();
+        assert!(screen.validate().is_ok());
+    }
+
+    #[test]
+    fn scripts_are_not_played() {
+        assert!(is_sound(r"D:\ads\Ad.MP3") && is_sound(r"C:\RadiQ\x.m4a") && is_sound("noext"));
+        assert!(!is_sound(r"C:\RadiQ\files\Mention.pdf") && !is_sound("script.docx"));
+        let files = sounds(&["script.pdf".into(), "ad.mp3".into()]);
+        assert_eq!(files, vec!["ad.mp3".to_string()]);
     }
 
     #[test]
