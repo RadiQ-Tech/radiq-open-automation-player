@@ -72,6 +72,7 @@ QGroupBox { border: 1px solid #2a2f38; border-radius: 6px; margin-top: 10px; pad
 QGroupBox::title { subcontrol-origin: margin; left: 10px; color: #9aa3b2; }
 QComboBox { background: #232831; border: 1px solid #2f3540; border-radius: 4px; padding: 3px 6px; }
 QPushButton#stop { color: #f87171; }
+QPushButton#mic:checked { background: #b91c1c; border-color: #ef4444; font-weight: bold; }
 QTabWidget::pane { border: 1px solid #2a2f38; border-radius: 6px; }
 QTabBar::tab { background: #1b1f26; padding: 7px 16px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
 QTabBar::tab:selected { background: #232831; }
@@ -185,6 +186,52 @@ class CategoryDialog(FoldersDialog):
     def accept(self):
         if self.name.text().strip():
             super().accept()
+
+
+class InputDialog(QDialog):
+    """The mic/line input."""
+
+    def __init__(self, info, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Mic / line input")
+        self.resize(520, 220)
+        form = QFormLayout(self)
+        self.device = QComboBox()
+        self.device.addItem("No input", None)
+        self.device.addItem("Default input", "")
+        for name in info.get("devices", []):
+            self.device.addItem(name, name)
+        current = info.get("device")
+        index = self.device.findData(current) if current is not None else 0
+        if current and index < 0:
+            self.device.addItem(current, current)
+            index = self.device.count() - 1
+        self.device.setCurrentIndex(max(index, 0))
+        form.addRow("Input", self.device)
+        self.gain = QSpinBox()
+        self.gain.setRange(-20, 40)
+        self.gain.setSuffix(" dB")
+        self.gain.setMinimumWidth(100)
+        self.gain.setValue(int(info.get("gain_db", 0)))
+        form.addRow("Gain", self.gain)
+        self.duck = QSpinBox()
+        self.duck.setRange(0, 60)
+        self.duck.setSuffix(" dB")
+        self.duck.setMinimumWidth(100)
+        self.duck.setValue(int(round(-info.get("duck_db", -12))))
+        form.addRow("Music dips by (mic open)", self.duck)
+        error = (info.get("state") or {}).get("error")
+        if error:
+            note = QLabel(f"⚠ {error}")
+            note.setWordWrap(True)
+            form.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def config(self):
+        return {"device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value()}
 
 
 class SilenceDialog(QDialog):
@@ -394,6 +441,20 @@ class StudioWindow(QMainWindow):
             button.setObjectName(name)
             button.clicked.connect(slot)
             controls.addWidget(button)
+        controls.addSpacing(12)
+        self.mic = QPushButton("🎙  Mic")
+        self.mic.setObjectName("mic")
+        self.mic.setCheckable(True)
+        self.mic.setToolTip("Open or close the mic (Ctrl+M); the music dips while it is open")
+        self.mic.clicked.connect(lambda on: self.api.call("POST", "/input/open", {"value": on}, self.mic_switched))
+        controls.addWidget(self.mic)
+        self.mic_meter = QProgressBar()
+        self.mic_meter.setObjectName("meter")
+        self.mic_meter.setRange(0, 600)
+        self.mic_meter.setTextVisible(False)
+        self.mic_meter.setFixedSize(70, 8)
+        self.mic_meter.setToolTip("Mic level")
+        controls.addWidget(self.mic_meter)
         controls.addStretch()
         controls.addWidget(QLabel("Crossfade"))
         self.crossfade = QDoubleSpinBox()
@@ -431,6 +492,9 @@ class StudioWindow(QMainWindow):
         self.footer = QLabel("")
         self.footer.setObjectName("muted")
         bottom.addWidget(self.footer, 1)
+        mic_setup = QPushButton("Mic/line…")
+        mic_setup.clicked.connect(self.edit_input)
+        bottom.addWidget(mic_setup)
         silence = QPushButton("Silence alarm…")
         silence.clicked.connect(self.edit_silence)
         bottom.addWidget(silence)
@@ -446,6 +510,7 @@ class StudioWindow(QMainWindow):
         self.tabs.currentChanged.connect(lambda index: index == 2 and self.load_music())
         for n in range(1, 13):
             QShortcut(QKeySequence(f"F{n}"), self, activated=lambda n=n: self.press_cart(n))
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.mic.click)
 
     def build_queue(self):
         page = QWidget()
@@ -747,6 +812,13 @@ class StudioWindow(QMainWindow):
         self.status = status
         level = max(status.get("level_db") or [-100])
         self.meter.setValue(int(max(0, min(600, (level + 60) * 10))))
+        mic = status.get("mic") or {}
+        if not self.mic.isDown():
+            self.mic.setChecked(bool(mic.get("open")))
+        self.mic.setEnabled(bool(mic.get("input")) or bool(mic.get("open")))
+        self.mic.setToolTip(f"Open or close the mic (Ctrl+M): {mic.get('input')}" if mic.get("input")
+                            else f"No input: {mic.get('error')}" if mic.get("error") else "No input set: Mic/line… below")
+        self.mic_meter.setValue(int(max(0, min(600, ((mic.get("level_db") or -100) + 60) * 10))))
         playing = status.get("carts_playing") or []
         if playing or self.carts_playing:
             self.load_carts()
@@ -850,6 +922,28 @@ class StudioWindow(QMainWindow):
 
     def rescan_library(self):
         self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
+
+    def mic_switched(self, _answer, error):
+        if error:
+            self.footer.setText(f"⚠ {error}")
+        self.refresh_status()
+
+    def edit_input(self):
+        def got(info, error):
+            if error:
+                QMessageBox.warning(self, "Mic / line input", error)
+                return
+            dialog = InputDialog(info or {}, self)
+            if dialog.exec():
+                self.api.call("POST", "/input", dialog.config(), self.input_saved)
+        self.api.call("GET", "/input", done=got)
+
+    def input_saved(self, answer, error):
+        if error:
+            QMessageBox.warning(self, "Mic / line input", error)
+            return
+        state = (answer or {}).get("state") or {}
+        self.footer.setText(f"Input: {state.get('input')}" if state.get("input") else f"⚠ input: {state.get('error')}" if state.get("error") else "No input")
 
     def edit_silence(self):
         def got(alert, error):

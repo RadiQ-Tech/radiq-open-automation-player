@@ -13,7 +13,7 @@ use chrono::{Duration, Local, NaiveDateTime, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::audio::{Clock, Cmd, DeckShared, Mixer, Note, Voice};
+use crate::audio::{Clock, Cmd, DeckShared, Live, Mixer, Note, Voice, CHANNELS};
 use crate::config::Config;
 use crate::deck;
 use crate::library::{self, Library};
@@ -87,6 +87,13 @@ impl Carts {
     fn duck_level(&self) -> f32 {
         10f32.powf(self.duck_db as f32 / 20.0)
     }
+}
+
+/// The mic/line input (see Config::input).
+struct InputSide {
+    shared: Arc<crate::input::LiveShared>,
+    running: Option<crate::input::Running>,
+    error: Option<String>,
 }
 
 /// The dead-air watch (see Config::silence_alert).
@@ -197,6 +204,7 @@ pub struct Engine {
     pub loudness: Arc<Loudness>,
     pub music: Mutex<Setup>,
     carts: Mutex<Carts>,
+    input: Mutex<InputSide>,
     state: Mutex<State>,
 }
 
@@ -223,7 +231,9 @@ impl Engine {
         let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let carts: Carts = std::fs::read_to_string(data_dir.join("carts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let duck = carts.duck_level();
+        let input = InputSide { shared: crate::input::LiveShared::new(config.input.gain_db, config.input.duck_db), running: None, error: None };
         let engine = Arc::new(Engine {
+            input: Mutex::new(input),
             carts: Mutex::new(carts),
             library,
             loudness,
@@ -272,6 +282,19 @@ impl Engine {
     }
 
     pub fn start(self: &Arc<Self>) {
+        // the input: started now, and again when it fails (every 2 s)
+        self.start_input();
+        let watcher = self.clone();
+        let _ = std::thread::Builder::new().name("radiq-input-watch".into()).spawn(move || loop {
+            std::thread::sleep(StdDuration::from_secs(2));
+            let lost = {
+                let input = watcher.input.lock().unwrap();
+                input.shared.lost.load(Ordering::Acquire) || (input.running.is_none() && input.error.is_some())
+            };
+            if lost && watcher.config.lock().map(|c| c.input.device.is_some()).unwrap_or(false) {
+                watcher.start_input_if(true);
+            }
+        });
         let engine = self.clone();
         std::thread::Builder::new()
             .name("radiq-control".into())
@@ -526,6 +549,7 @@ impl Engine {
                     }
                 }
                 Note::Release(voice) => drop(voice), // its ring buffer is freed here, not on the audio thread
+                Note::ReleaseLive(live) => drop(live),
             }
         }
         for play in played {
@@ -932,6 +956,7 @@ impl Engine {
     // --- the API ---
 
     pub fn status(&self) -> Value {
+        let mic = self.mic_json(); // before the state's lock (start_input takes them the other way)
         let st = self.lock();
         let now_frame = self.clock.now_frame();
         let on_air = st.active.iter().filter(|a| a.deck.started_at().is_some_and(|s| s <= now_frame) && !a.deck.finished.load(Ordering::Acquire)).filter(|a| !a.outgoing).last()
@@ -975,6 +1000,7 @@ impl Engine {
             "output_delay_ms": config.output_delay_ms,
             "level_db": self.clock.level_db(),
             "silence": self.silence_state(&st),
+            "mic": mic,
             "carts_playing": st.carts_playing.iter().map(|c| c.button).collect::<Vec<_>>(),
             "music": {
                 "enabled": music.enabled,
@@ -1204,6 +1230,111 @@ impl Engine {
     pub fn played(&self, limit: usize) -> Value {
         let st = self.lock();
         json!(st.played.iter().rev().take(limit).cloned().collect::<Vec<_>>())
+    }
+
+    /// (Re)starts the input from the config; the mic stays as it was (open or closed).
+    pub fn start_input(&self) {
+        self.start_input_if(false);
+    }
+
+    /// `failed_only`: only if the input is still failed once it is this call's turn.
+    fn start_input_if(&self, failed_only: bool) {
+        // one start at a time (the retry thread and a settings change could meet)
+        static STARTING: Mutex<()> = Mutex::new(());
+        let _turn = STARTING.lock().unwrap_or_else(|p| p.into_inner());
+        if failed_only {
+            let input = self.input.lock().unwrap();
+            if !(input.shared.lost.load(Ordering::Acquire) || input.running.is_none()) {
+                return;
+            }
+        }
+        let config = self.config.lock().unwrap().input.clone();
+        let shared = {
+            let mut input = self.input.lock().unwrap();
+            if let Some(running) = input.running.take() {
+                running.stop();
+            }
+            input.shared.set(config.gain_db, config.duck_db);
+            input.shared.lost.store(false, Ordering::Release);
+            input.shared.clone()
+        };
+        let Some(device) = config.device.clone() else {
+            self.send(&mut self.lock(), Cmd::Live(None));
+            self.input.lock().unwrap().error = None;
+            return;
+        };
+        let (producer, consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS);
+        match crate::input::start(&device, self.clock.rate, producer, shared.clone()) {
+            Ok(running) => {
+                self.send(&mut self.lock(), Cmd::Live(Some(Live::new(consumer, shared))));
+                let had_error = {
+                    let mut input = self.input.lock().unwrap();
+                    let had = input.error.take();
+                    self.log(&format!("input: {}", running.name));
+                    input.running = Some(running);
+                    had
+                };
+                if had_error.is_some() {
+                    self.log("input back");
+                }
+            }
+            Err(error) => {
+                let mut input = self.input.lock().unwrap();
+                if input.error.as_deref() != Some(error.as_str()) {
+                    self.log(&format!("input: {error}"));
+                }
+                input.error = Some(error);
+            }
+        }
+    }
+
+    fn mic_json(&self) -> Value {
+        let input = self.input.lock().unwrap();
+        json!({
+            "open": input.shared.open.load(Ordering::Relaxed),
+            "level_db": input.shared.level_db(),
+            "input": input.running.as_ref().map(|r| r.name.clone()),
+            "error": input.error,
+        })
+    }
+
+    pub fn input(&self) -> Value {
+        let config = self.config.lock().unwrap().input.clone();
+        let mut answer = serde_json::to_value(&config).unwrap_or_default();
+        answer["state"] = self.mic_json();
+        answer["devices"] = json!(crate::input::list_inputs());
+        answer
+    }
+
+    pub fn set_input(&self, config: crate::config::InputConfig) -> ApiResult {
+        config.validate().map_err(bad)?;
+        let changed_device = {
+            let mut c = self.config.lock().unwrap();
+            let changed = c.input.device != config.device;
+            c.input = config;
+            c.save(&self.data_dir);
+            changed
+        };
+        if changed_device {
+            self.start_input();
+        } else {
+            let c = self.config.lock().unwrap().input.clone();
+            self.input.lock().unwrap().shared.set(c.gain_db, c.duck_db);
+        }
+        Ok(self.input())
+    }
+
+    /// Opens or closes the mic (talk-over: the music dips while it is open).
+    pub fn set_mic(&self, open: bool) -> ApiResult {
+        let input = self.input.lock().unwrap();
+        if open && input.running.is_none() {
+            return Err((409, input.error.clone().unwrap_or_else(|| "no input is set (POST /api/input)".into())));
+        }
+        if input.shared.open.swap(open, Ordering::AcqRel) != open {
+            drop(input);
+            self.log(if open { "mic open" } else { "mic closed" });
+        }
+        Ok(json!({"open": open}))
     }
 
     /// The jingle buttons, each with `playing`, `position` and `remaining` (seconds) when it plays.

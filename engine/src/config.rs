@@ -55,6 +55,44 @@ pub struct Config {
     /// What happens when the station goes silent while it should be playing.
     #[serde(default)]
     pub silence_alert: SilenceAlert,
+    /// The mic/line input.
+    #[serde(default)]
+    pub input: InputConfig,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct InputConfig {
+    /// Part of the input's name, "" for the default input, "test-tone" for a test tone; None = no input.
+    #[serde(default)]
+    pub device: Option<String>,
+    /// The input's gain, in dB.
+    #[serde(default)]
+    pub gain_db: f64,
+    /// How far the music dips while the mic is open, in dB (0 = not at all).
+    #[serde(default = "default_mic_duck")]
+    pub duck_db: f64,
+}
+
+fn default_mic_duck() -> f64 {
+    -12.0
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("defaults")
+    }
+}
+
+impl InputConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(-20.0..=40.0).contains(&self.gain_db) {
+            return Err("gain_db is -20 to 40".into());
+        }
+        if !(-60.0..=0.0).contains(&self.duck_db) {
+            return Err("duck_db is -60 to 0".into());
+        }
+        Ok(())
+    }
 }
 
 /// Dead air: the output quieter than `threshold_db` for `seconds` while playing (not paused or
@@ -124,7 +162,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default() }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default() }
     }
 }
 

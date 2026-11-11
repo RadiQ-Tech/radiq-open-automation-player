@@ -45,6 +45,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   the play log, stop, while paused, errors: 15 checks.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
+- `python tools/input_test.py` - mic/line input (port 9387) with the built-in "test-tone" input:
+  talk-over dip, gain, dead air, errors, this PC's default input opened (not played): 14 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -74,6 +76,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Silence alarm: the mixer stores `Clock::last_loud` (the last frame above the threshold, before the
   volume); `Engine::watch_silence` (each tick) counts from it only while playing with the card there.
   Webhooks go through curl in a thread. Don't point a test's webhook at a real service.
+- Mic/line input (`input.rs`): a thread holds the cpal input stream; its callback resamples into a
+  ring the mixer reads (`audio::Live`, swapped with `Cmd::Live`). Settings are atomics in
+  `LiveShared`. The engine never holds the input lock and the state lock at once.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.

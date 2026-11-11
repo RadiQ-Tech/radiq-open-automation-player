@@ -19,6 +19,7 @@ mod deck;
 mod library;
 mod loudness;
 mod music;
+mod input;
 mod player;
 mod schedule;
 mod service;
