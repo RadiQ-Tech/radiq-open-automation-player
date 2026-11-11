@@ -18,8 +18,20 @@ target\release\radiq-engine.exe              # default sound output
 target\release\radiq-engine.exe --list-devices
 target\release\radiq-engine.exe --device null   # no sound card: silent clock (tests)
 
-python window\radiq_player_window.py         # starts the engine itself if it isn't running
+target\release\radiq-engine.exe --supervise  # under its watchdog: restarted if it crashes or hangs
+target\release\radiq-engine.exe service install   # start the watchdog at logon (status, uninstall)
+
+python window\radiq_player_window.py         # starts the engine (with its watchdog) if it isn't running
 ```
+
+## Package
+
+```
+python tools\make_package.py    # dist\RadiQ Player\ (window + engine) and dist\RadiQ-Player-<version>-windows.zip
+```
+
+A portable folder: unzip it anywhere (not under Program Files) and open `RadiQ Player.exe`. Its
+"Start with Windows" box starts the engine at logon; if it was playing, it plays on.
 
 Settings, the schedule (`events.json`), the queue and the play log (`playlog.jsonl`) are kept in
 `%APPDATA%\RadiQ Player` (Windows), `~/Library/Application Support/RadiQ Player` (macOS) or
@@ -30,4 +42,7 @@ Settings, the schedule (`events.json`), the queue and the play log (`playlog.jso
 ```
 cd engine && cargo test                # schedule rules, playlists
 python tools\e2e_test.py               # whole engine, no sound card: crossfade timing, hard event to the ms
+python tools\radiq_link_test.py        # the RadiQ Desktop adapter against the engine
+python tools\service_test.py           # watchdog: kill, crash, hang, quit; start at logon
+python tools\latency_test.py           # on the sound card: play log vs. what the card plays (audible)
 ```

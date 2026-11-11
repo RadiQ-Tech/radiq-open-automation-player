@@ -6,8 +6,9 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, what's on air (`now_playing`: title, file, started, position, duration, remaining, event), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error` |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error` |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
+| `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?}]` |
 | `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first |
 | `DELETE /api/queue/{id}` | | `{"removed": id}` |
@@ -22,6 +23,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/devices` | | sound outputs on this PC |
 | `GET /api/probe?file=...` | | `{sample_rate, channels, seconds}` of a file |
 | `POST /api/debug/output-lost` | `{"value": seconds}` | only with `--debug`: the output stops for that long, as if the sound card was unplugged (tests) |
+| `POST /api/debug/hang`, `/api/debug/panic` | `{}` | only with `--debug`: the engine stops answering / crashes (watchdog tests) |
 
 ## Event
 
@@ -47,6 +49,18 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 - `category` and `source` are free labels; RadiQ uses `source: "radiq"` for the events it adds.
 - `files` that aren't sound (a presenter's PDF script) or no files make a **screen event**: it is listed
   with its countdown but plays nothing and leaves what is playing alone.
+
+## Running unattended
+
+- `radiq-engine --supervise` runs the engine under a watchdog: started again if it exits with an
+  error or doesn't answer for 30 s (it waits longer after each quick failure, up to 30 s). Exit code 0
+  (`/api/quit`) ends both. Only one engine and one watchdog run per data folder (an engine started
+  while another has the folder exits with code 5).
+- `radiq-engine service install` starts the watchdog when the user logs in: the Run registry entry
+  "RadiQ Player Engine" on Windows (no admin rights), a LaunchAgent on macOS, a systemd user unit on
+  Linux (those two not tested yet). `uninstall`, `status`.
+- `resume_on_start` (config.json, default true): after a restart it plays on if it was playing
+  (`state.json`); the song that was on air is not repeated, the queue goes on.
 
 ## Timing
 

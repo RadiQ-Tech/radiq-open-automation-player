@@ -2,9 +2,15 @@
 //! with a local web API for RadiQ Desktop and the studio window.
 //!
 //!   radiq-engine [--data-dir DIR] [--device NAME|null] [--listen ADDR] [--list-devices] [--debug]
+//!   radiq-engine --supervise [same options]    run it under the watchdog (restarted if it crashes)
+//!   radiq-engine service install|uninstall|status    start the watchdog when the user logs in
 //!
-//! --debug adds POST /api/debug/output-lost {"seconds": n}: the output stops for n seconds as if the
-//! sound card was unplugged (for tests).
+//! --debug adds test calls: POST /api/debug/output-lost {"value": seconds} (the output stops as if the
+//! sound card was unplugged), /api/debug/hang (stops answering) and /api/debug/panic (crashes).
+
+// No console window on Windows (it runs in the background); a terminal that starts it still gets
+// its output (attach_console).
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod api;
 mod audio;
@@ -12,14 +18,44 @@ mod config;
 mod deck;
 mod player;
 mod schedule;
+mod service;
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> isize;
+        fn AttachConsole(process: u32) -> i32;
+    }
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // started from a terminal without redirection: write to that terminal
+    unsafe {
+        if GetStdHandle(STD_ERROR_HANDLE) == 0 {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    attach_console();
     let args: Vec<String> = std::env::args().collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    if args.get(1).is_some_and(|a| a == "service") {
+        match service::command(args.get(2).map(String::as_str).unwrap_or("status")) {
+            Ok(message) => println!("{message}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--version") {
         println!("radiq-engine {}", player::VERSION);
         return;
@@ -35,6 +71,26 @@ fn main() {
         eprintln!("can't use {}: {error}", data_dir.display());
         std::process::exit(1);
     }
+    if args.iter().any(|a| a == "--supervise") {
+        let engine_args: Vec<String> = args.iter().skip(1).filter(|a| *a != "--supervise").cloned().collect();
+        service::supervise(&data_dir, &engine_args);
+    }
+    // one engine per data folder
+    let Some(_lock) = service::lock(&data_dir, "engine.lock") else {
+        eprintln!("another RadiQ Player engine is already running for {}", data_dir.display());
+        std::process::exit(service::EXIT_ALREADY_RUNNING);
+    };
+    // a panic anywhere ends the engine (the watchdog starts it again) instead of leaving it half alive
+    let panic_log = data_dir.join("engine.log");
+    std::panic::set_hook(Box::new(move |info| {
+        let line = format!("{} the engine stopped on an error: {info}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"));
+        eprint!("{line}");
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&panic_log) {
+            use std::io::Write;
+            let _ = file.write_all(line.as_bytes());
+        }
+        std::process::exit(101);
+    }));
     let mut config = config::Config::load(&data_dir);
     if let Some(device) = value("--device") {
         config.device = Some(device);
@@ -98,6 +154,7 @@ fn main() {
         std::process::exit(3);
     }
     engine.log(&format!("API on http://{listen}/api/status"));
+    engine.resume_if_playing();
 
     // Watches the sound output: when it is lost, waits for the sound card and goes on with the mixer.
     let mut next_try = Instant::now();

@@ -82,6 +82,7 @@ fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str, 
     match (method, parts.as_slice()) {
         (Method::Get, ["api", "status"]) => Ok(engine.status()),
         (Method::Post, ["api", "play"]) => engine.play(),
+        (Method::Post, ["api", "quit"]) => engine.quit(),
         (Method::Post, ["api", "pause"]) => engine.pause(),
         (Method::Post, ["api", "stop"]) => engine.stop(),
         (Method::Post, ["api", "next"]) => engine.next(),
@@ -114,6 +115,9 @@ fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str, 
             *engine.simulated_loss.lock().unwrap() = Some(seconds);
             Ok(json!({"output_lost_for": seconds}))
         }
+        // the engine stops answering (its state stays locked), as if it hung
+        (Method::Post, ["api", "debug", "hang"]) if debug => engine.hang(),
+        (Method::Post, ["api", "debug", "panic"]) if debug => panic!("asked through POST /api/debug/panic"),
         _ => Err((404, format!("no {} {}", method, path))),
     }
 }

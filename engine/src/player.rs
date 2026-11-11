@@ -84,6 +84,8 @@ struct State {
     last_error: Option<String>,
     cmds: rtrb::Producer<Cmd>,
     notes: rtrb::Consumer<Note>,
+    /// The play state last written to state.json.
+    saved_play: Option<PlayState>,
 }
 
 pub struct Engine {
@@ -94,6 +96,8 @@ pub struct Engine {
     pub output_lost: AtomicBool,
     /// A loss of the sound card asked for by a test (--debug), in seconds.
     pub simulated_loss: Mutex<Option<f64>>,
+    /// It was playing when it last stopped (state.json, read at start).
+    was_playing: bool,
     pub config: Mutex<Config>,
     state: Mutex<State>,
 }
@@ -110,12 +114,18 @@ impl Engine {
         let queue: VecDeque<QueueItem> = std::fs::read_to_string(data_dir.join("queue.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let next_id = events.iter().map(|e| e.id).chain(queue.iter().map(|q| q.id)).max().unwrap_or(0) + 1;
         let played = read_played(&data_dir);
+        let was_playing = std::fs::read_to_string(data_dir.join("state.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["playing"].as_bool())
+            .unwrap_or(false);
         let engine = Arc::new(Engine {
             clock,
             data_dir,
             output_name: Mutex::new(output_name),
             output_lost: AtomicBool::new(false),
             simulated_loss: Mutex::new(None),
+            was_playing,
             config: Mutex::new(config),
             state: Mutex::new(State {
                 play: PlayState::Stopped,
@@ -128,6 +138,7 @@ impl Engine {
                 last_error: None,
                 cmds,
                 notes,
+                saved_play: None,
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -284,6 +295,19 @@ impl Engine {
         self.run_schedule(&mut st);
         if st.play == PlayState::Playing {
             self.advance(&mut st);
+        }
+        if st.saved_play != Some(st.play) {
+            st.saved_play = Some(st.play);
+            let playing = st.play == PlayState::Playing;
+            let _ = std::fs::write(self.data_dir.join("state.json"), json!({"playing": playing}).to_string());
+        }
+    }
+
+    /// At start: plays on if the engine was playing when it stopped (resume_on_start).
+    pub fn resume_if_playing(&self) {
+        if self.was_playing && self.config.lock().map(|c| c.resume_on_start).unwrap_or(false) {
+            self.log("it was playing when it stopped: playing on");
+            let _ = self.play();
         }
     }
 
@@ -547,6 +571,7 @@ impl Engine {
         json!({
             "name": "RadiQ Player",
             "version": VERSION,
+            "pid": std::process::id(),
             "state": match st.play { PlayState::Playing => "playing", PlayState::Paused => "paused", PlayState::Stopped => "stopped" },
             "output": *self.output_name.lock().unwrap(),
             "output_lost": self.output_lost.load(Ordering::Acquire),
@@ -562,6 +587,26 @@ impl Engine {
             "output_delay_ms": config.output_delay_ms,
             "last_error": st.last_error,
         })
+    }
+
+    /// Ends the engine on purpose (exit code 0: the watchdog doesn't restart it). The play state is
+    /// kept, so the next start plays on if it was playing.
+    pub fn quit(&self) -> ApiResult {
+        self.log("quit (asked through the API)");
+        std::thread::spawn(|| {
+            std::thread::sleep(StdDuration::from_millis(200));
+            std::process::exit(0);
+        });
+        Ok(json!({"quitting": true}))
+    }
+
+    /// For tests (--debug): holds the state locked forever, so the engine stops answering.
+    pub fn hang(self: &Engine) -> ApiResult {
+        self.log("hanging (asked through POST /api/debug/hang)");
+        let _held = self.lock();
+        loop {
+            std::thread::sleep(StdDuration::from_secs(3600));
+        }
     }
 
     pub fn play(&self) -> ApiResult {
