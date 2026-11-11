@@ -52,6 +52,62 @@ pub struct Config {
     /// The loudness files are brought to, in LUFS.
     #[serde(default = "default_loudness_target")]
     pub loudness_target: f64,
+    /// What happens when the station goes silent while it should be playing.
+    #[serde(default)]
+    pub silence_alert: SilenceAlert,
+}
+
+/// Dead air: the output quieter than `threshold_db` for `seconds` while playing (not paused or
+/// stopped, and with the sound card there).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SilenceAlert {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default = "default_alert_seconds")]
+    pub seconds: f64,
+    #[serde(default = "default_alert_db")]
+    pub threshold_db: f64,
+    /// Skip the song that is silent (stuck, or a long silence inside it).
+    #[serde(default = "yes")]
+    pub skip: bool,
+    /// Played when there is nothing left to play: a file, a playlist or a folder (a song from it).
+    #[serde(default)]
+    pub fallback: Option<String>,
+    /// Called when the silence starts and when the sound is back: a POST of JSON, or a GET when the
+    /// address has {message} in it (e.g. a Telegram bot's sendMessage?chat_id=...&text={message}).
+    #[serde(default)]
+    pub webhook: Option<String>,
+}
+
+fn default_alert_seconds() -> f64 {
+    10.0
+}
+
+fn default_alert_db() -> f64 {
+    -50.0
+}
+
+impl Default for SilenceAlert {
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("defaults")
+    }
+}
+
+impl SilenceAlert {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(2.0..=600.0).contains(&self.seconds) {
+            return Err("seconds is 2 to 600".into());
+        }
+        if !(-90.0..=-10.0).contains(&self.threshold_db) {
+            return Err("threshold_db is -90 to -10".into());
+        }
+        if let Some(hook) = self.webhook.as_deref().filter(|h| !h.is_empty()) {
+            if !(hook.starts_with("http://") || hook.starts_with("https://")) {
+                return Err("the webhook must start with http:// or https://".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 fn default_loudness_target() -> f64 {
@@ -68,7 +124,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target() }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default() }
     }
 }
 

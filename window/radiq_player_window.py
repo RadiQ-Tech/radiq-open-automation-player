@@ -187,6 +187,62 @@ class CategoryDialog(FoldersDialog):
             super().accept()
 
 
+class SilenceDialog(QDialog):
+    """The dead-air alarm: when the station is silent while it should be playing."""
+
+    def __init__(self, alert, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Silence alarm")
+        self.resize(620, 300)
+        form = QFormLayout(self)
+        self.enabled = QCheckBox("Watch for dead air while playing")
+        self.enabled.setChecked(alert.get("enabled", True))
+        form.addRow(self.enabled)
+        self.seconds = QSpinBox()
+        self.seconds.setRange(2, 600)
+        self.seconds.setSuffix(" s")
+        self.seconds.setMinimumWidth(100)
+        self.seconds.setValue(int(alert.get("seconds", 10)))
+        form.addRow("Alarm after", self.seconds)
+        self.threshold = QSpinBox()
+        self.threshold.setRange(-90, -10)
+        self.threshold.setSuffix(" dB")
+        self.threshold.setMinimumWidth(100)
+        self.threshold.setValue(int(alert.get("threshold_db", -50)))
+        form.addRow("Silence is quieter than", self.threshold)
+        self.skip = QCheckBox("Skip the silent song")
+        self.skip.setChecked(alert.get("skip", True))
+        form.addRow(self.skip)
+        row = QHBoxLayout()
+        self.fallback = QLineEdit(alert.get("fallback") or "")
+        self.fallback.setPlaceholderText("A file, playlist or folder played when nothing is left")
+        row.addWidget(self.fallback, 1)
+        for text, folder in (("File…", False), ("Folder…", True)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _, folder=folder: self.choose(folder))
+            row.addWidget(button)
+        form.addRow("Fallback", row)
+        self.webhook = QLineEdit(alert.get("webhook") or "")
+        self.webhook.setPlaceholderText("https://… (POST of JSON; or a GET with {message} in it, e.g. a Telegram bot)")
+        form.addRow("Tell this address", self.webhook)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def choose(self, folder):
+        if folder:
+            path = QFileDialog.getExistingDirectory(self, "Fallback folder")
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, "Fallback file", "", AUDIO_FILTER)
+        if path:
+            self.fallback.setText(os.path.normpath(path))
+
+    def alert(self):
+        return {"enabled": self.enabled.isChecked(), "seconds": self.seconds.value(), "threshold_db": self.threshold.value(),
+                "skip": self.skip.isChecked(), "fallback": self.fallback.text().strip() or None, "webhook": self.webhook.text().strip() or None}
+
+
 def clock_at(music, day, hour):
     """The clock that runs on `day` (1-7) at `hour`, as the engine decides: the first rule, else the default."""
     for rule in music.get("grid", []):
@@ -375,6 +431,9 @@ class StudioWindow(QMainWindow):
         self.footer = QLabel("")
         self.footer.setObjectName("muted")
         bottom.addWidget(self.footer, 1)
+        silence = QPushButton("Silence alarm…")
+        silence.clicked.connect(self.edit_silence)
+        bottom.addWidget(silence)
         label = "Start with Windows" if sys.platform == "win32" else "Start when I log in"
         self.start_with_windows = QCheckBox(label)
         self.start_with_windows.setToolTip("Start the engine (with its watchdog) when you log in, so it plays without this window")
@@ -693,8 +752,12 @@ class StudioWindow(QMainWindow):
             self.load_carts()
         self.carts_playing = playing
         state = status.get("state", "")
-        self.state.setText(state.upper())
-        self.state.setStyleSheet({"playing": "background:#14532d;", "paused": "background:#78350f;"}.get(state, "background:#232831;"))
+        if (status.get("silence") or {}).get("alarm"):
+            self.state.setText("DEAD AIR")
+            self.state.setStyleSheet("background:#b91c1c; font-weight: bold;")
+        else:
+            self.state.setText(state.upper())
+            self.state.setStyleSheet({"playing": "background:#14532d;", "paused": "background:#78350f;"}.get(state, "background:#232831;"))
         now = status.get("now_playing")
         if now:
             self.title.setText(now.get("title") or "")
@@ -787,6 +850,22 @@ class StudioWindow(QMainWindow):
 
     def rescan_library(self):
         self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
+
+    def edit_silence(self):
+        def got(alert, error):
+            if error:
+                QMessageBox.warning(self, "Silence alarm", error)
+                return
+            dialog = SilenceDialog(alert or {}, self)
+            if dialog.exec():
+                self.api.call("POST", "/silence", dialog.alert(), self.silence_saved)
+        self.api.call("GET", "/silence", done=got)
+
+    def silence_saved(self, _answer, error):
+        if error:
+            QMessageBox.warning(self, "Silence alarm", error)
+        else:
+            self.footer.setText("Silence alarm saved")
 
     # --- jingle buttons ---
 

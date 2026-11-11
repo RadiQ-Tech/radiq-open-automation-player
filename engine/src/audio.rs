@@ -93,9 +93,22 @@ pub struct Clock {
     pub underruns: AtomicU64,
     /// The output's peak level, left and right (0-1, as f32 bits): it falls back 20 dB a second.
     level: [AtomicU32; 2],
+    /// Dead-air watch: the level (linear, f32 bits) above which the output isn't silent, and the
+    /// last frame it was above it (before the master volume).
+    silence_level: AtomicU32,
+    last_loud: AtomicU64,
 }
 
 impl Clock {
+    pub fn set_silence_db(&self, db: f64) {
+        self.silence_level.store(10f32.powf(db as f32 / 20.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// The last frame the output wasn't silent.
+    pub fn last_loud(&self) -> u64 {
+        self.last_loud.load(Ordering::Relaxed)
+    }
+
     /// The output's peak level (dBFS, left and right; -100 for silence).
     pub fn level_db(&self) -> [f64; 2] {
         self.level.each_ref().map(|l| {
@@ -112,6 +125,8 @@ impl Clock {
             anchor_nanos: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
             level: [AtomicU32::new(0), AtomicU32::new(0)],
+            silence_level: AtomicU32::new(0.003f32.to_bits()),
+            last_loud: AtomicU64::new(0),
         }
     }
 
@@ -376,6 +391,8 @@ impl Mixer {
         let frames = out.len() / out_channels.max(1);
         let duck_step = 1.0 / (DUCK_SECONDS * self.shared.rate as f32);
         let mut peak = [0.0f32; 2];
+        let mut loudest = 0.0f32; // before the master volume
+        let silence_level = f32::from_bits(self.shared.silence_level.load(Ordering::Relaxed));
         for f in 0..frames {
             let now = self.clock;
             let (mut left, mut right) = (0.0f32, 0.0f32);
@@ -438,6 +455,7 @@ impl Mixer {
                     }
                 }
             }
+            loudest = loudest.max((left * self.duck + cart_left).abs()).max((right * self.duck + cart_right).abs());
             left = ((left * self.duck + cart_left) * self.master).clamp(-1.0, 1.0);
             right = ((right * self.duck + cart_right) * self.master).clamp(-1.0, 1.0);
             peak[0] = peak[0].max(left.abs());
@@ -454,6 +472,9 @@ impl Mixer {
                 }
             }
             self.clock += 1;
+        }
+        if loudest > silence_level {
+            self.shared.last_loud.store(self.clock, Ordering::Relaxed);
         }
         // the level meter: the peak, or the held one falling 20 dB a second
         let fall = 0.1f32.powf(frames as f32 / self.shared.rate as f32);

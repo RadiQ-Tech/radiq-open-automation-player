@@ -210,7 +210,7 @@ impl Library {
 }
 
 /// The audio files under `folder` (playlists, scripts and other files left out).
-fn walk(folder: &Path, files: &mut Vec<PathBuf>) {
+pub fn walk(folder: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let path = entry.path();

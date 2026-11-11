@@ -94,9 +94,16 @@ air, or with headphones, before a station uses it.
 - An output level meter (`level_db` in the status; in the window beside the volume), also used by
   the jingle test to measure the dip.
 
+## Silence alarm (0.7.0, 2026-11-11)
+
+- Dead air while playing (10 s under -50 dBFS by default): logged, DEAD AIR in the window, the silent
+  song skipped, a fallback file/playlist/folder when nothing is left, and a webhook (POST JSON, or GET
+  with {message}, e.g. Telegram) when it starts and ends.
+- The mixer marks the last frame that wasn't silent (before the volume); the control thread decides.
+- Not done: SMS/e-mail directly (a webhook service can do it), watching a second output (the stream).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. Silence detection and alerts (the output level meter is there), mic/line input, voice tracking,
-   streaming (Icecast/Shoutcast).
+2. Mic/line input, voice tracking, streaming (Icecast/Shoutcast).
 3. Builds for macOS and Linux (CI).
