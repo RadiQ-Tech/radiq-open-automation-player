@@ -73,9 +73,16 @@ impl Contents {
     }
 }
 
-/// Paths compare without case on Windows.
-fn key(path: &str) -> String {
-    if cfg!(windows) { path.to_lowercase() } else { path.to_string() }
+/// Paths compare without case on Windows (and with either slash).
+pub fn key(path: &str) -> String {
+    if cfg!(windows) { path.to_lowercase().replace('/', "\\") } else { path.to_string() }
+}
+
+/// Whether `path` is inside `folder` (or one of its subfolders).
+fn inside(path_key: &str, folder: &str) -> bool {
+    let folder = key(folder);
+    let folder = folder.trim_end_matches(['\\', '/']);
+    !folder.is_empty() && path_key.len() > folder.len() && path_key.starts_with(folder) && matches!(path_key.as_bytes()[folder.len()], b'\\' | b'/')
 }
 
 pub struct Library {
@@ -106,6 +113,17 @@ impl Library {
     pub fn display(&self, path: &str) -> Option<String> {
         let contents = self.contents.lock().ok()?;
         contents.by_path.get(&key(path)).map(|&i| contents.tracks[i].display())
+    }
+
+    pub fn track(&self, path: &str) -> Option<Track> {
+        let contents = self.contents.lock().ok()?;
+        contents.by_path.get(&key(path)).map(|&i| contents.tracks[i].clone())
+    }
+
+    /// The tracks inside `folders` (every track when `folders` is empty).
+    pub fn tracks_under(&self, folders: &[String]) -> Vec<Track> {
+        let contents = self.contents.lock().unwrap();
+        contents.tracks.iter().filter(|t| folders.is_empty() || { let k = key(&t.path); folders.iter().any(|f| inside(&k, f)) }).cloned().collect()
     }
 
     /// Tracks whose artist, title, album or path contain every word of `search`.

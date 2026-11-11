@@ -6,10 +6,10 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error` |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
-| `GET /api/queue` | | `[{id, file, title, event_id?, event_name?}]` |
+| `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?}]` (`category`: picked by music scheduling) |
 | `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first |
 | `DELETE /api/queue/{id}` | | `{"removed": id}` |
 | `POST /api/queue/clear` | `{}` | |
@@ -17,12 +17,15 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/events` | event (below) | `{"id": n}` |
 | `DELETE /api/events/{id}` | | `{"deleted": id}` |
 | `POST /api/events/{id}/run` | `{}` | runs it now, as a hard start |
-| `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?}]` |
+| `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?, category?}]` |
 | `POST /api/volume` | `{"value": 0-100}` | |
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
+| `GET /api/music` | | the music setup (below), each category with `tracks` (songs in it), and `clock_now` |
+| `POST /api/music` | the music setup | saves it in music.json (400 if a clock names an unknown category, etc.) |
+| `POST /api/music/enabled` | `{"value": true}` | turns the automatic queue on or off |
 | `GET /api/loudness?file=D:\a.mp3` | | `{file, loudness: {lufs, peak, gain_db} or null, pending}`; a file not measured yet is measured next |
 | `GET /api/devices` | | sound outputs on this PC |
 | `GET /api/probe?file=...` | | `{sample_rate, channels, seconds}` of a file |
@@ -75,6 +78,36 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   down at most 24 dB. The correction is in the status (`now_playing.gain_db`).
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
+
+## Music scheduling
+
+When `enabled`, the engine keeps `keep_queued` songs waiting in the queue while it plays, so there is
+no dead air. RadiQ's events still cut in as before; the music goes on after them.
+
+```json
+{
+  "enabled": true,
+  "categories": [{"name": "Bongo", "folders": ["D:\\Music\\Bongo"]}, {"name": "Jingles", "folders": ["D:\\Music\\Jingles"]}],
+  "clocks": [{"name": "Day", "slots": ["Jingles", "Bongo", "Bongo"]}, {"name": "Morning", "slots": ["Jingles", "Bongo"]}],
+  "grid": [{"days": [1, 2, 3, 4, 5], "hours": [6, 7, 8, 9], "clock": "Morning"}],
+  "default_clock": "Day",
+  "song_separation_minutes": 180,
+  "artist_separation_minutes": 30,
+  "keep_queued": 2
+}
+```
+
+- A **category**'s songs are the library tracks in its folders (the folders must be inside the music
+  folders).
+- An **hour clock** plays its categories in turn, round again until the hour ends; each hour starts at
+  its first slot. A category with no songs is passed.
+- The **grid**: the first rule whose `days` (1 = Monday ... 7 = Sunday, empty = every day) and
+  `hours` (0-23, empty = every hour) match picks the clock; otherwise `default_clock`; with no clock,
+  any song of the library. The hour is the one the song is expected to start in.
+- A song isn't played again within `song_separation_minutes`, nor its artist (tag) within
+  `artist_separation_minutes`. When every song breaks a rule, the artist rule gives way first, then
+  the one played longest ago is taken. Among those that pass, one of the quarter played longest ago is
+  chosen at random.
 
 ## Running unattended
 
