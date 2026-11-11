@@ -11,7 +11,8 @@ use tiny_http::{Header, Method, Response, Server};
 use crate::player::{ApiResult, Engine};
 use crate::schedule::Event;
 
-pub fn serve(engine: Arc<Engine>, listen: &str) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
+/// `debug` adds POST /api/debug/output-lost (see main.rs).
+pub fn serve(engine: Arc<Engine>, listen: &str, debug: bool) -> Result<Vec<std::thread::JoinHandle<()>>, String> {
     let server = Arc::new(Server::http(listen).map_err(|e| format!("can't listen on {listen}: {e}"))?);
     let mut threads = Vec::new();
     for n in 0..4 {
@@ -22,7 +23,7 @@ pub fn serve(engine: Arc<Engine>, listen: &str) -> Result<Vec<std::thread::JoinH
                 .name(format!("radiq-api-{n}"))
                 .spawn(move || {
                     while let Ok(request) = server.recv() {
-                        handle(&engine, request);
+                        handle(&engine, request, debug);
                     }
                 })
                 .map_err(|e| e.to_string())?,
@@ -31,7 +32,7 @@ pub fn serve(engine: Arc<Engine>, listen: &str) -> Result<Vec<std::thread::JoinH
     Ok(threads)
 }
 
-fn handle(engine: &Engine, mut request: tiny_http::Request) {
+fn handle(engine: &Engine, mut request: tiny_http::Request, debug: bool) {
     let password = engine.config.lock().ok().and_then(|c| c.password.clone()).filter(|p| !p.is_empty());
     let given = request.headers().iter().find(|h| h.field.equiv("X-RadiQ-Key")).map(|h| h.value.as_str().to_string());
     let result = if password.is_some() && given != password {
@@ -41,7 +42,7 @@ fn handle(engine: &Engine, mut request: tiny_http::Request) {
         let _ = request.as_reader().read_to_string(&mut body);
         let url = request.url().to_string();
         let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
-        route(engine, request.method(), path.trim_end_matches('/'), query, &body)
+        route(engine, request.method(), path.trim_end_matches('/'), query, &body, debug)
     };
     let (code, value) = match result {
         Ok(value) => (200, value),
@@ -76,7 +77,7 @@ struct Number {
     value: f64,
 }
 
-fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str) -> ApiResult {
+fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str, debug: bool) -> ApiResult {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
         (Method::Get, ["api", "status"]) => Ok(engine.status()),
@@ -107,6 +108,11 @@ fn route(engine: &Engine, method: &Method, path: &str, query: &str, body: &str) 
             let info = crate::deck::probe(&file).map_err(|e| (404, e))?;
             let seconds = info.frames.map(|f| f as f64 / info.rate.max(1) as f64);
             Ok(json!({"file": file, "sample_rate": info.rate, "channels": info.channels, "seconds": seconds}))
+        }
+        (Method::Post, ["api", "debug", "output-lost"]) if debug => {
+            let seconds = parse::<Number>(body)?.value.clamp(0.0, 600.0);
+            *engine.simulated_loss.lock().unwrap() = Some(seconds);
+            Ok(json!({"output_lost_for": seconds}))
         }
         _ => Err((404, format!("no {} {}", method, path))),
     }

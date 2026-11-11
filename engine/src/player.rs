@@ -5,7 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration as StdDuration, Instant};
 
@@ -13,7 +13,7 @@ use chrono::{Duration, Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::audio::{Clock, Cmd, DeckShared, Note, Voice};
+use crate::audio::{Clock, Cmd, DeckShared, Mixer, Note, Voice};
 use crate::config::Config;
 use crate::deck;
 use crate::schedule::{self, expand, sounds, Event};
@@ -89,7 +89,11 @@ struct State {
 pub struct Engine {
     pub clock: Arc<Clock>,
     pub data_dir: PathBuf,
-    pub output_name: String,
+    pub output_name: Mutex<String>,
+    /// The sound card is gone: nothing plays (and nothing is logged as played) until it is back.
+    pub output_lost: AtomicBool,
+    /// A loss of the sound card asked for by a test (--debug), in seconds.
+    pub simulated_loss: Mutex<Option<f64>>,
     pub config: Mutex<Config>,
     state: Mutex<State>,
 }
@@ -109,7 +113,9 @@ impl Engine {
         let engine = Arc::new(Engine {
             clock,
             data_dir,
-            output_name,
+            output_name: Mutex::new(output_name),
+            output_lost: AtomicBool::new(false),
+            simulated_loss: Mutex::new(None),
             config: Mutex::new(config),
             state: Mutex::new(State {
                 play: PlayState::Stopped,
@@ -158,6 +164,50 @@ impl Engine {
                 }
             })
             .expect("start the control thread");
+    }
+
+    /// The sound card stopped (or isn't there): from now nothing plays until `output_back`.
+    pub fn output_gone(&self, why: &str) {
+        if !self.output_lost.swap(true, Ordering::AcqRel) {
+            let message = format!("sound output lost: {why}");
+            self.log(&message);
+            self.lock().last_error = Some(message);
+        }
+    }
+
+    /// Before the mixer goes back on a sound card: what an event set aside while the card was gone
+    /// is dropped (it never played), and the mixer jumps to now so the schedule stays on time.
+    pub fn prepare_output(&self, mixer: &mut Mixer) {
+        let mut st = self.lock();
+        let mut i = 0;
+        while i < st.active.len() {
+            let a = &st.active[i];
+            if a.outgoing && a.deck.started_at().is_none() {
+                let a = st.active.remove(i);
+                self.send(&mut st, Cmd::Stop { id: a.deck.id });
+                a.deck.stop.store(true, Ordering::Release);
+                self.log(&format!("not played (the sound card was gone): {}", a.item.title));
+            } else {
+                i += 1;
+            }
+        }
+        mixer.resync();
+    }
+
+    pub fn take_simulated_loss(&self) -> Option<f64> {
+        self.simulated_loss.lock().ok().and_then(|mut s| s.take())
+    }
+
+    /// The mixer is playing on `name` again.
+    pub fn output_back(&self, name: &str) {
+        *self.output_name.lock().unwrap() = name.to_string();
+        if self.output_lost.swap(false, Ordering::AcqRel) {
+            self.log(&format!("sound output back: {name}"));
+            let mut st = self.lock();
+            if st.last_error.as_deref().is_some_and(|e| e.starts_with("sound output lost")) {
+                st.last_error = None;
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -397,8 +447,26 @@ impl Engine {
         }
         let now = self.clock.now_frame();
         let start = self.frame_of(at).max(now + self.clock.frames(LEAD_SECONDS));
-        self.unschedule(st, 0);
         let fade = self.clock.frames(HARD_FADE_SECONDS);
+        // another event set for the same moment that hasn't started: this one plays right after it
+        let same_time = st
+            .active
+            .iter()
+            .find(|a| !a.outgoing && a.deck.started_at().is_none() && a.item.event_id.is_some_and(|id| id != event.id) && a.at.abs_diff(start) <= fade)
+            .map(|a| a.item.event_id);
+        if let Some(first) = same_time {
+            let after = st.queue.iter().take_while(|q| q.event_id == first).count();
+            let items: Vec<QueueItem> = files.iter().map(|f| Self::item(st, f, Some(event))).collect();
+            for (n, item) in items.into_iter().enumerate() {
+                st.queue.insert(after + n, item);
+            }
+            self.log(&format!("event \"{}\" (hard) plays after the event set for the same time", event.name));
+            self.save_queue(st);
+            return;
+        }
+        // what would start from the fade on goes back to the queue; what starts before it (an earlier
+        // event that is still to start) plays and is faded out like what is playing now
+        self.unschedule(st, start.saturating_sub(fade));
         let fading: Vec<u64> = st.active.iter().filter(|a| !a.outgoing).map(|a| a.deck.id).collect();
         for id in fading {
             self.send(st, Cmd::Fade { id, at: start.saturating_sub(fade), frames: fade as u32, to: 0.0, stop: true });
@@ -480,7 +548,8 @@ impl Engine {
             "name": "RadiQ Player",
             "version": VERSION,
             "state": match st.play { PlayState::Playing => "playing", PlayState::Paused => "paused", PlayState::Stopped => "stopped" },
-            "output": self.output_name,
+            "output": *self.output_name.lock().unwrap(),
+            "output_lost": self.output_lost.load(Ordering::Acquire),
             "sample_rate": self.clock.rate,
             "underruns": self.clock.underruns.load(Ordering::Relaxed),
             "time": Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
@@ -490,6 +559,7 @@ impl Engine {
             "next_event": next_event,
             "crossfade_seconds": config.crossfade_seconds,
             "volume": config.volume,
+            "output_delay_ms": config.output_delay_ms,
             "last_error": st.last_error,
         })
     }

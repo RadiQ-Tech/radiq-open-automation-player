@@ -6,7 +6,7 @@
 //! frames played, so a deck asked to start at frame N starts exactly there.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -14,6 +14,8 @@ use cpal::{FromSample, SizedSample};
 
 /// The engine mixes in stereo; decks are converted to it.
 pub const CHANNELS: usize = 2;
+/// Buffers after the sound card came back in which the mixer checks it is on time (about 0.5 s).
+const RESYNC_CHECKS: u32 = 50;
 /// The most decks that can play or wait at once (a crossfade needs two, a hard event a third).
 pub const MAX_VOICES: usize = 16;
 
@@ -99,10 +101,20 @@ impl Clock {
         self.anchor_frame.store(frame, Ordering::Release);
     }
 
+    /// The last published (frame, nanoseconds) pair.
+    fn anchor(&self) -> (u64, u64) {
+        (self.anchor_frame.load(Ordering::Acquire), self.anchor_nanos.load(Ordering::Acquire))
+    }
+
     /// The frame that reaches the speakers at `instant`.
     pub fn frame_at(&self, instant: Instant) -> u64 {
-        let frame = self.anchor_frame.load(Ordering::Acquire) as i128;
-        let anchor = self.anchor_nanos.load(Ordering::Acquire) as i128;
+        self.frame_from(self.anchor(), instant)
+    }
+
+    /// The frame at `instant` on the timeline of `anchor`.
+    fn frame_from(&self, anchor: (u64, u64), instant: Instant) -> u64 {
+        let frame = anchor.0 as i128;
+        let anchor = anchor.1 as i128;
         let nanos = instant.saturating_duration_since(self.epoch).as_nanos() as i128;
         let scaled = (nanos - anchor) * self.rate as i128;
         let frames = (scaled + scaled.signum() * 500_000_000) / 1_000_000_000; // to the nearest frame
@@ -146,6 +158,8 @@ pub struct Voice {
     pending_fade: Option<Fade>,
     started: bool,
     ended: bool,
+    /// Frames to drop before playing on: what it would have played while the sound card was gone.
+    skip: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -187,6 +201,7 @@ impl Voice {
             pending_fade: None,
             started: false,
             ended: false,
+            skip: 0,
         });
         if fade_in > 0 {
             voice.gain = 0.0;
@@ -215,11 +230,16 @@ pub struct Mixer {
     paused: bool,
     master: f32,
     shared: Arc<Clock>,
+    resync: bool,
+    /// After `resync`: the timeline to keep to, and for how many more buffers to check it (a new
+    /// stream's first buffers say they play earlier than they do).
+    keep_to: (u64, u64),
+    keep_checks: u32,
 }
 
 impl Mixer {
     pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0 }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -247,13 +267,74 @@ impl Mixer {
         }
     }
 
+    /// After the sound card was gone: on its first buffer on the new output the mixer gets back on
+    /// time (see `jump_to`).
+    pub fn resync(&mut self) {
+        self.resync = true;
+    }
+
+    /// The clock jumps to `frame` (what the wall clock says it is), what was playing goes on from
+    /// where it would be by now, and fades that would have finished are done.
+    fn jump_to(&mut self, frame: u64) {
+        let gap = frame.saturating_sub(self.clock);
+        for voice in self.voices.iter_mut() {
+            if voice.started {
+                voice.skip += gap;
+            }
+            if let Some(fade) = voice.pending_fade {
+                if fade.at + fade.frames as u64 <= frame {
+                    voice.pending_fade = None;
+                    voice.gain = fade.to;
+                    voice.ramp_left = 0;
+                    if fade.stop {
+                        voice.ended = true;
+                    }
+                }
+            }
+            if voice.ramp_left > 0 && voice.started {
+                // a fade under way: finish it in the frames that are left of it
+                let to = voice.gain + voice.ramp_step * voice.ramp_left as f32;
+                let left = (voice.ramp_left as u64).saturating_sub(gap) as u32;
+                voice.ramp_to(to, left);
+                if left == 0 && voice.stop_after_ramp {
+                    voice.ended = true;
+                }
+            }
+        }
+        self.clock = self.clock.max(frame);
+    }
+
     /// Fills `out` (interleaved, `out_channels` per frame) and tells the clock that its first
     /// frame reaches the speakers at `plays_at`.
     pub fn render(&mut self, out: &mut [f32], out_channels: usize, plays_at: Instant) {
         while let Ok(cmd) = self.cmds.pop() {
             self.apply(cmd);
         }
+        if self.resync {
+            self.resync = false;
+            self.keep_to = self.shared.anchor();
+            self.keep_checks = RESYNC_CHECKS;
+        }
+        if self.keep_checks > 0 {
+            self.keep_checks -= 1;
+            let frame = self.shared.frame_from(self.keep_to, plays_at);
+            // behind the timeline by more than a millisecond: catch up (it never runs ahead)
+            if frame > self.clock + self.shared.rate as u64 / 1000 || self.keep_checks + 1 == RESYNC_CHECKS {
+                self.jump_to(frame);
+            }
+        }
         self.shared.publish(self.clock, plays_at);
+        // decks catching up after the card was gone drop what they have ready of the missed audio
+        for voice in self.voices.iter_mut().filter(|v| v.skip > 0) {
+            let frames = (voice.skip as usize).min(voice.ring.slots() / CHANNELS);
+            if frames > 0 {
+                if let Ok(chunk) = voice.ring.read_chunk(frames * CHANNELS) {
+                    chunk.commit_all();
+                    voice.skip -= frames as u64;
+                    voice.shared.consumed.fetch_add(frames as u64, Ordering::Relaxed);
+                }
+            }
+        }
         let frames = out.len() / out_channels.max(1);
         for f in 0..frames {
             let now = self.clock;
@@ -275,7 +356,12 @@ impl Mixer {
                             voice.ramp_to(fade.to, fade.frames);
                         }
                     }
-                    if voice.ring.slots() >= CHANNELS {
+                    if voice.skip > 0 {
+                        // still dropping missed audio: silent, and not an underrun
+                        if voice.shared.done.load(Ordering::Acquire) && voice.ring.slots() < CHANNELS {
+                            voice.ended = true;
+                        }
+                    } else if voice.ring.slots() >= CHANNELS {
                         let l = voice.ring.pop().unwrap_or(0.0);
                         let r = voice.ring.pop().unwrap_or(0.0);
                         if voice.ramp_left > 0 {
@@ -327,9 +413,24 @@ impl Mixer {
     }
 }
 
-/// Keeps the sound output running; dropping it stops the audio.
+/// Holds the mixer inside a running output. When the output ends (stopped, failed to start, or its
+/// thread exits) the mixer is sent back, so a new output can carry on with it.
+struct Slot {
+    mixer: Option<Mixer>,
+    back: mpsc::Sender<Mixer>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Some(mixer) = self.mixer.take() {
+            let _ = self.back.send(mixer);
+        }
+    }
+}
+
+/// Keeps the sound output running; dropping it stops the audio and sends its mixer back.
 pub enum Output {
-    Device { _stream: cpal::Stream, name: String },
+    Device { _stream: cpal::Stream, name: String, lost: Arc<AtomicBool> },
     Null { stop: Arc<AtomicBool>, thread: Option<std::thread::JoinHandle<()>> },
 }
 
@@ -338,6 +439,14 @@ impl Output {
         match self {
             Output::Device { name, .. } => name.clone(),
             Output::Null { .. } => "none (silent clock)".to_string(),
+        }
+    }
+
+    /// The sound card stopped working (unplugged, its driver restarted, the default output changed).
+    pub fn lost(&self) -> bool {
+        match self {
+            Output::Device { lost, .. } => lost.load(Ordering::Acquire),
+            Output::Null { .. } => false,
         }
     }
 }
@@ -391,23 +500,31 @@ pub fn device_rate(device: &cpal::Device) -> Result<u32, String> {
     Ok(config.sample_rate() as u32)
 }
 
-pub fn start_device(device: cpal::Device, name: String, mixer: Mixer) -> Result<Output, String> {
+/// `delay`: the card's delay beyond what it reports (Config::output_delay_ms).
+/// On an error the mixer is sent back through `back`.
+pub fn start_device(device: cpal::Device, name: String, mixer: Mixer, delay: Duration, back: &mpsc::Sender<Mixer>) -> Result<Output, String> {
+    let rate = mixer.shared.rate;
+    let mixer = Slot { mixer: Some(mixer), back: back.clone() };
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
+    if config.sample_rate as u32 != rate {
+        return Err(format!("{name} now runs at {} Hz, the engine at {rate} Hz", config.sample_rate));
+    }
+    let lost = Arc::new(AtomicBool::new(false));
     let stream = match format {
-        cpal::SampleFormat::F32 => build::<f32>(&device, &config, mixer)?,
-        cpal::SampleFormat::I16 => build::<i16>(&device, &config, mixer)?,
-        cpal::SampleFormat::I32 => build::<i32>(&device, &config, mixer)?,
-        cpal::SampleFormat::U16 => build::<u16>(&device, &config, mixer)?,
-        cpal::SampleFormat::F64 => build::<f64>(&device, &config, mixer)?,
+        cpal::SampleFormat::F32 => build::<f32>(&device, &config, mixer, delay, lost.clone())?,
+        cpal::SampleFormat::I16 => build::<i16>(&device, &config, mixer, delay, lost.clone())?,
+        cpal::SampleFormat::I32 => build::<i32>(&device, &config, mixer, delay, lost.clone())?,
+        cpal::SampleFormat::U16 => build::<u16>(&device, &config, mixer, delay, lost.clone())?,
+        cpal::SampleFormat::F64 => build::<f64>(&device, &config, mixer, delay, lost.clone())?,
         other => return Err(format!("unsupported sample format {other}")),
     };
     stream.play().map_err(|e| e.to_string())?;
-    Ok(Output::Device { _stream: stream, name })
+    Ok(Output::Device { _stream: stream, name, lost })
 }
 
-fn build<T>(device: &cpal::Device, config: &cpal::StreamConfig, mut mixer: Mixer) -> Result<cpal::Stream, String>
+fn build<T>(device: &cpal::Device, config: &cpal::StreamConfig, mut slot: Slot, delay: Duration, lost: Arc<AtomicBool>) -> Result<cpal::Stream, String>
 where
     T: SizedSample + FromSample<f32>,
 {
@@ -419,17 +536,26 @@ where
             move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
                 let stamp = info.timestamp();
                 let latency = stamp.playback.duration_since(stamp.callback);
-                let plays_at = Instant::now() + latency;
+                let plays_at = Instant::now() + latency + delay;
                 if scratch.len() < data.len() {
                     scratch.resize(data.len(), 0.0); // only if the card asks for a bigger buffer than ever before
                 }
                 let buf = &mut scratch[..data.len()];
-                mixer.render(buf, channels, plays_at);
+                if let Some(mixer) = slot.mixer.as_mut() {
+                    mixer.render(buf, channels, plays_at);
+                }
                 for (out, sample) in data.iter_mut().zip(buf.iter()) {
                     *out = T::from_sample(*sample);
                 }
             },
-            |err| eprintln!("audio output: {err}"),
+            move |err: cpal::Error| {
+                use cpal::ErrorKind::*;
+                // glitches and notices keep the stream; anything else means it has to be opened again
+                if !matches!(err.kind(), Xrun | RealtimeDenied | DeviceChanged) {
+                    lost.store(true, Ordering::Release);
+                }
+                eprintln!("audio output: {err}");
+            },
             None,
         )
         .map_err(|e| e.to_string())?;
@@ -437,7 +563,8 @@ where
 }
 
 /// No sound card: the mixer runs on a timer so the clock, schedule and play log work (tests, servers).
-pub fn start_null(mut mixer: Mixer, rate: u32) -> Output {
+pub fn start_null(mixer: Mixer, rate: u32, back: &mpsc::Sender<Mixer>) -> Output {
+    let mut slot = Slot { mixer: Some(mixer), back: back.clone() };
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = stop.clone();
     let thread = std::thread::Builder::new()
@@ -453,7 +580,9 @@ pub fn start_null(mut mixer: Mixer, rate: u32) -> Output {
                 if due > now {
                     std::thread::sleep(due - now);
                 }
-                mixer.render(&mut buf, CHANNELS, due);
+                if let Some(mixer) = slot.mixer.as_mut() {
+                    mixer.render(&mut buf, CHANNELS, due);
+                }
                 blocks += 1;
             }
         })

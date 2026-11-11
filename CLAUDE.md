@@ -33,10 +33,13 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `cd engine && cargo test` - schedule rules and playlists.
 - `python tools/e2e_test.py [--log]` - runs the release engine with `--device null` on port 9399 and a
   temp data folder: crossfade gaps exact, hard event within 2 ms (it is 0 ms), soft event, missing file,
-  play log, no underruns. 15 checks.
+  play log, no underruns, events close together, sound card lost and back (`--debug`). 26 checks.
+  `--device Speaker` runs it on the real card (audible).
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
-- **This PC is the user's on-air studio PC** (RadiQ + RadioBOSS run on it). Never play test audio aloud
-  on the default output without asking; use `--device null`.
+- `python tools/latency_test.py [--delay 31]` - beeps on the Speaker recorded by WASAPI loopback
+  (`engine/examples/loopback.rs`): play log vs. the card, and the `output_delay_ms` that matches it.
+- This PC is **not** an on-air PC (the user said so on 2026-11-11): tests may play sound on its card
+  (Speaker, Realtek). RadiQ and RadioBOSS are installed on it for development.
 
 ## Design rules
 
@@ -49,6 +52,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.
 - The API (tiny_http, 4 threads) only calls `Engine` methods; all state is behind one mutex.
+- The output owns the mixer through a `Slot` that sends it back when the output ends. `main.rs` watches
+  the output: when it is lost it holds the mixer (nothing plays or is logged) and retries every second;
+  `Mixer::resync` then puts it back on the wall-clock timeline (playing decks skip what they missed).
 
 ## Working with the user
 

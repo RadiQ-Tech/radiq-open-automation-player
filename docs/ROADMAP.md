@@ -29,17 +29,27 @@ air, or with headphones, before a station uses it.
 - Engine: events list their next start and countdown; screen events (a mention's script) play nothing.
 - `tools/radiq_link_test.py`: 21 checks of the adapter against the engine.
 
+## Real sound card (2026-11-11)
+
+- Tested on the development PC's Realtek speaker: all end-to-end checks pass on it.
+- `tools/latency_test.py` records the card's output (WASAPI loopback, `engine/examples/loopback.rs`) and
+  compares it with the play log. The Realtek plays 31 ms later than Windows reports: `output_delay_ms`
+  in `config.json` adds that, and then each beep came out within 1 ms of its time. (The laptop's
+  microphone can't time sound: Windows' noise suppression removes steady tones and adds delay.)
+- Fixed: hard events closer together than 3 s (they are prepared 3 s early) pushed the earlier one back
+  until the last one; now each starts on time, and two set for the same moment play one after the other.
+- Sound card lost and back: the engine waits for it and keeps the schedule on time (docs/API.md, Timing).
+  Tested with a simulated loss (`--debug`), also on the real card; not yet by unplugging a USB card.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. **Real sound card**: check latency and the play log's start times against a recording; device
-   change / unplug handling (re-open the output, keep the clock).
-3. **Run as a background service** (Windows service / launchd / systemd) and start with the PC;
+2. **Run as a background service** (Windows service / launchd / systemd) and start with the PC;
    package the engine exe + window (PyInstaller) like RadiQ's watchdog package.
-4. **Library**: music folders, tags (title/artist) and lengths, search; cue in/out and automatic
+3. **Library**: music folders, tags (title/artist) and lengths, search; cue in/out and automatic
    silence trimming at the start and end of songs.
-5. **Loudness**: EBU R128 analysis per file, played at the same level.
-6. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
-7. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
+4. **Loudness**: EBU R128 analysis per file, played at the same level.
+5. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
+6. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
    silence detection and alerts.
-8. Builds for macOS and Linux (CI).
+7. Builds for macOS and Linux (CI).

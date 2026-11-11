@@ -30,11 +30,15 @@ pub struct Config {
     /// Master volume, 0-100.
     #[serde(default = "default_volume")]
     pub volume: u32,
+    /// Delay of the sound card that Windows doesn't report, in ms: added to the latency it does report,
+    /// so the play log and hard events match the sound. tools/latency_test.py measures it.
+    #[serde(default)]
+    pub output_delay_ms: f64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume() }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0 }
     }
 }
 
