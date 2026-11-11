@@ -12,7 +12,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first |
 | `DELETE /api/queue/{id}` | | `{"removed": id}` |
 | `POST /api/queue/clear` | `{}` | |
-| `GET /api/events` | | `[event]` |
+| `GET /api/events` | | `[event]`, each with `next_at` (`YYYY-MM-DDTHH:MM:SS`, null if it won't run again), `in_seconds` and `plays` (false for a screen event) |
 | `POST /api/events` | event (below) | `{"id": n}` |
 | `DELETE /api/events/{id}` | | `{"deleted": id}` |
 | `POST /api/events/{id}/run` | `{}` | runs it now, as a hard start |
@@ -44,6 +44,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 - `hard: true` starts exactly on time, fading out what is playing so it is silent at that moment.
   `hard: false` plays after the current song.
 - `category` and `source` are free labels; RadiQ uses `source: "radiq"` for the events it adds.
+- `files` that aren't sound (a presenter's PDF script) or no files make a **screen event**: it is listed
+  with its countdown but plays nothing and leaves what is playing alone.
 
 ## Timing
 
