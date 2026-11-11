@@ -94,6 +94,16 @@ struct InputSide {
     shared: Arc<crate::input::LiveShared>,
     running: Option<crate::input::Running>,
     error: Option<String>,
+    /// The recording ring's reading end (taken by the recorder while it records).
+    record: Option<rtrb::Consumer<f32>>,
+    recorder: Option<Recorder>,
+}
+
+/// A voice track being recorded.
+struct Recorder {
+    path: std::path::PathBuf,
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<(rtrb::Consumer<f32>, Result<u64, String>)>,
 }
 
 /// The dead-air watch (see Config::silence_alert).
@@ -123,6 +133,9 @@ const PLAYED_KEPT: usize = 2000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueueItem {
+    /// A voice track (see VoiceTrack).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<VoiceTrack>,
     pub id: u64,
     pub file: String,
     pub title: String,
@@ -133,6 +146,21 @@ pub struct QueueItem {
     /// The music category it was picked from (music scheduling).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+}
+
+/// How a voice track sits between two songs.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct VoiceTrack {
+    /// It starts this long before the song before it ends (which goes on under it, dipped).
+    #[serde(default = "default_overlap_before")]
+    pub overlap_before: f64,
+    /// The song after it starts this long before it ends.
+    #[serde(default)]
+    pub overlap_after: f64,
+}
+
+fn default_overlap_before() -> f64 {
+    2.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -231,7 +259,7 @@ impl Engine {
         let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let carts: Carts = std::fs::read_to_string(data_dir.join("carts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let duck = carts.duck_level();
-        let input = InputSide { shared: crate::input::LiveShared::new(config.input.gain_db, config.input.duck_db), running: None, error: None };
+        let input = InputSide { shared: crate::input::LiveShared::new(config.input.gain_db, config.input.duck_db), running: None, error: None, record: None, recorder: None };
         let engine = Arc::new(Engine {
             input: Mutex::new(input),
             carts: Mutex::new(carts),
@@ -436,6 +464,7 @@ impl Engine {
             event_id: event.map(|e| e.id),
             event_name: event.map(|e| e.name.clone()),
             category: None,
+            voice: None,
         }
     }
 
@@ -582,8 +611,17 @@ impl Engine {
         let deck = st.active[i].deck.clone();
         let (Some(start), Some(length)) = (deck.started_at(), deck.final_length()) else { return };
         let end = start + length;
-        let fade = self.crossfade_frames().min(length / 2);
-        let at = end.saturating_sub(fade).max(now + lead);
+        // a voice track starts over the song's end (not faded: it dips under it), and the song after
+        // a voice track starts over its end; otherwise the crossfade
+        let (fade, at) = match (st.queue.front().and_then(|q| q.voice), st.active[i].item.voice) {
+            (Some(next), _) => (0, end.saturating_sub(self.clock.frames(next.overlap_before).min(length))),
+            (None, Some(this)) => (0, end.saturating_sub(self.clock.frames(this.overlap_after).min(length))),
+            _ => {
+                let fade = self.crossfade_frames().min(length / 2);
+                (fade, end.saturating_sub(fade))
+            }
+        };
+        let at = at.max(now + lead);
         if fade > 0 {
             self.send(st, Cmd::Fade { id: deck.id, at: end - fade, frames: fade as u32, to: 0.0, stop: true });
         }
@@ -814,7 +852,8 @@ impl Engine {
         match deck::open(id, &item.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0)) {
             Ok((shared, ring)) => {
                 shared.gain_millibels.store((gain_db * 100.0).round() as i64, Ordering::Relaxed);
-                let voice = Voice::new(shared.clone(), ring, at, fade_in);
+                let mut voice = Voice::new(shared.clone(), ring, at, fade_in);
+                voice.talk = item.voice.is_some();
                 self.send(st, Cmd::Start { voice });
                 st.active.push(Active { deck: shared, item, at, outgoing: false, followed: false });
                 true
@@ -1118,15 +1157,54 @@ impl Engine {
     }
 
     /// Adds files (playlists are opened) at the end, or next when `next` is set.
+    #[allow(dead_code)]
     pub fn queue_add(&self, files: &[String], next: bool) -> ApiResult {
+        self.queue_insert(files, next, None, None)
+    }
+
+    /// Adds `files` at the end, first (`next`), or after the queued or playing item `after`; as voice
+    /// tracks with `voice`.
+    pub fn queue_insert(&self, files: &[String], next: bool, after: Option<u64>, voice: Option<VoiceTrack>) -> ApiResult {
         if files.is_empty() {
             return Err(bad("no files"));
+        }
+        if let Some(v) = voice {
+            if !(0.0..=30.0).contains(&v.overlap_before) || !(0.0..=30.0).contains(&v.overlap_after) {
+                return Err(bad("overlaps are 0 to 30 s"));
+            }
         }
         let expanded = expand(files);
         self.loudness.request(&expanded, true);
         let mut st = self.lock();
-        let items: Vec<QueueItem> = expanded.iter().map(|f| self.item(&mut st, f, None)).collect();
+        let items: Vec<QueueItem> = expanded
+            .iter()
+            .map(|f| {
+                let mut item = self.item(&mut st, f, None);
+                if voice.is_some() {
+                    item.voice = voice;
+                    item.category = Some("Voice track".into());
+                }
+                item
+            })
+            .collect();
         let count = items.len();
+        if let Some(after) = after {
+            // after a deck on air or about to start: what is scheduled after it comes back to the queue
+            let in_active = st.active.iter().any(|a| a.item.id == after);
+            if in_active {
+                self.unschedule(&mut st, 0);
+            }
+            let position = match st.queue.iter().position(|q| q.id == after) {
+                Some(i) => i + 1,
+                None if in_active => 0,
+                None => return Err((404, format!("{after} is not in the queue"))),
+            };
+            for (k, item) in items.into_iter().enumerate() {
+                st.queue.insert(position + k, item);
+            }
+            self.save_queue(&st);
+            return Ok(json!({"added": count}));
+        }
         if next {
             self.unschedule(&mut st, 0);
             for item in items.into_iter().rev() {
@@ -1264,8 +1342,12 @@ impl Engine {
             return;
         };
         let (producer, consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS);
-        match crate::input::start(&device, self.clock.rate, producer, shared.clone()) {
+        let (record_producer, record_consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS * 10);
+        shared.recording.store(false, Ordering::Release);
+        let rings = crate::input::Rings { live: producer, record: record_producer };
+        match crate::input::start(&device, self.clock.rate, rings, shared.clone()) {
             Ok(running) => {
+                self.input.lock().unwrap().record = Some(record_consumer);
                 self.send(&mut self.lock(), Cmd::Live(Some(Live::new(consumer, shared))));
                 let had_error = {
                     let mut input = self.input.lock().unwrap();
@@ -1288,6 +1370,85 @@ impl Engine {
         }
     }
 
+    /// Starts recording a voice track from the input (heard on air or not: the mic doesn't have to
+    /// be open) into the data folder's voicetracks folder.
+    pub fn record_voice(&self, name: &str) -> ApiResult {
+        let mut input = self.input.lock().unwrap();
+        if input.recorder.is_some() {
+            return Err((409, "already recording".into()));
+        }
+        if input.running.is_none() {
+            return Err((409, input.error.clone().unwrap_or_else(|| "no input is set (POST /api/input)".into())));
+        }
+        let Some(mut ring) = input.record.take() else { return Err((409, "the input isn't ready".into())) };
+        let folder = self.data_dir.join("voicetracks");
+        std::fs::create_dir_all(&folder).map_err(|e| (500, e.to_string()))?;
+        let clean: String = name.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
+        let stem = format!("{} {}", Local::now().format("%Y-%m-%d %H%M%S"), clean.trim()).trim().to_string();
+        let path = folder.join(format!("{stem}.wav"));
+        while ring.pop().is_ok() {} // nothing old
+        let stop = Arc::new(AtomicBool::new(false));
+        let (rate, file, done) = (self.clock.rate, path.clone(), stop.clone());
+        let thread = std::thread::Builder::new()
+            .name("radiq-recorder".into())
+            .spawn(move || {
+                let result = write_wav(&file, rate, &mut ring, &done);
+                (ring, result)
+            })
+            .map_err(|e| (500, e.to_string()))?;
+        input.shared.recording.store(true, Ordering::Release);
+        input.recorder = Some(Recorder { path: path.clone(), stop, thread });
+        drop(input);
+        self.log(&format!("recording a voice track: {}", path.display()));
+        Ok(json!({"recording": true, "file": path.to_string_lossy()}))
+    }
+
+    /// Ends the recording: the file and its length.
+    pub fn stop_recording(&self) -> ApiResult {
+        let recorder = {
+            let mut input = self.input.lock().unwrap();
+            input.shared.recording.store(false, Ordering::Release);
+            input.recorder.take().ok_or((409, "not recording".to_string()))?
+        };
+        recorder.stop.store(true, Ordering::Release);
+        let (ring, result) = recorder.thread.join().map_err(|_| (500, "the recorder failed".to_string()))?;
+        {
+            let mut input = self.input.lock().unwrap();
+            if input.record.is_none() && input.running.is_some() {
+                input.record = Some(ring); // unless the input was started again meanwhile
+            }
+        }
+        let frames = result.map_err(|e| (500, e))?;
+        let seconds = frames as f64 / self.clock.rate as f64;
+        self.log(&format!("voice track recorded: {} ({seconds:.1} s)", recorder.path.display()));
+        Ok(json!({"file": recorder.path.to_string_lossy(), "seconds": (seconds * 100.0).round() / 100.0}))
+    }
+
+    /// The voice tracks recorded (newest first), and the recording under way.
+    pub fn voice_tracks(&self) -> Value {
+        let folder = self.data_dir.join("voicetracks");
+        let mut files: Vec<(std::time::SystemTime, Value)> = std::fs::read_dir(&folder)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")))
+                    .map(|e| {
+                        let path = e.path().to_string_lossy().to_string();
+                        let seconds = deck::read_tags(&path).ok().and_then(|(_, s)| s);
+                        let modified = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                        (modified, json!({"file": path, "name": e.path().file_stem().map(|s| s.to_string_lossy().to_string()), "seconds": seconds}))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        let input = self.input.lock().unwrap();
+        json!({
+            "recording": input.recorder.as_ref().map(|r| r.path.to_string_lossy().to_string()),
+            "files": files.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        })
+    }
+
     fn mic_json(&self) -> Value {
         let input = self.input.lock().unwrap();
         json!({
@@ -1295,6 +1456,7 @@ impl Engine {
             "level_db": input.shared.level_db(),
             "input": input.running.as_ref().map(|r| r.name.clone()),
             "error": input.error,
+            "recording": input.recorder.is_some(),
         })
     }
 
@@ -1474,6 +1636,48 @@ impl Engine {
         config.save(&self.data_dir);
         Ok(json!({"crossfade_seconds": seconds}))
     }
+}
+
+/// Writes what comes through `ring` (stereo f32) to a 16-bit WAV at `rate` until `stop`: the frames.
+fn write_wav(path: &std::path::Path, rate: u32, ring: &mut rtrb::Consumer<f32>, stop: &AtomicBool) -> Result<u64, String> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?);
+    let header = |data: u32| {
+        let mut h = Vec::with_capacity(44);
+        h.extend_from_slice(b"RIFF");
+        h.extend_from_slice(&(36 + data).to_le_bytes());
+        h.extend_from_slice(b"WAVEfmt ");
+        h.extend_from_slice(&16u32.to_le_bytes());
+        h.extend_from_slice(&1u16.to_le_bytes());
+        h.extend_from_slice(&(CHANNELS as u16).to_le_bytes());
+        h.extend_from_slice(&rate.to_le_bytes());
+        h.extend_from_slice(&(rate * CHANNELS as u32 * 2).to_le_bytes());
+        h.extend_from_slice(&((CHANNELS * 2) as u16).to_le_bytes());
+        h.extend_from_slice(&16u16.to_le_bytes());
+        h.extend_from_slice(b"data");
+        h.extend_from_slice(&data.to_le_bytes());
+        h
+    };
+    let io = |e: std::io::Error| e.to_string();
+    file.write_all(&header(0)).map_err(io)?;
+    let mut samples: u64 = 0;
+    loop {
+        let last = stop.load(Ordering::Acquire);
+        while let Ok(sample) = ring.pop() {
+            let v = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            file.write_all(&v.to_le_bytes()).map_err(io)?;
+            samples += 1;
+        }
+        if last {
+            break;
+        }
+        std::thread::sleep(StdDuration::from_millis(20));
+    }
+    let data = (samples * 2).min(u32::MAX as u64 - 36) as u32;
+    file.seek(SeekFrom::Start(0)).map_err(io)?;
+    file.write_all(&header(data)).map_err(io)?;
+    file.flush().map_err(io)?;
+    Ok(samples / CHANNELS as u64)
 }
 
 fn url_encode(text: &str) -> String {

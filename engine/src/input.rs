@@ -27,6 +27,8 @@ pub struct LiveShared {
     pub level: AtomicU32,
     /// The input stream failed (the device was unplugged...).
     pub lost: AtomicBool,
+    /// A voice track is being recorded: the input is also pushed into the recording ring.
+    pub recording: AtomicBool,
 }
 
 impl LiveShared {
@@ -37,6 +39,7 @@ impl LiveShared {
             duck: AtomicU32::new(0),
             level: AtomicU32::new(0),
             lost: AtomicBool::new(false),
+            recording: AtomicBool::new(false),
         };
         shared.set(gain_db, duck_db);
         Arc::new(shared)
@@ -83,9 +86,15 @@ impl Running {
     }
 }
 
-/// Starts the input named like `wanted` (any case; empty = the default input), feeding `producer`
+/// Both rings the input feeds: the mixer's, and the recording's (only while recording).
+pub struct Rings {
+    pub live: rtrb::Producer<f32>,
+    pub record: rtrb::Producer<f32>,
+}
+
+/// Starts the input named like `wanted` (any case; empty = the default input), feeding `rings`
 /// (stereo at `rate`). Returns once the stream runs, or with why it can't.
-pub fn start(wanted: &str, rate: u32, producer: rtrb::Producer<f32>, shared: Arc<LiveShared>) -> Result<Running, String> {
+pub fn start(wanted: &str, rate: u32, producer: Rings, shared: Arc<LiveShared>) -> Result<Running, String> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
     let wanted = wanted.to_string();
@@ -137,7 +146,7 @@ fn find_input(wanted: &str) -> Result<(cpal::Device, String), String> {
     Ok((device, name))
 }
 
-fn open_stream(device: &cpal::Device, rate: u32, producer: rtrb::Producer<f32>, shared: Arc<LiveShared>) -> Result<cpal::Stream, String> {
+fn open_stream(device: &cpal::Device, rate: u32, producer: Rings, shared: Arc<LiveShared>) -> Result<cpal::Stream, String> {
     let supported = device.default_input_config().map_err(|e| e.to_string())?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
@@ -167,14 +176,20 @@ impl Converter {
         Converter { step: in_rate as f64 / out_rate as f64, phase: 0.0, last: (0.0, 0.0), held: 0.0, fall: 0.1f32.powf(1.0 / in_rate as f32) }
     }
 
-    /// One captured frame in; pushes the output frames that fall before it.
-    fn push(&mut self, l: f32, r: f32, producer: &mut rtrb::Producer<f32>) {
+    /// One captured frame in; pushes the output frames that fall before it (into the recording
+    /// ring too when `recording`).
+    fn push(&mut self, l: f32, r: f32, rings: &mut Rings, recording: bool) {
         while self.phase < 1.0 {
             let t = self.phase as f32;
             let (a, b) = self.last;
-            if producer.slots() >= CHANNELS {
-                let _ = producer.push(a + (l - a) * t);
-                let _ = producer.push(b + (r - b) * t);
+            let (x, y) = (a + (l - a) * t, b + (r - b) * t);
+            if rings.live.slots() >= CHANNELS {
+                let _ = rings.live.push(x);
+                let _ = rings.live.push(y);
+            }
+            if recording && rings.record.slots() >= CHANNELS {
+                let _ = rings.record.push(x);
+                let _ = rings.record.push(y);
             }
             self.phase += self.step;
         }
@@ -184,7 +199,7 @@ impl Converter {
     }
 }
 
-fn build<T>(device: &cpal::Device, config: &cpal::StreamConfig, rate: u32, mut producer: rtrb::Producer<f32>, shared: Arc<LiveShared>) -> Result<cpal::Stream, String>
+fn build<T>(device: &cpal::Device, config: &cpal::StreamConfig, rate: u32, mut producer: Rings, shared: Arc<LiveShared>) -> Result<cpal::Stream, String>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -196,10 +211,11 @@ where
         .build_input_stream(
             config.clone(),
             move |data: &[T], _: &cpal::InputCallbackInfo| {
+                let recording = level.recording.load(Ordering::Relaxed);
                 for frame in data.chunks_exact(channels.max(1)) {
                     let l = frame[0].to_sample::<f32>();
                     let r = if channels > 1 { frame[1].to_sample::<f32>() } else { l };
-                    converter.push(l, r, &mut producer);
+                    converter.push(l, r, &mut producer, recording);
                 }
                 level.level.store(converter.held.to_bits(), Ordering::Relaxed);
             },
@@ -216,7 +232,7 @@ where
 }
 
 /// The built-in test input: a 1 kHz tone at -20 dBFS, pushed in 10 ms blocks at real time.
-fn test_tone(rate: u32, mut producer: rtrb::Producer<f32>, shared: Arc<LiveShared>, ready: mpsc::Sender<Result<String, String>>, stop: mpsc::Receiver<()>) {
+fn test_tone(rate: u32, mut producer: Rings, shared: Arc<LiveShared>, ready: mpsc::Sender<Result<String, String>>, stop: mpsc::Receiver<()>) {
     let _ = ready.send(Ok("test-tone".into()));
     let amplitude = 0.1f32;
     let begun = std::time::Instant::now();
@@ -229,9 +245,13 @@ fn test_tone(rate: u32, mut producer: rtrb::Producer<f32>, shared: Arc<LiveShare
         let due = (begun.elapsed().as_secs_f64() * rate as f64) as u64;
         while sent < due {
             let v = amplitude * (2.0 * std::f32::consts::PI * 1000.0 * (sent % rate as u64) as f32 / rate as f32).sin();
-            if producer.slots() >= CHANNELS {
-                let _ = producer.push(v);
-                let _ = producer.push(v);
+            if producer.live.slots() >= CHANNELS {
+                let _ = producer.live.push(v);
+                let _ = producer.live.push(v);
+            }
+            if shared.recording.load(Ordering::Relaxed) && producer.record.slots() >= CHANNELS {
+                let _ = producer.record.push(v);
+                let _ = producer.record.push(v);
             }
             sent += 1;
         }

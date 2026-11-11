@@ -6,11 +6,11 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?}]` (`category`: picked by music scheduling) |
-| `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first |
+| `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first; `"after": id` after that queued or playing item (404 if it isn't there); `"voice_track": {"overlap_before": 2, "overlap_after": 0}` adds them as voice tracks |
 | `DELETE /api/queue/{id}` | | `{"removed": id}` |
 | `POST /api/queue/clear` | `{}` | |
 | `GET /api/events` | | `[event]`, each with `next_at` (`YYYY-MM-DDTHH:MM:SS`, null if it won't run again), `in_seconds` and `plays` (false for a screen event) |
@@ -26,6 +26,9 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/input` | | the mic/line setup (below), `state` (`open`, `level_db`, `input`, `error`) and `devices` (this PC's inputs, and "test-tone") |
 | `POST /api/input` | `{"device": "Microphone", "gain_db": 0, "duck_db": -12}` | saves it in config.json (`input`) and (re)starts the input; `device` null = no input, "" = the default input |
 | `POST /api/input/open` | `{"value": true}` | opens or closes the mic (409 when there is no input) |
+| `GET /api/voicetracks` | | `{recording: file or null, files: [{file, name, seconds}]}` (newest first) |
+| `POST /api/voicetracks/record` | `{"name": "Into the news"}` | starts recording the input to `voicetracks\<date time> <name>.wav` in the data folder (409 if there is no input or it records already) |
+| `POST /api/voicetracks/stop` | `{}` | `{file, seconds}` |
 | `GET /api/silence` | | the silence alarm setup (below) and `state` (`alarm`, `silent_seconds`) |
 | `POST /api/silence` | `{"enabled": true, "seconds": 10, "threshold_db": -50, "skip": true, "fallback": "D:\\Fallback", "webhook": null}` | saves it in config.json (`silence_alert`) |
 | `GET /api/carts` | | `{duck_db, carts: [{button, name, file, color?, playing, position?, remaining?}]}` |
@@ -100,6 +103,15 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 - An input that fails (unplugged) is tried again every 2 s. "test-tone" is a built-in input: a
   1 kHz tone at -20 dBFS.
 - Talking on an open mic isn't dead air.
+
+## Voice tracks
+
+- Recorded from the input (`input.device`), whether the mic is open on air or not, as 16-bit WAV at
+  the engine's rate.
+- A voice track in the queue starts `overlap_before` seconds (default 2) before the song before it
+  ends; that song isn't faded but plays on under it, dipped like under a jingle (`duck_db` of the
+  jingle buttons). The song after it starts `overlap_after` seconds (default 0) before it ends. The
+  play log shows it with `category` "Voice track". It pauses with the music.
 
 ## Silence alarm (dead air)
 

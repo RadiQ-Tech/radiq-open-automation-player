@@ -234,6 +234,153 @@ class InputDialog(QDialog):
         return {"device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value()}
 
 
+class VoiceTrackDialog(QDialog):
+    """Records voice tracks from the input and puts one between two songs."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.api = window.api
+        self.setWindowTitle("Voice tracks")
+        self.resize(640, 460)
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name (e.g. Link into the news)")
+        row.addWidget(self.name, 1)
+        self.record = QPushButton("●  Record")
+        self.record.setObjectName("mic")
+        self.record.setCheckable(True)
+        self.record.clicked.connect(self.toggle)
+        row.addWidget(self.record)
+        self.timer_label = QLabel("0:00")
+        self.timer_label.setMinimumWidth(50)
+        row.addWidget(self.timer_label)
+        self.meter = QProgressBar()
+        self.meter.setObjectName("meter")
+        self.meter.setRange(0, 600)
+        self.meter.setTextVisible(False)
+        self.meter.setFixedSize(90, 8)
+        row.addWidget(self.meter)
+        layout.addLayout(row)
+        note = QLabel("Recorded from the input set in Mic/line… (the mic doesn't have to be open on air).")
+        note.setObjectName("muted")
+        layout.addWidget(note)
+        self.files = QListWidget()
+        self.files.setAlternatingRowColors(True)
+        layout.addWidget(self.files, 1)
+        form = QHBoxLayout()
+        form.addWidget(QLabel("Starts before the song ends"))
+        self.before = QDoubleSpinBox()
+        self.before.setRange(0, 30)
+        self.before.setMinimumWidth(90)
+        self.before.setSingleStep(0.5)
+        self.before.setSuffix(" s")
+        self.before.setValue(2.0)
+        form.addWidget(self.before)
+        form.addSpacing(12)
+        form.addWidget(QLabel("Next song starts before it ends"))
+        self.after = QDoubleSpinBox()
+        self.after.setRange(0, 30)
+        self.after.setMinimumWidth(90)
+        self.after.setSingleStep(0.5)
+        self.after.setSuffix(" s")
+        form.addWidget(self.after)
+        form.addStretch()
+        layout.addLayout(form)
+        row = QHBoxLayout()
+        self.place = QLabel("")
+        self.place.setObjectName("muted")
+        row.addWidget(self.place, 1)
+        insert = QPushButton("Put after")
+        insert.setObjectName("primary")
+        insert.clicked.connect(self.insert)
+        row.addWidget(insert)
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        row.addWidget(close)
+        layout.addLayout(row)
+        self.started = None
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.refresh)
+        self.poll.start(250)
+        self.load()
+        self.refresh()
+
+    def target(self):
+        """The queue item (or the song on air) the voice track goes after: (id, title)."""
+        items = self.window.queue_list.selectedItems()
+        if items:
+            item = items[0]
+            return item.data(Qt.ItemDataRole.UserRole), item.text().split("   ·  ")[0]
+        now = self.window.status.get("now_playing") or {}
+        return now.get("id"), now.get("title")
+
+    def refresh(self):
+        mic = self.window.status.get("mic") or {}
+        self.meter.setValue(int(max(0, min(600, ((mic.get("level_db") or -100) + 60) * 10))))
+        if self.started is not None:
+            seconds = (datetime.now() - self.started).total_seconds()
+            self.timer_label.setText(clock_text(seconds))
+        _, title = self.target()
+        self.place.setText(f"Goes after: {title}" if title else "Select a song in the queue (or play one) to put it after")
+
+    def load(self):
+        def got(answer, error):
+            if error or not answer:
+                return
+            self.files.clear()
+            for track in answer.get("files", []):
+                seconds = track.get("seconds")
+                item = QListWidgetItem(f"{track.get('name')}   ·  {clock_text(seconds) if seconds else '?'}")
+                item.setData(Qt.ItemDataRole.UserRole, track["file"])
+                self.files.addItem(item)
+            if self.files.count():
+                self.files.setCurrentRow(0)
+        self.api.call("GET", "/voicetracks", done=got)
+
+    def toggle(self, on):
+        if on:
+            def started(_answer, error):
+                if error:
+                    self.record.setChecked(False)
+                    QMessageBox.warning(self, "Voice tracks", error)
+                    return
+                self.started = datetime.now()
+                self.record.setText("■  Stop")
+            self.api.call("POST", "/voicetracks/record", {"name": self.name.text().strip()}, started)
+        else:
+            def stopped(_answer, error):
+                self.started = None
+                self.record.setText("●  Record")
+                if error:
+                    QMessageBox.warning(self, "Voice tracks", error)
+                self.load()
+            self.api.call("POST", "/voicetracks/stop", {}, stopped)
+
+    def insert(self):
+        item = self.files.currentItem()
+        after, title = self.target()
+        if not item or after is None:
+            return
+        body = {"files": [item.data(Qt.ItemDataRole.UserRole)], "after": after,
+                "voice_track": {"overlap_before": self.before.value(), "overlap_after": self.after.value()}}
+
+        def done(_answer, error):
+            if error:
+                QMessageBox.warning(self, "Voice tracks", error)
+            else:
+                self.window.footer.setText(f"Voice track put after {title}")
+            self.window.refresh_lists()
+        self.api.call("POST", "/queue", body, done)
+
+    def closeEvent(self, event):
+        if self.record.isChecked():
+            self.api.call("POST", "/voicetracks/stop", {})
+        self.poll.stop()
+        super().closeEvent(event)
+
+
 class SilenceDialog(QDialog):
     """The dead-air alarm: when the station is silent while it should be playing."""
 
@@ -521,7 +668,7 @@ class StudioWindow(QMainWindow):
         layout.addWidget(self.queue_list)
         row = QHBoxLayout()
         for text, slot in (("Add files…", lambda: self.add_files(False)), ("Play next…", lambda: self.add_files(True)),
-                           ("Remove", self.remove_queued), ("Clear", self.clear_queue)):
+                           ("Remove", self.remove_queued), ("Clear", self.clear_queue), ("Voice track…", self.voice_tracks)):
             button = QPushButton(text)
             button.clicked.connect(slot)
             row.addWidget(button)
@@ -922,6 +1069,11 @@ class StudioWindow(QMainWindow):
 
     def rescan_library(self):
         self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
+
+    def voice_tracks(self):
+        dialog = VoiceTrackDialog(self)
+        dialog.setModal(False)
+        dialog.show()
 
     def mic_switched(self, _answer, error):
         if error:

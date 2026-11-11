@@ -110,8 +110,16 @@ air, or with headphones, before a station uses it.
   it fails. A built-in test tone for tests.
 - Not done: several inputs, processing (compressor, noise gate), measured mic latency.
 
+## Voice tracking (0.9.0, 2026-11-11)
+
+- Record links from the input (Queue tab → Voice track…), put one after a queued song or the one on
+  air: it starts over the song's end (the song dips under it) and the next song starts as it ends,
+  to the frame.
+- Not done: editing a recording (trim, level), hearing the songs around it while recording, voice
+  tracking hours ahead from a planned log.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. Voice tracking, streaming (Icecast/Shoutcast).
+2. Streaming (Icecast/Shoutcast).
 3. Builds for macOS and Linux (CI).
