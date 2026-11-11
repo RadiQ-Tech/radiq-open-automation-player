@@ -1,9 +1,10 @@
 """End-to-end check of the engine without a sound card (--device null): playlist, crossfade timing,
 a hard event to the millisecond, a soft event, a missing file, and the play log.
 
-    python tools/e2e_test.py [path to radiq-engine(.exe)]
+    python tools/e2e_test.py [path to radiq-engine(.exe)] [--device NAME] [--volume 0-100] [--log]
 
-Uses a temporary data folder and port 9399; nothing is played aloud.
+Uses a temporary data folder and port 9399. Without --device nothing is played aloud (--device null);
+with it the tones play on that sound card (part of its name, e.g. "Speaker"), at --volume (default 30).
 """
 import json
 import math
@@ -21,6 +22,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else ROOT / "engine" / "target" / "release" / ("radiq-engine.exe" if sys.platform == "win32" else "radiq-engine")
 PORT = 9399
+
+
+def option(flag, default):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv[:-1] else default
+
+
+DEVICE = option("--device", "null")
+VOLUME = int(option("--volume", "30"))
 API = f"http://127.0.0.1:{PORT}/api"
 
 
@@ -65,7 +74,9 @@ def main():
     tone(media / "long.wav", 20.0, freq=330)
     tone(media / "ad.wav", 2.0, freq=880)
     tone(media / "soft.wav", 1.0, freq=990)
-    engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(work / "data"), "--listen", f"127.0.0.1:{PORT}"],
+    (work / "data").mkdir()
+    (work / "data" / "config.json").write_text(json.dumps({"volume": VOLUME}), encoding="utf-8")
+    engine = subprocess.Popen([str(EXE), "--device", DEVICE, "--data-dir", str(work / "data"), "--listen", f"127.0.0.1:{PORT}", "--debug"],
                               stdout=subprocess.DEVNULL, stderr=open(work / "engine_stderr.txt", "w"))
     results = []
     try:
@@ -126,11 +137,77 @@ def main():
         results.append(check("a missing file is skipped", (status.get("now_playing") or {}).get("title") == "c", (status.get("now_playing") or {}).get("title")))
         results.append(check("...and reported", "missing.wav" in (status.get("last_error") or ""), status.get("last_error")))
 
-        # 5. stop, the log on disk, underruns
+        # 5. hard events closer together than they are prepared (3 s): each starts on time; two set for the
+        # same moment play one after the other
+        call("POST", "/queue", {"files": [str(media / "long.wav")]})
+        t1 = (datetime.now() + timedelta(seconds=5)).replace(microsecond=0)
+        t2, t3 = t1 + timedelta(seconds=2), t1 + timedelta(seconds=5)
+        for name, at_, file in (("Near 1", t1, "soft.wav"), ("Near 2", t2, "soft.wav"), ("Pair A", t3, "ad.wav"), ("Pair B", t3, "soft.wav")):
+            call("POST", "/events", {"name": name, "time": at_.strftime("%H:%M:%S"), "files": [str(media / file)], "hard": True})
+        time.sleep((t3 - datetime.now()).total_seconds() + 3.5)
+        plays = {p.get("event_name"): when(p["start_time"]) for p in call("GET", "/played?limit=20")}
+        for name, at_ in (("Near 1", t1), ("Near 2", t2), ("Pair A", t3)):
+            off = (plays[name] - at_).total_seconds() * 1000 if name in plays else None
+            results.append(check(f"{name} starts on time (within 2 ms)", off is not None and abs(off) < 2.0,
+                                 f"{off:+.2f} ms" if off is not None else "didn't play"))
+        # Pair A is 2 s long, the crossfade is 1 s: B starts 1 s after A
+        gap = (plays["Pair B"] - plays["Pair A"]).total_seconds() if "Pair A" in plays and "Pair B" in plays else None
+        results.append(check("Pair B plays right after Pair A", gap is not None and abs(gap - 1.0) < 0.002,
+                             f"{gap:.4f} s" if gap is not None else "didn't play"))
+
+        # 6. the sound card is lost for 2 s while a song plays: it goes on where it would be by now, the
+        # next song still starts on time, and nothing is logged as played while the card is gone
+        call("POST", "/stop")
+        call("POST", "/queue/clear")
+        time.sleep(0.5)
+        call("POST", "/queue", {"files": [str(media / "long.wav"), str(media / "b.wav")]})
+        call("POST", "/play")
+        time.sleep(3.0)
+        call("POST", "/debug/output-lost", {"value": 2.0})
+        lost_at = datetime.now()
+        time.sleep(0.6)
+        lost = call("GET", "/status")
+        results.append(check("the status shows the card lost", lost.get("output_lost") is True, lost.get("last_error")))
+        time.sleep(2.4)
+        back = call("GET", "/status")
+        position = (back.get("now_playing") or {}).get("position") or 0
+        results.append(check("...and back", back.get("output_lost") is False and (back.get("now_playing") or {}).get("title") == "long",
+                             f"{(back.get('now_playing') or {}).get('title')} at {position:.1f} s"))
+        results.append(check("the song went on as if the card had played (at 6 s, not 4 s)", abs(position - 6.0) < 0.3, f"{position:.2f} s"))
+        time.sleep(15.5)
+        plays = [p for p in call("GET", "/played?limit=10") if when(p["start_time"]) >= lost_at - timedelta(seconds=4)]
+        song = next((p for p in plays if p["title"] == "long"), None)
+        following = next((p for p in plays if p["title"] == "b"), None)
+        gap = (when(following["start_time"]) - when(song["start_time"])).total_seconds() if song and following else None
+        results.append(check("the next song starts on time after it (20 - 1 = 19.000 s)", gap is not None and abs(gap - 19.0) < 0.002,
+                             f"{gap:.4f} s" if gap is not None else [p["title"] for p in plays]))
+        results.append(check("nothing logged while the card was gone",
+                             not any(lost_at <= when(p["start_time"]) < lost_at + timedelta(seconds=2) for p in plays)))
+
+        # 7. two hard events while the card is gone: the first (cut by the second) never played, so it
+        # isn't logged; the second plays when the card is back
+        call("POST", "/queue", {"files": [str(media / "long.wav")]})
+        time.sleep(4.5)
+        call("POST", "/debug/output-lost", {"value": 3.0})
+        lost_at = datetime.now()
+        e1 = (lost_at + timedelta(seconds=1.5)).replace(microsecond=0)
+        e2 = e1 + timedelta(seconds=1)
+        for name, at_, file in (("Lost 1", e1, "soft.wav"), ("Lost 2", e2, "ad.wav")):
+            call("POST", "/events", {"name": name, "time": at_.strftime("%H:%M:%S"), "files": [str(media / file)], "hard": True})
+        time.sleep((lost_at + timedelta(seconds=3.6) - datetime.now()).total_seconds())
+        now_on = (call("GET", "/status").get("now_playing") or {}).get("title")
+        plays = {p.get("event_name"): when(p["start_time"]) for p in call("GET", "/played?limit=10")}
+        results.append(check("an event cut while the card was gone isn't logged", "Lost 1" not in plays))
+        late = (plays["Lost 2"] - lost_at).total_seconds() if "Lost 2" in plays else None
+        results.append(check("the last event plays when the card is back", late is not None and 3.0 <= late < 3.4 and now_on == "ad",
+                             f"{late:.2f} s after the loss, on air: {now_on}" if late is not None else now_on))
+
+        # 8. stop, the log on disk, underruns
         call("POST", "/stop")
         time.sleep(0.6)
         log = (work / "data" / "playlog.jsonl").read_text(encoding="utf-8").splitlines()
         results.append(check("plays are written to playlog.jsonl", len(log) >= 5, f"{len(log)} lines"))
+        status = call("GET", "/status")
         results.append(check("no underruns", status.get("underruns") == 0, status.get("underruns")))
         results.append(check("stopped", call("GET", "/status").get("state") == "stopped"))
     finally:

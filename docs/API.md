@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, what's on air (`now_playing`: title, file, started, position, duration, remaining, event), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `sample_rate`, `underruns`, `last_error` |
+| `GET /api/status` | | engine state, what's on air (`now_playing`: title, file, started, position, duration, remaining, event), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error` |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?}]` |
 | `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first |
@@ -21,6 +21,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
 | `GET /api/devices` | | sound outputs on this PC |
 | `GET /api/probe?file=...` | | `{sample_rate, channels, seconds}` of a file |
+| `POST /api/debug/output-lost` | `{"value": seconds}` | only with `--debug`: the output stops for that long, as if the sound card was unplugged (tests) |
 
 ## Event
 
@@ -50,6 +51,13 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 ## Timing
 
 - `start_time` in the play log is when the first sample reached the sound card's output, to the
-  millisecond (the engine counts frames played and the card's reported latency).
+  millisecond (the engine counts frames played and the card's reported latency, plus
+  `output_delay_ms` from `config.json`: the card's delay that Windows doesn't report, 31 ms on this
+  development PC's Realtek; `tools/latency_test.py` measures it).
+- **Sound card lost** (unplugged, driver restarted, default output changed): `output_lost` is true and
+  nothing plays or is logged as played. The engine looks for the card every second; when it is back,
+  what was playing goes on from where it would be by now, so songs and events stay on time. An event cut
+  by a later one while the card was gone is not played. If the engine starts without its card, it
+  waits for it the same way. A card that comes back at another sample rate needs an engine restart.
 - An event whose time passed less than 5 s ago (e.g. the engine was starting) still runs; older ones wait
   for their next day.
