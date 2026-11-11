@@ -118,8 +118,13 @@ air, or with headphones, before a station uses it.
 - Not done: editing a recording (trim, level), hearing the songs around it while recording, voice
   tracking hours ahead from a planned log.
 
+## Streaming (0.10.0, 2026-11-11)
+
+- MP3 to an Icecast or Shoutcast server (bottom bar → Streaming…), song titles sent, reconnects by
+  itself; the bottom bar shows ● Streaming or ● Stream down.
+- Not done: more than one server at once, AAC/Ogg, Shoutcast v2 stream IDs.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. Streaming (Icecast/Shoutcast).
-3. Builds for macOS and Linux (CI).
+2. Builds for macOS and Linux (CI).

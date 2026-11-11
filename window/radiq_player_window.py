@@ -381,6 +381,84 @@ class VoiceTrackDialog(QDialog):
         super().closeEvent(event)
 
 
+class StreamDialog(QDialog):
+    """Streaming to an Icecast or Shoutcast server."""
+
+    def __init__(self, info, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Streaming")
+        self.resize(560, 480)
+        form = QFormLayout(self)
+        self.enabled = QCheckBox("Stream the station")
+        self.enabled.setChecked(info.get("enabled", False))
+        form.addRow(self.enabled)
+        self.kind = QComboBox()
+        self.kind.addItem("Icecast", "icecast")
+        self.kind.addItem("Shoutcast", "shoutcast")
+        self.kind.setCurrentIndex(max(0, self.kind.findData(info.get("kind", "icecast"))))
+        self.kind.currentIndexChanged.connect(lambda _: self.show_kind())
+        form.addRow("Server", self.kind)
+        self.host = QLineEdit(info.get("host", ""))
+        self.host.setPlaceholderText("e.g. stream.example.com")
+        form.addRow("Address", self.host)
+        self.port = QSpinBox()
+        self.port.setRange(1, 65534)
+        self.port.setMinimumWidth(100)
+        self.port.setValue(int(info.get("port", 8000)))
+        form.addRow("Port", self.port)
+        self.mount = QLineEdit(info.get("mount", "/live"))
+        form.addRow("Mount", self.mount)
+        self.user = QLineEdit(info.get("user", "source"))
+        form.addRow("User", self.user)
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setPlaceholderText("(unchanged)" if info.get("password_set") else "")
+        form.addRow("Password", self.password)
+        self.bitrate = QComboBox()
+        for kbps in (64, 96, 112, 128, 160, 192, 256, 320):
+            self.bitrate.addItem(f"{kbps} kbps MP3", kbps)
+        self.bitrate.setCurrentIndex(max(0, self.bitrate.findData(info.get("bitrate", 128))))
+        form.addRow("Quality", self.bitrate)
+        self.name = QLineEdit(info.get("name", ""))
+        form.addRow("Station name", self.name)
+        self.genre = QLineEdit(info.get("genre", ""))
+        form.addRow("Genre", self.genre)
+        self.description = QLineEdit(info.get("description", ""))
+        form.addRow("Description", self.description)
+        self.url = QLineEdit(info.get("url", ""))
+        form.addRow("Website", self.url)
+        self.public = QCheckBox("List it in the server's public directory")
+        self.public.setChecked(info.get("public", False))
+        form.addRow(self.public)
+        state = info.get("state") or {}
+        if state.get("connected"):
+            form.addRow(QLabel(f"● Connected since {(state.get('since') or '').replace('T', ' ')}"))
+        elif state.get("error"):
+            note = QLabel(f"⚠ {state['error']}")
+            note.setWordWrap(True)
+            form.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.form = form
+        self.show_kind()
+
+    def show_kind(self):
+        icecast = self.kind.currentData() == "icecast"
+        for widget in (self.mount, self.user):
+            widget.setEnabled(icecast)
+
+    def config(self):
+        config = {"enabled": self.enabled.isChecked(), "kind": self.kind.currentData(), "host": self.host.text().strip(), "port": self.port.value(),
+                  "mount": self.mount.text().strip() or "/live", "user": self.user.text().strip() or "source", "bitrate": self.bitrate.currentData(),
+                  "name": self.name.text().strip(), "genre": self.genre.text().strip(), "description": self.description.text().strip(),
+                  "url": self.url.text().strip(), "public": self.public.isChecked()}
+        if self.password.text():
+            config["password"] = self.password.text()
+        return config
+
+
 class SilenceDialog(QDialog):
     """The dead-air alarm: when the station is silent while it should be playing."""
 
@@ -639,6 +717,11 @@ class StudioWindow(QMainWindow):
         self.footer = QLabel("")
         self.footer.setObjectName("muted")
         bottom.addWidget(self.footer, 1)
+        self.stream_label = QLabel("")
+        bottom.addWidget(self.stream_label)
+        streaming = QPushButton("Streaming…")
+        streaming.clicked.connect(self.edit_stream)
+        bottom.addWidget(streaming)
         mic_setup = QPushButton("Mic/line…")
         mic_setup.clicked.connect(self.edit_input)
         bottom.addWidget(mic_setup)
@@ -959,6 +1042,13 @@ class StudioWindow(QMainWindow):
         self.status = status
         level = max(status.get("level_db") or [-100])
         self.meter.setValue(int(max(0, min(600, (level + 60) * 10))))
+        stream = status.get("stream") or {}
+        if stream.get("enabled"):
+            self.stream_label.setText("● Streaming" if stream.get("connected") else "● Stream down")
+            self.stream_label.setStyleSheet("color: #22c55e;" if stream.get("connected") else "color: #ef4444;")
+            self.stream_label.setToolTip(stream.get("error") or f"Connected since {(stream.get('since') or '').replace('T', ' ')}")
+        else:
+            self.stream_label.setText("")
         mic = status.get("mic") or {}
         if not self.mic.isDown():
             self.mic.setChecked(bool(mic.get("open")))
@@ -1096,6 +1186,23 @@ class StudioWindow(QMainWindow):
             return
         state = (answer or {}).get("state") or {}
         self.footer.setText(f"Input: {state.get('input')}" if state.get("input") else f"⚠ input: {state.get('error')}" if state.get("error") else "No input")
+
+    def edit_stream(self):
+        def got(info, error):
+            if error:
+                QMessageBox.warning(self, "Streaming", error)
+                return
+            dialog = StreamDialog(info or {}, self)
+            if dialog.exec():
+                self.footer.setText("Connecting the stream…")
+                self.api.call("POST", "/stream", dialog.config(), self.stream_saved)
+        self.api.call("GET", "/stream", done=got)
+
+    def stream_saved(self, _answer, error):
+        if error:
+            QMessageBox.warning(self, "Streaming", error)
+        else:
+            self.footer.setText("Streaming saved")
 
     def edit_silence(self):
         def got(alert, error):

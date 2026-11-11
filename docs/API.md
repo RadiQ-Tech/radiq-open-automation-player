@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?}]` (`category`: picked by music scheduling) |
@@ -29,6 +29,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/voicetracks` | | `{recording: file or null, files: [{file, name, seconds}]}` (newest first) |
 | `POST /api/voicetracks/record` | `{"name": "Into the news"}` | starts recording the input to `voicetracks\<date time> <name>.wav` in the data folder (409 if there is no input or it records already) |
 | `POST /api/voicetracks/stop` | `{}` | `{file, seconds}` |
+| `GET /api/stream` | | the streaming setup (below; the password left out, `password_set` instead) and `state` |
+| `POST /api/stream` | `{"enabled": true, "kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live", "user": "source", "password": "...", "bitrate": 128, "name": "RadiQ FM", "genre": "", "description": "", "url": "", "public": false}` | saves it in config.json (`stream`) and reconnects; without `password` the saved one is kept; 400 on a bad setup |
 | `GET /api/silence` | | the silence alarm setup (below) and `state` (`alarm`, `silent_seconds`) |
 | `POST /api/silence` | `{"enabled": true, "seconds": 10, "threshold_db": -50, "skip": true, "fallback": "D:\\Fallback", "webhook": null}` | saves it in config.json (`silence_alert`) |
 | `GET /api/carts` | | `{duck_db, carts: [{button, name, file, color?, playing, position?, remaining?}]}` |
@@ -112,6 +114,17 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   ends; that song isn't faded but plays on under it, dipped like under a jingle (`duck_db` of the
   jingle buttons). The song after it starts `overlap_after` seconds (default 0) before it ends. The
   play log shows it with `category` "Voice track". It pauses with the music.
+
+## Streaming
+
+- The program (music, jingles, mic, voice tracks) as MP3 to one Icecast or Shoutcast v1 server, at
+  the engine's rate, before the master volume: turning the PC down doesn't change the stream.
+- `kind` "icecast": `SOURCE` on `mount` with `user`/`password`. "shoutcast": the password on
+  `port` + 1 (v1 / v2 in v1 mode; `mount` and `user` are not used).
+- `bitrate`: 64, 96, 112, 128, 160, 192, 256 or 320 kbps.
+- When the connection fails or drops it is tried again every 5 s (`stream.error` says why). While
+  paused the stream carries silence, so listeners stay connected.
+- Each song's title is sent to the server when it goes on air (not the jingle buttons).
 
 ## Silence alarm (dead air)
 

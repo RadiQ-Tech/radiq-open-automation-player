@@ -233,6 +233,8 @@ pub struct Engine {
     pub music: Mutex<Setup>,
     carts: Mutex<Carts>,
     input: Mutex<InputSide>,
+    stream_shared: Arc<crate::stream::StreamShared>,
+    streamer: Mutex<Option<crate::stream::Streamer>>,
     state: Mutex<State>,
 }
 
@@ -261,6 +263,8 @@ impl Engine {
         let duck = carts.duck_level();
         let input = InputSide { shared: crate::input::LiveShared::new(config.input.gain_db, config.input.duck_db), running: None, error: None, record: None, recorder: None };
         let engine = Arc::new(Engine {
+            stream_shared: Arc::new(crate::stream::StreamShared::default()),
+            streamer: Mutex::new(None),
             input: Mutex::new(input),
             carts: Mutex::new(carts),
             library,
@@ -312,6 +316,7 @@ impl Engine {
     pub fn start(self: &Arc<Self>) {
         // the input: started now, and again when it fails (every 2 s)
         self.start_input();
+        self.start_stream();
         let watcher = self.clone();
         let _ = std::thread::Builder::new().name("radiq-input-watch".into()).spawn(move || loop {
             std::thread::sleep(StdDuration::from_secs(2));
@@ -579,10 +584,14 @@ impl Engine {
                 }
                 Note::Release(voice) => drop(voice), // its ring buffer is freed here, not on the audio thread
                 Note::ReleaseLive(live) => drop(live),
+                Note::ReleaseTap(tap) => drop(tap),
             }
         }
         for play in played {
             self.log(&format!("on air: {} ({})", play.title, play.file));
+            if !play.category.as_deref().is_some_and(|c| c.starts_with("Jingle button")) {
+                self.stream_shared.set_title(&play.title);
+            }
             if let Ok(line) = serde_json::to_string(&play) {
                 if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("playlog.jsonl")) {
                     let _ = writeln!(file, "{line}");
@@ -996,6 +1005,7 @@ impl Engine {
 
     pub fn status(&self) -> Value {
         let mic = self.mic_json(); // before the state's lock (start_input takes them the other way)
+        let stream = self.stream_json();
         let st = self.lock();
         let now_frame = self.clock.now_frame();
         let on_air = st.active.iter().filter(|a| a.deck.started_at().is_some_and(|s| s <= now_frame) && !a.deck.finished.load(Ordering::Acquire)).filter(|a| !a.outgoing).last()
@@ -1040,6 +1050,7 @@ impl Engine {
             "level_db": self.clock.level_db(),
             "silence": self.silence_state(&st),
             "mic": mic,
+            "stream": stream,
             "carts_playing": st.carts_playing.iter().map(|c| c.button).collect::<Vec<_>>(),
             "music": {
                 "enabled": music.enabled,
@@ -1368,6 +1379,71 @@ impl Engine {
                 input.error = Some(error);
             }
         }
+    }
+
+    /// (Re)starts streaming from the config (or stops it).
+    pub fn start_stream(&self) {
+        static STARTING: Mutex<()> = Mutex::new(());
+        let _turn = STARTING.lock().unwrap_or_else(|p| p.into_inner());
+        let config = self.config.lock().unwrap().stream.clone();
+        let old = self.streamer.lock().unwrap().take();
+        if let Some(old) = old {
+            old.stop();
+        }
+        if !config.enabled {
+            self.send(&mut self.lock(), Cmd::Tap(None));
+            *self.stream_shared.error.lock().unwrap() = None;
+            return;
+        }
+        let (producer, consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS * 5);
+        self.send(&mut self.lock(), Cmd::Tap(Some(Box::new(producer))));
+        let data_dir = self.data_dir.clone();
+        let streamer = crate::stream::start(config, self.clock.rate, consumer, self.stream_shared.clone(), move |m| log_line(&data_dir, m));
+        *self.streamer.lock().unwrap() = Some(streamer);
+    }
+
+    fn stream_json(&self) -> Value {
+        let shared = &self.stream_shared;
+        let enabled = self.config.lock().map(|c| c.stream.enabled).unwrap_or(false);
+        json!({
+            "enabled": enabled,
+            "connected": shared.connected.load(Ordering::Acquire),
+            "since": *shared.since.lock().unwrap(),
+            "bytes": shared.bytes.load(Ordering::Relaxed),
+            "error": *shared.error.lock().unwrap(),
+        })
+    }
+
+    /// The streaming setup (the password left out) and its state.
+    pub fn stream(&self) -> Value {
+        let config = self.config.lock().unwrap().stream.clone();
+        let mut answer = serde_json::to_value(&config).unwrap_or_default();
+        answer["password_set"] = json!(!config.password.is_empty());
+        if let Some(map) = answer.as_object_mut() {
+            map.remove("password");
+        }
+        answer["state"] = self.stream_json();
+        answer
+    }
+
+    /// Saves the streaming setup and (re)starts it; a missing password keeps the one saved.
+    pub fn set_stream(self: &Arc<Self>, mut value: Value) -> ApiResult {
+        let old = self.config.lock().unwrap().stream.clone();
+        if value.get("password").is_none_or(|p| p.is_null()) {
+            value["password"] = json!(old.password);
+        }
+        let config: crate::stream::StreamConfig = serde_json::from_value(value).map_err(|e| (400, format!("bad JSON: {e}")))?;
+        config.validate().map_err(bad)?;
+        {
+            let mut c = self.config.lock().unwrap();
+            c.stream = config;
+            c.save(&self.data_dir);
+        }
+        self.log("stream setup changed");
+        // in the background: ending a connection attempt can take a few seconds
+        let engine = self.clone();
+        let _ = std::thread::Builder::new().name("radiq-stream-start".into()).spawn(move || engine.start_stream());
+        Ok(self.stream())
     }
 
     /// Starts recording a voice track from the input (heard on air or not: the mic doesn't have to

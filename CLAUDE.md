@@ -49,6 +49,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   talk-over dip, gain, dead air, errors, this PC's default input opened (not played): 14 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
   put after the song on air, overlaps to the millisecond: 13 checks.
+- `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9381:
+  login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password: 12 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -84,6 +86,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Voice tracks: the input callback also fills a recording ring while `LiveShared::recording`; a
   recorder thread writes the WAV. A queue item with `voice` plays as a `talk` voice (dips the music);
   `Engine::advance` starts it `overlap_before` before the song ends without fading the song.
+- Streaming (`stream.rs`): the mixer copies the program (before the volume) into a tap ring
+  (`Cmd::Tap`); a streamer thread encodes it with LAME and sends it, reconnecting every 5 s and
+  sending silence when nothing comes. `set_stream` restarts it in a background thread.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.

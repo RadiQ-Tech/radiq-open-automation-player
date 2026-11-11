@@ -20,6 +20,7 @@ mod library;
 mod loudness;
 mod music;
 mod input;
+mod stream;
 mod player;
 mod schedule;
 mod service;
