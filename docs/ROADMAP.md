@@ -41,15 +41,26 @@ air, or with headphones, before a station uses it.
 - Sound card lost and back: the engine waits for it and keeps the schedule on time (docs/API.md, Timing).
   Tested with a simulated loss (`--debug`), also on the real card; not yet by unplugging a USB card.
 
+## Unattended running and package (0.2.0, 2026-11-11)
+
+- Watchdog (`radiq-engine --supervise`): restarts the engine after a crash, a kill or a 30 s hang;
+  the engine plays on if it was playing. One engine and one watchdog per data folder. A panic anywhere
+  ends the engine (logged) instead of leaving it half alive.
+- Start at logon: `radiq-engine service install` / the window's "Start with Windows" (Run entry, no
+  admin), like RadiQ's own. Chosen over a Windows service: a service runs in another session, away from
+  the user's sound settings, and stations log in automatically anyway.
+- The engine has no console window; the window starts it detached, under the watchdog.
+- `tools/make_package.py`: portable folder + zip (104 MB / 40 MB), tested: the packaged window starts
+  the engine, which goes on after the window closes.
+- `tools/service_test.py`: 12 checks.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. **Run as a background service** (Windows service / launchd / systemd) and start with the PC;
-   package the engine exe + window (PyInstaller) like RadiQ's watchdog package.
-3. **Library**: music folders, tags (title/artist) and lengths, search; cue in/out and automatic
+2. **Library**: music folders, tags (title/artist) and lengths, search; cue in/out and automatic
    silence trimming at the start and end of songs.
-4. **Loudness**: EBU R128 analysis per file, played at the same level.
-5. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
-6. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
+3. **Loudness**: EBU R128 analysis per file, played at the same level.
+4. **Music scheduling**: categories and hour clocks so the queue fills itself; no dead air.
+5. Jingle buttons (cart wall), mic/line input, voice tracking, streaming (Icecast/Shoutcast),
    silence detection and alerts.
-7. Builds for macOS and Linux (CI).
+6. Builds for macOS and Linux (CI).

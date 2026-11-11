@@ -27,6 +27,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `export PATH="$HOME/.cargo/bin:/d/dev/mingw64/bin:$PATH"`
 - `cargo build --release` takes ~9 minutes from clean on this PC (low memory); incremental ~1 minute.
 - Window: system Python 3.12 with PyQt6 (already installed for RadiQ Desktop).
+- Package: `python tools/make_package.py` (cargo + PyInstaller 6.10) -> `dist/RadiQ Player/` and the zip.
+- The engine is a Windows GUI-subsystem exe (no console); it attaches to the terminal that starts it.
+- This PC's own engine data: `%APPDATA%\RadiQ Player` (config has output_delay_ms 31 for the Realtek).
 
 ## Test
 
@@ -36,6 +39,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   play log, no underruns, events close together, sound card lost and back (`--debug`). 26 checks.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
+- `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
+  install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
 - `python tools/latency_test.py [--delay 31]` - beeps on the Speaker recorded by WASAPI loopback
   (`engine/examples/loopback.rs`): play log vs. the card, and the `output_delay_ms` that matches it.
 - This PC is **not** an on-air PC (the user said so on 2026-11-11): tests may play sound on its card

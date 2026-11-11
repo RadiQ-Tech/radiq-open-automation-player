@@ -34,11 +34,18 @@ pub struct Config {
     /// so the play log and hard events match the sound. tools/latency_test.py measures it.
     #[serde(default)]
     pub output_delay_ms: f64,
+    /// After a restart (a crash, a power cut, the PC starting), play on if it was playing.
+    #[serde(default = "yes")]
+    pub resume_on_start: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0 }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true }
     }
 }
 

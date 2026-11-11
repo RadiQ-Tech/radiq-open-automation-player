@@ -4,6 +4,10 @@ It only talks to the engine's local API; the audio never depends on this window,
 a crash) doesn't stop the music.
 
     python window/radiq_player_window.py [--api http://127.0.0.1:9310]
+
+The engine's address and key are read from its config.json (listen, password) unless given. When the
+engine isn't running, the window starts it under its watchdog (radiq-engine --supervise), detached:
+it goes on when the window closes.
 """
 import json
 import os
@@ -23,6 +27,37 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
 AUDIO_FILTER = "Audio and playlists (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.mp4 *.aiff *.aif *.m3u *.m3u8 *.pls);;All files (*)"
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+ENGINE_NAME = "radiq-engine.exe" if sys.platform == "win32" else "radiq-engine"
+
+
+def engine_data_dir():
+    # the engine's default data folder (engine/src/config.rs default_data_dir)
+    if sys.platform == "win32" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "RadiQ Player"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "RadiQ Player"
+    return Path.home() / ".local" / "share" / "radiq-player"
+
+
+def engine_config():
+    try:
+        return json.loads((engine_data_dir() / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def engine_exe():
+    # next to this window (the package), else the development builds
+    for candidate in (Path(sys.executable).parent / ENGINE_NAME, ROOT / "engine" / "target" / "release" / ENGINE_NAME,
+                      ROOT / "engine" / "target" / "debug" / ENGINE_NAME):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def run_quietly(args):
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.run(args, capture_output=True, text=True, creationflags=flags, timeout=15)
 
 STYLE = """
 QWidget { background: #14171c; color: #e6e9ef; font-family: 'Segoe UI', sans-serif; font-size: 10pt; }
@@ -233,10 +268,18 @@ class StudioWindow(QMainWindow):
         self.tabs.addTab(self.build_events(), "Timed events")
         self.tabs.addTab(self.build_played(), "Played")
         layout.addWidget(self.tabs, 1)
+        bottom = QHBoxLayout()
         self.footer = QLabel("")
         self.footer.setObjectName("muted")
-        layout.addWidget(self.footer)
+        bottom.addWidget(self.footer, 1)
+        label = "Start with Windows" if sys.platform == "win32" else "Start when I log in"
+        self.start_with_windows = QCheckBox(label)
+        self.start_with_windows.setToolTip("Start the engine (with its watchdog) when you log in, so it plays without this window")
+        self.start_with_windows.toggled.connect(self.set_start_with_windows)
+        bottom.addWidget(self.start_with_windows)
+        layout.addLayout(bottom)
         self.setCentralWidget(root)
+        self.show_start_with_windows()
 
     def build_queue(self):
         page = QWidget()
@@ -290,18 +333,42 @@ class StudioWindow(QMainWindow):
     # --- engine ---
 
     def start_engine(self):
-        # the engine is normally started by itself (a service); in development start it from here
+        # under its watchdog and detached from this window, so it goes on when the window closes
         self.tried_start = True
-        name = "radiq-engine.exe" if sys.platform == "win32" else "radiq-engine"
-        for candidate in (Path(sys.executable).parent / name, ROOT / "engine" / "target" / "release" / name,
-                          ROOT / "engine" / "target" / "debug" / name):
-            if candidate.exists():
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                self.engine_process = subprocess.Popen([str(candidate)], creationflags=flags,
-                                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self.footer.setText(f"Started the engine: {candidate}")
-                return
-        self.footer.setText("The engine isn't running and wasn't found next to this window.")
+        exe = engine_exe()
+        if exe is None:
+            self.footer.setText("The engine isn't running and wasn't found next to this window.")
+            return
+        options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        if sys.platform == "win32":
+            detached = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            try:
+                self.engine_process = subprocess.Popen([str(exe), "--supervise"], creationflags=detached | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options)
+            except OSError:
+                self.engine_process = subprocess.Popen([str(exe), "--supervise"], creationflags=detached, **options)
+        else:
+            self.engine_process = subprocess.Popen([str(exe), "--supervise"], start_new_session=True, **options)
+        self.footer.setText(f"Started the engine: {exe}")
+
+    def set_start_with_windows(self, on):
+        exe = engine_exe()
+        if exe is None:
+            return
+        result = run_quietly([str(exe), "service", "install" if on else "uninstall"])
+        if result.returncode != 0:
+            QMessageBox.warning(self, "Start with Windows", result.stderr.strip() or "It couldn't be changed.")
+        self.show_start_with_windows()
+
+    def show_start_with_windows(self):
+        exe = engine_exe()
+        try:
+            installed = exe is not None and run_quietly([str(exe), "service", "status"]).stdout.strip() == "installed"
+        except (OSError, subprocess.SubprocessError):
+            installed = False
+        self.start_with_windows.blockSignals(True)
+        self.start_with_windows.setChecked(installed)
+        self.start_with_windows.setEnabled(exe is not None)
+        self.start_with_windows.blockSignals(False)
 
     def after(self, _payload, error):
         if error:
@@ -454,8 +521,11 @@ class StudioWindow(QMainWindow):
 
 def main():
     args = sys.argv[1:]
-    api = args[args.index("--api") + 1] if "--api" in args else os.environ.get("RADIQ_PLAYER_API", DEFAULT_API)
-    key = os.environ.get("RADIQ_PLAYER_KEY")
+    config = engine_config()
+    listen = (config.get("listen") or "").replace("0.0.0.0", "127.0.0.1")
+    configured = f"http://{listen}" if listen else DEFAULT_API
+    api = args[args.index("--api") + 1] if "--api" in args else os.environ.get("RADIQ_PLAYER_API", configured)
+    key = os.environ.get("RADIQ_PLAYER_KEY") or config.get("password") or None
     app = QApplication(sys.argv)
     app.setApplicationName("RadiQ Player")
     app.setStyleSheet(STYLE)
