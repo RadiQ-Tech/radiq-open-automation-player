@@ -219,7 +219,24 @@ pub enum Cmd {
     Master(f32),
     /// The music's level while a jingle button plays (1 = no dip).
     Duck(f32),
+    /// The live input (mic/line) to play, or none.
+    Live(Option<Box<Live>>),
 }
+
+/// The live input as the mixer sees it: what the input thread captured, and its settings.
+pub struct Live {
+    ring: rtrb::Consumer<f32>,
+    shared: Arc<crate::input::LiveShared>,
+}
+
+impl Live {
+    pub fn new(ring: rtrb::Consumer<f32>, shared: Arc<crate::input::LiveShared>) -> Box<Live> {
+        Box::new(Live { ring, shared })
+    }
+}
+
+/// How long the mic takes to open or close.
+const MIC_FADE_SECONDS: f32 = 0.05;
 
 #[allow(dead_code)]
 pub enum Note {
@@ -227,6 +244,8 @@ pub enum Note {
     Ended { id: u64, frame: u64 },
     /// A finished deck handed back, so its memory is freed off the audio thread.
     Release(Box<Voice>),
+    /// A live input replaced: freed off the audio thread too.
+    ReleaseLive(Box<Live>),
 }
 
 impl Voice {
@@ -283,6 +302,9 @@ pub struct Mixer {
     duck_to: f32,
     /// The level meter's held peaks.
     held: [f32; 2],
+    live: Option<Box<Live>>,
+    /// The mic fader's level now.
+    live_gain: f32,
 }
 
 /// How long the music takes to dip, and to come back, around a jingle.
@@ -290,7 +312,7 @@ const DUCK_SECONDS: f32 = 0.25;
 
 impl Mixer {
     pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2] }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: None, live_gain: 0.0 }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -316,6 +338,12 @@ impl Mixer {
             Cmd::Pause(paused) => self.paused = paused,
             Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
             Cmd::Duck(level) => self.duck_to = level.clamp(0.0, 1.0),
+            Cmd::Live(live) => {
+                if let Some(old) = std::mem::replace(&mut self.live, live) {
+                    let _ = self.notes.push(Note::ReleaseLive(old));
+                }
+                self.live_gain = 0.0;
+            }
         }
     }
 
@@ -391,6 +419,24 @@ impl Mixer {
         let frames = out.len() / out_channels.max(1);
         let duck_step = 1.0 / (DUCK_SECONDS * self.shared.rate as f32);
         let mut peak = [0.0f32; 2];
+        // the live input: keep its ring short (the input's clock drifts from the card's), and read
+        // its settings once per buffer
+        let (mut live_target, mut mic_duck) = (0.0f32, 1.0f32);
+        let live_step = 1.0 / (MIC_FADE_SECONDS * self.shared.rate as f32);
+        if let Some(live) = self.live.as_mut() {
+            let keep = (frames * 2).max(self.shared.rate as usize / 50) * CHANNELS;
+            let ready = live.ring.slots();
+            if ready > keep + frames * CHANNELS {
+                let drop = (ready - keep) / CHANNELS * CHANNELS;
+                if let Ok(chunk) = live.ring.read_chunk(drop) {
+                    chunk.commit_all();
+                }
+            }
+            if live.shared.open.load(Ordering::Relaxed) {
+                live_target = f32::from_bits(live.shared.gain.load(Ordering::Relaxed));
+                mic_duck = f32::from_bits(live.shared.duck.load(Ordering::Relaxed));
+            }
+        }
         let mut loudest = 0.0f32; // before the master volume
         let silence_level = f32::from_bits(self.shared.silence_level.load(Ordering::Relaxed));
         for f in 0..frames {
@@ -398,7 +444,7 @@ impl Mixer {
             let (mut left, mut right) = (0.0f32, 0.0f32);
             let (mut cart_left, mut cart_right) = (0.0f32, 0.0f32);
             let carting = self.voices.iter().any(|v| v.cart && !v.ended && now >= v.at);
-            let target = if carting { self.duck_to } else { 1.0 };
+            let target = if carting { self.duck_to.min(mic_duck) } else { mic_duck };
             if self.duck < target {
                 self.duck = (self.duck + duck_step).min(target);
             } else if self.duck > target {
@@ -453,6 +499,19 @@ impl Mixer {
                     if voice.stop_after_ramp && voice.ramp_left == 0 {
                         voice.ended = true;
                     }
+                }
+            }
+            if let Some(live) = self.live.as_mut() {
+                if self.live_gain < live_target {
+                    self.live_gain = (self.live_gain + live_step).min(live_target);
+                } else if self.live_gain > live_target {
+                    self.live_gain = (self.live_gain - live_step).max(live_target);
+                }
+                if live.ring.slots() >= CHANNELS {
+                    let l = live.ring.pop().unwrap_or(0.0);
+                    let r = live.ring.pop().unwrap_or(0.0);
+                    cart_left += l * self.live_gain;
+                    cart_right += r * self.live_gain;
                 }
             }
             loudest = loudest.max((left * self.duck + cart_left).abs()).max((right * self.duck + cart_right).abs());

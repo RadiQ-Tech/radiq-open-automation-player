@@ -145,6 +145,9 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(answer)
         }
         (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
+        (Method::Get, ["api", "input"]) => Ok(engine.input()),
+        (Method::Post, ["api", "input"]) => engine.set_input(parse(body)?),
+        (Method::Post, ["api", "input", "open"]) => engine.set_mic(parse::<Toggle>(body)?.value),
         (Method::Get, ["api", "silence"]) => Ok(engine.silence()),
         (Method::Post, ["api", "silence"]) => engine.set_silence(parse(body)?),
         (Method::Get, ["api", "carts"]) => Ok(engine.carts()),

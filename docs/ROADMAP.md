@@ -102,8 +102,16 @@ air, or with headphones, before a station uses it.
 - The mixer marks the last frame that wasn't silent (before the volume); the control thread decides.
 - Not done: SMS/e-mail directly (a webhook service can do it), watching a second output (the stream).
 
+## Mic / line input (0.8.0, 2026-11-11)
+
+- One input (a mic or a desk's line out), closed at start; the Mic button (Ctrl+M) opens it and the
+  music dips under it (talk-over). Gain, dip, an input meter; the input chosen in Mic/line….
+- Captured on its own thread, resampled in the callback, a short ring to the mixer; tried again when
+  it fails. A built-in test tone for tests.
+- Not done: several inputs, processing (compressor, noise gate), measured mic latency.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. Mic/line input, voice tracking, streaming (Icecast/Shoutcast).
+2. Voice tracking, streaming (Icecast/Shoutcast).
 3. Builds for macOS and Linux (CI).

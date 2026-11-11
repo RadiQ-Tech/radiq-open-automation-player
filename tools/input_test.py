@@ -1,0 +1,118 @@
+"""Mic/line input against the engine (--device null, port 9387, a temp data folder), with the built-in
+"test-tone" input (1 kHz at -20 dBFS): closed at start, opening it dips the music (talk-over) and
+plays it, closing it, the mic counts against dead air, the gain, and the PC's own default input.
+
+    python tools/input_test.py [--log]
+"""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from e2e_test import EXE, check, tone  # noqa: E402
+
+PORT = 9387
+API = f"http://127.0.0.1:{PORT}/api"
+MUSIC_DB = -12.3
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def level():
+    return max(call("GET", "/status")[1]["level_db"])
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix="radiq_input_"))
+    tone(work / "music.wav", 60.0, rate=48000, freq=440)
+    data = work / "data"
+    data.mkdir()
+    (data / "config.json").write_text(json.dumps({"trim_silence": False, "normalize_loudness": False, "crossfade_seconds": 0, "resume_on_start": False,
+                                                  "silence_alert": {"seconds": 3}, "input": {"device": "test-tone", "gain_db": -40}}), encoding="utf-8")
+    engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    results = []
+    try:
+        for _ in range(50):
+            try:
+                call("GET", "/status")
+                break
+            except Exception:
+                time.sleep(0.1)
+        time.sleep(0.5)
+        code, info = call("GET", "/input")
+        results.append(check("the input runs at start, closed", info["state"]["input"] == "test-tone" and info["state"]["open"] is False
+                             and "test-tone" in info["devices"], info["state"]))
+        results.append(check("...and lists this PC's inputs", len(info["devices"]) >= 1, info["devices"]))
+        results.append(check("its level is measured before the gain (-20 dBFS)", abs(info["state"]["level_db"] + 20) < 0.5, info["state"]["level_db"]))
+
+        call("POST", "/queue", {"files": [str(work / "music.wav")]})
+        call("POST", "/play")
+        time.sleep(1.0)
+        before = level()
+        results.append(check("closed: only the music is heard", abs(before - MUSIC_DB) < 0.5, f"{before} dBFS"))
+        call("POST", "/input/open", {"value": True})
+        time.sleep(1.2)
+        talk = level()
+        results.append(check("open: the music dips 12 dB (the mic at -40 dB gain is under it)", abs(talk - (MUSIC_DB - 12)) < 0.7, f"{talk} dBFS"))
+        results.append(check("the status shows the mic open", call("GET", "/status")[1]["mic"]["open"] is True))
+        call("POST", "/input/open", {"value": False})
+        time.sleep(0.8)
+        after = level()
+        results.append(check("closed again: the music comes back", abs(after - MUSIC_DB) < 0.5, f"{after} dBFS"))
+
+        # the mic alone, at 0 dB gain: heard at its own level, and it isn't dead air
+        call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12})
+        call("POST", "/stop")
+        call("POST", "/queue/clear", {})
+        call("POST", "/play")
+        call("POST", "/input/open", {"value": True})
+        time.sleep(4.0)
+        status = call("GET", "/status")[1]
+        results.append(check("the mic is heard at its level (-20 dBFS)", abs(max(status["level_db"]) + 20) < 0.5, max(status["level_db"])))
+        results.append(check("talking on the mic isn't dead air", status["silence"]["alarm"] is False, status["silence"]))
+        call("POST", "/input/open", {"value": False})
+        time.sleep(4.0)
+        status = call("GET", "/status")[1]
+        results.append(check("...closing it with nothing playing is", status["silence"]["alarm"] is True, status["silence"]))
+
+        code, answer = call("POST", "/input", {"device": None})
+        code, answer = call("POST", "/input/open", {"value": True})
+        results.append(check("no input set: the mic can't open", code == 409, answer.get("error")))
+        code, answer = call("POST", "/input", {"device": "no such input"})
+        results.append(check("an input that isn't there is reported", "no such input" in (answer["state"].get("error") or ""), answer["state"].get("error")))
+
+        code, answer = call("POST", "/input", {"device": ""})
+        time.sleep(1.0)
+        state = call("GET", "/input")[1]["state"]
+        results.append(check("this PC's default input opens (not played: the mic stays closed)", state.get("input") is not None and state["open"] is False,
+                             state.get("input") or state.get("error")))
+        call("POST", "/stop")
+        results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
+    finally:
+        engine.terminate()
+        engine.wait(5)
+        if "--log" in sys.argv:
+            print((data / "engine.log").read_text(encoding="utf-8"))
+        shutil.rmtree(work, ignore_errors=True)
+    passed = sum(1 for r in results if r)
+    print(f"\n{passed}/{len(results)} passed")
+    sys.exit(0 if passed == len(results) else 1)
+
+
+if __name__ == "__main__":
+    main()

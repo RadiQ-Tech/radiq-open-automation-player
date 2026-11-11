@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?}]` (`category`: picked by music scheduling) |
@@ -23,6 +23,9 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
+| `GET /api/input` | | the mic/line setup (below), `state` (`open`, `level_db`, `input`, `error`) and `devices` (this PC's inputs, and "test-tone") |
+| `POST /api/input` | `{"device": "Microphone", "gain_db": 0, "duck_db": -12}` | saves it in config.json (`input`) and (re)starts the input; `device` null = no input, "" = the default input |
+| `POST /api/input/open` | `{"value": true}` | opens or closes the mic (409 when there is no input) |
 | `GET /api/silence` | | the silence alarm setup (below) and `state` (`alarm`, `silent_seconds`) |
 | `POST /api/silence` | `{"enabled": true, "seconds": 10, "threshold_db": -50, "skip": true, "fallback": "D:\\Fallback", "webhook": null}` | saves it in config.json (`silence_alert`) |
 | `GET /api/carts` | | `{duck_db, carts: [{button, name, file, color?, playing, position?, remaining?}]}` |
@@ -84,6 +87,19 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   down at most 24 dB. The correction is in the status (`now_playing.gain_db`).
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
+
+## Mic / line input
+
+- `input.device` (part of its name) is captured all the time but heard only while the mic is open;
+  it is closed at every start. Opening fades it in over 50 ms and dips the music by `duck_db`
+  (default -12 dB; with a jingle playing too, the deeper dip wins). `gain_db` (-20 to +40) sets its
+  level; `mic.level_db` is the input before the gain.
+- The input is converted to the engine's rate in its own callback; the mixer keeps at most about
+  20 ms of it waiting (the input's clock drifts from the card's), so the voice is heard within the
+  input's buffer + 20 ms + the output's latency.
+- An input that fails (unplugged) is tried again every 2 s. "test-tone" is a built-in input: a
+  1 kHz tone at -20 dBFS.
+- Talking on an open mic isn't dead air.
 
 ## Silence alarm (dead air)
 
