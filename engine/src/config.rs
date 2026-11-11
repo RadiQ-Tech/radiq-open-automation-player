@@ -58,6 +58,9 @@ pub struct Config {
     /// The mic/line input.
     #[serde(default)]
     pub input: InputConfig,
+    /// Streaming to an Icecast/Shoutcast server.
+    #[serde(default)]
+    pub stream: crate::stream::StreamConfig,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -162,7 +165,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default() }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default() }
     }
 }
 

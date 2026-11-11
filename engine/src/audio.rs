@@ -223,6 +223,8 @@ pub enum Cmd {
     Duck(f32),
     /// The live input (mic/line) to play, or none.
     Live(Option<Box<Live>>),
+    /// Where to copy the program for streaming (before the volume), or nowhere.
+    Tap(Option<Box<rtrb::Producer<f32>>>),
 }
 
 /// The live input as the mixer sees it: what the input thread captured, and its settings.
@@ -248,6 +250,8 @@ pub enum Note {
     Release(Box<Voice>),
     /// A live input replaced: freed off the audio thread too.
     ReleaseLive(Box<Live>),
+    /// A streaming tap replaced: the same.
+    ReleaseTap(Box<rtrb::Producer<f32>>),
 }
 
 impl Voice {
@@ -308,6 +312,7 @@ pub struct Mixer {
     live: Option<Box<Live>>,
     /// The mic fader's level now.
     live_gain: f32,
+    tap: Option<Box<rtrb::Producer<f32>>>,
 }
 
 /// How long the music takes to dip, and to come back, around a jingle.
@@ -315,7 +320,7 @@ const DUCK_SECONDS: f32 = 0.25;
 
 impl Mixer {
     pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: None, live_gain: 0.0 }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: None, live_gain: 0.0, tap: None }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -341,6 +346,11 @@ impl Mixer {
             Cmd::Pause(paused) => self.paused = paused,
             Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
             Cmd::Duck(level) => self.duck_to = level.clamp(0.0, 1.0),
+            Cmd::Tap(tap) => {
+                if let Some(old) = std::mem::replace(&mut self.tap, tap) {
+                    let _ = self.notes.push(Note::ReleaseTap(old));
+                }
+            }
             Cmd::Live(live) => {
                 if let Some(old) = std::mem::replace(&mut self.live, live) {
                     let _ = self.notes.push(Note::ReleaseLive(old));
@@ -519,6 +529,12 @@ impl Mixer {
                 }
             }
             loudest = loudest.max((left * self.duck + cart_left).abs()).max((right * self.duck + cart_right).abs());
+            if let Some(tap) = self.tap.as_mut() {
+                if tap.slots() >= CHANNELS {
+                    let _ = tap.push((left * self.duck + cart_left).clamp(-1.0, 1.0));
+                    let _ = tap.push((right * self.duck + cart_right).clamp(-1.0, 1.0));
+                }
+            }
             left = ((left * self.duck + cart_left) * self.master).clamp(-1.0, 1.0);
             right = ((right * self.duck + cart_right) * self.master).clamp(-1.0, 1.0);
             peak[0] = peak[0].max(left.abs());

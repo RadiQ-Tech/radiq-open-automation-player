@@ -1,0 +1,386 @@
+//! Streaming: the station sent to an Icecast or Shoutcast server as MP3, with the song titles.
+//!
+//! The mixer copies the program (before the volume, so the PC's volume doesn't change the stream)
+//! into a ring (`Cmd::Tap`); this thread encodes it with LAME and sends it. When the program stops
+//! coming (the sound card is gone) it sends silence, so listeners stay connected. A lost connection
+//! is tried again every 5 s.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::audio::CHANNELS;
+
+fn default_port() -> u16 {
+    8000
+}
+fn default_mount() -> String {
+    "/live".into()
+}
+fn default_user() -> String {
+    "source".into()
+}
+fn default_bitrate() -> u32 {
+    128
+}
+fn default_kind() -> String {
+    "icecast".into()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct StreamConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// "icecast" or "shoutcast" (the v1 protocol, which Shoutcast 2 servers accept too).
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    /// Icecast only.
+    #[serde(default = "default_mount")]
+    pub mount: String,
+    /// Icecast only.
+    #[serde(default = "default_user")]
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+    /// kbps: 64 to 320.
+    #[serde(default = "default_bitrate")]
+    pub bitrate: u32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub genre: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub url: String,
+    /// List the stream in the server's public directory.
+    #[serde(default)]
+    pub public: bool,
+}
+
+impl Default for StreamConfig {
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("defaults")
+    }
+}
+
+impl StreamConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.kind.as_str(), "icecast" | "shoutcast") {
+            return Err("kind is icecast or shoutcast".into());
+        }
+        if bitrate(self.bitrate).is_none() {
+            return Err("bitrate is 64, 96, 112, 128, 160, 192, 224, 256 or 320".into());
+        }
+        if self.enabled && self.host.trim().is_empty() {
+            return Err("host is missing".into());
+        }
+        if self.kind == "icecast" && !self.mount.starts_with('/') {
+            return Err("the mount starts with /".into());
+        }
+        Ok(())
+    }
+}
+
+fn bitrate(kbps: u32) -> Option<mp3lame_encoder::Bitrate> {
+    use mp3lame_encoder::Bitrate::*;
+    Some(match kbps {
+        64 => Kbps64,
+        96 => Kbps96,
+        112 => Kbps112,
+        128 => Kbps128,
+        160 => Kbps160,
+        192 => Kbps192,
+        224 => Kbps224,
+        256 => Kbps256,
+        320 => Kbps320,
+        _ => return None,
+    })
+}
+
+/// What the engine and the streaming thread share.
+#[derive(Default)]
+pub struct StreamShared {
+    pub connected: AtomicBool,
+    pub bytes: AtomicU64,
+    pub error: Mutex<Option<String>>,
+    /// When it connected (local time).
+    pub since: Mutex<Option<String>>,
+    /// The title to send to the server, when it changed.
+    title: Mutex<Option<String>>,
+    stop: AtomicBool,
+}
+
+impl StreamShared {
+    pub fn set_title(&self, title: &str) {
+        *self.title.lock().unwrap() = Some(title.to_string());
+    }
+
+    fn fail(&self, error: String) {
+        self.connected.store(false, Ordering::Release);
+        *self.error.lock().unwrap() = Some(error);
+    }
+}
+
+/// The streaming thread; dropping it (or `stop`) ends it.
+pub struct Streamer {
+    shared: Arc<StreamShared>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Streamer {
+    pub fn stop(mut self) {
+        self.end();
+    }
+
+    fn end(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        self.shared.connected.store(false, Ordering::Release);
+    }
+}
+
+impl Drop for Streamer {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+pub fn start(config: StreamConfig, rate: u32, ring: rtrb::Consumer<f32>, shared: Arc<StreamShared>, log: impl Fn(&str) + Send + 'static) -> Streamer {
+    shared.stop.store(false, Ordering::Release);
+    *shared.error.lock().unwrap() = None;
+    let worker = shared.clone();
+    let thread = std::thread::Builder::new().name("radiq-stream".into()).spawn(move || run(config, rate, ring, worker, log)).ok();
+    Streamer { shared, thread }
+}
+
+fn run(config: StreamConfig, rate: u32, mut ring: rtrb::Consumer<f32>, shared: Arc<StreamShared>, log: impl Fn(&str)) {
+    let mut last_error = String::new();
+    while !shared.stop.load(Ordering::Acquire) {
+        match connect(&config, rate) {
+            Ok(socket) => {
+                last_error.clear();
+                *shared.error.lock().unwrap() = None;
+                *shared.since.lock().unwrap() = Some(chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string());
+                shared.connected.store(true, Ordering::Release);
+                log(&format!("stream: connected to {}:{}{}", config.host, config.port, if config.kind == "icecast" { config.mount.as_str() } else { "" }));
+                if shared.title.lock().unwrap().is_none() {
+                    *shared.title.lock().unwrap() = Some(config.name.clone()).filter(|n| !n.is_empty());
+                }
+                let error = send(&config, rate, socket, &mut ring, &shared);
+                if shared.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                log(&format!("stream: {error}; trying again in 5 s"));
+                shared.fail(error);
+            }
+            Err(error) => {
+                if error != last_error {
+                    log(&format!("stream: {error}; trying again every 5 s"));
+                    last_error = error.clone();
+                }
+                shared.fail(error);
+            }
+        }
+        // wait 5 s, throwing away the program meanwhile (it can't be sent)
+        for _ in 0..50 {
+            if shared.stop.load(Ordering::Acquire) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            while ring.pop().is_ok() {}
+        }
+    }
+}
+
+fn base64(data: &[u8]) -> String {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn url_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn open(host: &str, port: u16) -> Result<TcpStream, String> {
+    let address = (host, port).to_socket_addrs().map_err(|e| format!("{host}: {e}"))?.next().ok_or(format!("{host}: no address"))?;
+    let socket = TcpStream::connect_timeout(&address, Duration::from_secs(5)).map_err(|e| format!("can't reach {host}:{port}: {e}"))?;
+    socket.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    socket.set_write_timeout(Some(Duration::from_secs(10))).ok();
+    socket.set_nodelay(true).ok();
+    Ok(socket)
+}
+
+/// Reads the server's answer up to the empty line.
+fn read_answer(socket: &TcpStream) -> Result<String, String> {
+    let mut reader = BufReader::new(socket);
+    let mut answer = String::new();
+    loop {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).map_err(|e| format!("no answer from the server: {e}"))?;
+        if n == 0 || line.trim().is_empty() {
+            break;
+        }
+        answer.push_str(&line);
+        if answer.len() > 8192 {
+            break;
+        }
+    }
+    Ok(answer)
+}
+
+fn connect(config: &StreamConfig, rate: u32) -> Result<TcpStream, String> {
+    let agent = format!("RadiQ Player/{}", env!("CARGO_PKG_VERSION"));
+    if config.kind == "shoutcast" {
+        // Shoutcast v1: the password on the port after the listeners' one, then the stream's headers
+        let mut socket = open(&config.host, config.port + 1)?;
+        socket.write_all(format!("{}\r\n", config.password).as_bytes()).map_err(|e| e.to_string())?;
+        let mut first = [0u8; 64];
+        let n = socket.read(&mut first).map_err(|e| format!("no answer from the server: {e}"))?;
+        let answer = String::from_utf8_lossy(&first[..n]).to_string();
+        if !answer.starts_with("OK") {
+            return Err(format!("the server refused: {}", answer.lines().next().unwrap_or("").trim()));
+        }
+        let headers = format!(
+            "icy-name:{}\r\nicy-genre:{}\r\nicy-url:{}\r\nicy-pub:{}\r\nicy-br:{}\r\ncontent-type:audio/mpeg\r\n\r\n",
+            config.name, config.genre, config.url, config.public as u8, config.bitrate
+        );
+        socket.write_all(headers.as_bytes()).map_err(|e| e.to_string())?;
+        return Ok(socket);
+    }
+    let mut socket = open(&config.host, config.port)?;
+    let auth = base64(format!("{}:{}", config.user, config.password).as_bytes());
+    let request = format!(
+        "SOURCE {} HTTP/1.0\r\nHost: {}:{}\r\nAuthorization: Basic {auth}\r\nUser-Agent: {agent}\r\nContent-Type: audio/mpeg\r\n\
+         Ice-Name: {}\r\nIce-Description: {}\r\nIce-Genre: {}\r\nIce-Url: {}\r\nIce-Public: {}\r\nIce-Bitrate: {}\r\n\
+         Ice-Audio-Info: ice-bitrate={};ice-channels=2;ice-samplerate={rate}\r\n\r\n",
+        config.mount, config.host, config.port, config.name, config.description, config.genre, config.url, config.public as u8, config.bitrate, config.bitrate
+    );
+    socket.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    let answer = read_answer(&socket)?;
+    let status = answer.lines().next().unwrap_or("").trim().to_string();
+    if !status.contains(" 200") {
+        return Err(format!("the server refused: {}", if status.is_empty() { "no answer".into() } else { status }));
+    }
+    Ok(socket)
+}
+
+/// Tells the server the title on air (a separate request, as Icecast and Shoutcast want it).
+fn send_title(config: &StreamConfig, title: &str) -> Result<(), String> {
+    let mut socket = open(&config.host, config.port)?;
+    let request = if config.kind == "shoutcast" {
+        format!("GET /admin.cgi?pass={}&mode=updinfo&song={} HTTP/1.0\r\nUser-Agent: Mozilla/5.0 (RadiQ Player)\r\n\r\n", url_encode(&config.password), url_encode(title))
+    } else {
+        let auth = base64(format!("{}:{}", config.user, config.password).as_bytes());
+        format!(
+            "GET /admin/metadata?mount={}&mode=updinfo&song={} HTTP/1.0\r\nHost: {}:{}\r\nAuthorization: Basic {auth}\r\nUser-Agent: RadiQ Player\r\n\r\n",
+            url_encode(&config.mount), url_encode(title), config.host, config.port
+        )
+    };
+    socket.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    let answer = read_answer(&socket)?;
+    let status = answer.lines().next().unwrap_or("").to_string();
+    if status.contains(" 200") { Ok(()) } else { Err(format!("title not taken: {}", status.trim())) }
+}
+
+/// Encodes and sends until the connection fails (the reason) or the stream is stopped.
+fn send(config: &StreamConfig, rate: u32, mut socket: TcpStream, ring: &mut rtrb::Consumer<f32>, shared: &StreamShared) -> String {
+    let encoder = mp3lame_encoder::Builder::new().ok_or("LAME didn't start".to_string()).and_then(|mut b| {
+        b.set_num_channels(2).map_err(|e| format!("{e:?}"))?;
+        b.set_sample_rate(rate).map_err(|e| format!("{e:?}"))?;
+        b.set_brate(bitrate(config.bitrate).unwrap_or(mp3lame_encoder::Bitrate::Kbps128)).map_err(|e| format!("{e:?}"))?;
+        b.set_quality(mp3lame_encoder::Quality::Good).map_err(|e| format!("{e:?}"))?;
+        b.build().map_err(|e| format!("{e:?}"))
+    });
+    let mut encoder = match encoder {
+        Ok(e) => e,
+        Err(e) => return format!("the MP3 encoder: {e}"),
+    };
+    let block = rate as usize / 50 * CHANNELS; // 20 ms
+    let mut pcm: Vec<i16> = Vec::with_capacity(block * 4);
+    let mut mp3: Vec<u8> = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(block * 4));
+    let mut starved_since: Option<Instant> = None;
+    let mut last_sound = Instant::now();
+    while !shared.stop.load(Ordering::Acquire) {
+        std::thread::sleep(Duration::from_millis(20));
+        pcm.clear();
+        while pcm.len() < block * 4 {
+            match ring.pop() {
+                Ok(s) => pcm.push((s.clamp(-1.0, 1.0) * 32767.0) as i16),
+                Err(_) => break,
+            }
+        }
+        if pcm.len() >= CHANNELS {
+            starved_since = None;
+            last_sound = Instant::now();
+        } else {
+            // no program coming (the sound card is gone): silence, at real time
+            let since = *starved_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_millis(300) {
+                let frames = (last_sound.elapsed().as_secs_f64() * rate as f64) as usize;
+                pcm.resize(frames.min(rate as usize) * CHANNELS, 0);
+                last_sound = Instant::now();
+            }
+        }
+        pcm.truncate(pcm.len() / CHANNELS * CHANNELS);
+        if !pcm.is_empty() {
+            mp3.clear();
+            mp3.reserve(mp3lame_encoder::max_required_buffer_size(pcm.len() / CHANNELS));
+            if let Err(e) = encoder.encode_to_vec(mp3lame_encoder::InterleavedPcm(&pcm[..]), &mut mp3) {
+                return format!("the MP3 encoder: {e:?}");
+            }
+            if !mp3.is_empty() {
+                if let Err(e) = socket.write_all(&mp3) {
+                    return format!("the connection was lost: {e}");
+                }
+                shared.bytes.fetch_add(mp3.len() as u64, Ordering::Relaxed);
+            }
+        }
+        let title = shared.title.lock().unwrap().take();
+        if let Some(title) = title {
+            if let Err(e) = send_title(config, &title) {
+                *shared.error.lock().unwrap() = Some(e);
+            }
+        }
+    }
+    let _ = socket.shutdown(std::net::Shutdown::Both);
+    "stopped".into()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64() {
+        assert_eq!(super::base64(b"source:hackme"), "c291cmNlOmhhY2ttZQ==");
+        assert_eq!(super::base64(b"ab"), "YWI=");
+        assert_eq!(super::base64(b"abc"), "YWJj");
+    }
+}
+
