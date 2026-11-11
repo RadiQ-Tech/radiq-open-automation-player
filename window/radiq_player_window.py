@@ -4,7 +4,7 @@ buttons, timed events and the play log.
 It only talks to the engine's local API; the audio never depends on this window, so closing it (or
 a crash) doesn't stop the music.
 
-    python window/radiq_player_window.py [--api http://127.0.0.1:9310]
+    python window/radiq_player_window.py [--api http://127.0.0.1:9310] [--no-splash]
 
 The engine's address and key are read from its config.json (listen, password) unless given. When the
 engine isn't running, the window starts it under its watchdog (radiq-engine --supervise), detached:
@@ -17,16 +17,21 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QByteArray, Qt, QTimer, QUrl
+from PyQt6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtGui import QColor, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-                             QGridLayout, QMenu,
+                             QFrame, QGridLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
                              QPushButton, QSlider, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit,
                              QVBoxLayout, QWidget)
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import theme  # noqa: E402
+from splash import Splash  # noqa: E402
+
+APP_VERSION = "0.10.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
 AUDIO_FILTER = "Audio and playlists (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.mp4 *.aiff *.aif *.m3u *.m3u8 *.pls);;All files (*)"
@@ -63,30 +68,33 @@ def run_quietly(args):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     return subprocess.run(args, capture_output=True, text=True, creationflags=flags, timeout=15)
 
-STYLE = """
-QWidget { background: #14171c; color: #e6e9ef; font-family: 'Segoe UI', sans-serif; font-size: 10pt; }
-QPushButton { background: #232831; border: 1px solid #2f3540; border-radius: 6px; padding: 7px 14px; }
-QPushButton:hover { background: #2b313c; }
-QPushButton#play, QPushButton#primary { background: #2563eb; border-color: #2563eb; font-weight: bold; }
-QGroupBox { border: 1px solid #2a2f38; border-radius: 6px; margin-top: 10px; padding-top: 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 10px; color: #9aa3b2; }
-QComboBox { background: #232831; border: 1px solid #2f3540; border-radius: 4px; padding: 3px 6px; }
-QPushButton#stop { color: #f87171; }
-QPushButton#mic:checked { background: #b91c1c; border-color: #ef4444; font-weight: bold; }
-QTabWidget::pane { border: 1px solid #2a2f38; border-radius: 6px; }
-QTabBar::tab { background: #1b1f26; padding: 7px 16px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
-QTabBar::tab:selected { background: #232831; }
-QTableWidget, QListWidget { background: #181b21; alternate-background-color: #1c2027; border: none; }
-QHeaderView::section { background: #1f242c; border: none; padding: 5px; color: #9aa3b2; }
-QProgressBar { background: #232831; border: none; border-radius: 4px; height: 8px; }
-QProgressBar::chunk { border-radius: 4px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00c8f5, stop:1 #7c3aed); }
-QLabel#title { font-size: 20pt; font-weight: 600; }
-QLabel#clock { font-size: 22pt; font-weight: 300; color: #9aa3b2; }
-QLabel#muted { color: #8b93a1; }
-QLabel#badge { background: #232831; border-radius: 9px; padding: 2px 10px; }
-QProgressBar#meter { height: 6px; }
-QProgressBar#meter::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #22c55e, stop:0.8 #eab308, stop:1 #ef4444); }
-"""
+# what each button's text gets as its icon
+BUTTON_ICONS = {
+    "Add…": "plus", "Add": "plus", "Add files…": "plus", "Edit…": "edit", "Remove": "trash", "New…": "plus",
+    "Rename…": "edit", "Delete": "trash", "↑": "up", "↓": "down", "Set for the selected hours": "check",
+    "Save": "save", "Add to queue": "plus", "Play next": "play-next", "Music folders…": "folder", "Rescan": "refresh",
+    "New event…": "plus", "Run now": "play", "Put after": "play-next", "Close": "clear", "Remove folder": "trash",
+    "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop",
+}
+
+
+def make_button(text, slot=None, name=None):
+    """A button with the icon its text calls for (BUTTON_ICONS); "↑"/"↓" become icon-only."""
+    icon_name = BUTTON_ICONS.get(text)
+    only_icon = text in ("↑", "↓")
+    button = QPushButton("" if only_icon else (f" {text}" if icon_name else text))
+    if icon_name:
+        white = name == "primary"
+        button.setIcon(theme.icon(icon_name, "#FFFFFF" if white else "#FCA5A5" if name == "stop" else "#C9D1E0"))
+        button.setIconSize(QSize(15, 15))
+    if only_icon:
+        button.setToolTip("Move up" if text == "↑" else "Move down")
+    if name:
+        button.setObjectName(name)
+    if slot:
+        button.clicked.connect(slot)
+    return button
+
 
 
 def clock_text(seconds):
@@ -309,10 +317,9 @@ class VoiceTrackDialog(QDialog):
 
     def target(self):
         """The queue item (or the song on air) the voice track goes after: (id, title)."""
-        items = self.window.queue_list.selectedItems()
+        items = self.window.selected_queue()
         if items:
-            item = items[0]
-            return item.data(Qt.ItemDataRole.UserRole), item.text().split("   ·  ")[0]
+            return items[0]
         now = self.window.status.get("now_playing") or {}
         return now.get("id"), now.get("title")
 
@@ -490,7 +497,7 @@ class SilenceDialog(QDialog):
         self.fallback.setPlaceholderText("A file, playlist or folder played when nothing is left")
         row.addWidget(self.fallback, 1)
         for text, folder in (("File…", False), ("Folder…", True)):
-            button = QPushButton(text)
+            button = make_button(text)
             button.clicked.connect(lambda _, folder=folder: self.choose(folder))
             row.addWidget(button)
         form.addRow("Fallback", row)
@@ -596,8 +603,10 @@ class StudioWindow(QMainWindow):
         self.engine_process = None
         self.tried_start = False
         self.status = {}
+        self.splash = None
         self.setWindowTitle("RadiQ Player")
-        self.resize(1100, 720)
+        self.resize(1180, 760)
+        self.setMinimumSize(980, 640)
         self.build()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_status)
@@ -612,44 +621,48 @@ class StudioWindow(QMainWindow):
     # --- layout ---
 
     def build(self):
+        self.setWindowIcon(theme.app_icon())
+        self.build_menus_and_toolbar()
         root = QWidget()
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setContentsMargins(16, 14, 16, 10)
+        layout.setSpacing(10)
 
-        top = QHBoxLayout()
+        # on air: what plays, how far it is, what's next; the clock and the next timed event on the right
+        card = QFrame()
+        card.setObjectName("card")
+        inside = QHBoxLayout(card)
+        inside.setContentsMargins(20, 16, 20, 14)
+        inside.setSpacing(20)
         left = QVBoxLayout()
+        left.setSpacing(4)
+        state_row = QHBoxLayout()
+        state_row.setSpacing(10)
         self.state = QLabel("…")
         self.state.setObjectName("badge")
-        self.title = QLabel("Nothing on air")
-        self.title.setObjectName("title")
-        self.subtitle = QLabel("")
-        self.subtitle.setObjectName("muted")
-        state_row = QHBoxLayout()
         state_row.addWidget(self.state)
+        on_air = QLabel("ON AIR")
+        on_air.setObjectName("section")
+        state_row.addWidget(on_air)
         state_row.addStretch()
         left.addLayout(state_row)
+        self.title = QLabel("Nothing on air")
+        self.title.setObjectName("title")
+        self.title.setMinimumWidth(200)
         left.addWidget(self.title)
+        self.subtitle = QLabel("")
+        self.subtitle.setObjectName("muted")
         left.addWidget(self.subtitle)
-        top.addLayout(left, 1)
-        right = QVBoxLayout()
-        self.clock = QLabel("")
-        self.clock.setObjectName("clock")
-        self.clock.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.next_event = QLabel("")
-        self.next_event.setObjectName("muted")
-        self.next_event.setAlignment(Qt.AlignmentFlag.AlignRight)
-        right.addWidget(self.clock)
-        right.addWidget(self.next_event)
-        top.addLayout(right)
-        layout.addLayout(top)
-
+        left.addSpacing(8)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 1000)
-        layout.addWidget(self.progress)
+        left.addWidget(self.progress)
         times = QHBoxLayout()
         self.elapsed = QLabel("0:00")
+        self.elapsed.setObjectName("time")
         self.remaining = QLabel("-0:00")
+        self.remaining.setObjectName("time")
         self.next_label = QLabel("")
         self.next_label.setObjectName("muted")
         times.addWidget(self.elapsed)
@@ -657,115 +670,300 @@ class StudioWindow(QMainWindow):
         times.addWidget(self.next_label)
         times.addStretch()
         times.addWidget(self.remaining)
-        layout.addLayout(times)
+        left.addLayout(times)
+        inside.addLayout(left, 1)
+        line = QFrame()
+        line.setObjectName("vline")
+        inside.addWidget(line)
+        right = QVBoxLayout()
+        right.setSpacing(2)
+        self.clock = QLabel("")
+        self.clock.setObjectName("clock")
+        self.clock.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.date = QLabel("")
+        self.date.setObjectName("muted")
+        self.date.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right.addWidget(self.clock)
+        right.addWidget(self.date)
+        right.addStretch()
+        heading = QLabel("NEXT TIMED EVENT")
+        heading.setObjectName("section")
+        heading.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right.addWidget(heading)
+        self.next_event = QLabel("")
+        self.next_event.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right.addWidget(self.next_event)
+        holder = QWidget()
+        holder.setLayout(right)
+        holder.setFixedWidth(250)
+        inside.addWidget(holder)
+        layout.addWidget(card)
 
+        # the transport, the mic, crossfade, volume and the output meter
         controls = QHBoxLayout()
-        for text, name, slot in (("▶  Play", "play", self.play), ("❚❚  Pause", "pause", self.pause),
-                                 ("■  Stop", "stop", self.stop), ("⏭  Next", "next", self.next)):
-            button = QPushButton(text)
+        controls.setSpacing(8)
+        for text, name, icon_name, slot, tip in (
+                ("Play", "play", "play", self.play, "Start playing the queue"),
+                ("Pause", "transport", "pause", self.pause, "Pause (jingle buttons still play)"),
+                ("Stop", "stop", "stop", self.stop, "Stop playing: the station goes silent"),
+                ("Next", "transport", "next", self.next, "Fade to the next item now")):
+            button = QPushButton(f"  {text}")
             button.setObjectName(name)
+            button.setIcon(theme.icon(icon_name, "#FFFFFF" if name == "play" else "#FCA5A5" if name == "stop" else theme.TEXT))
+            button.setIconSize(QSize(16, 16))
+            button.setToolTip(tip)
             button.clicked.connect(slot)
             controls.addWidget(button)
-        controls.addSpacing(12)
-        self.mic = QPushButton("🎙  Mic")
+        controls.addSpacing(14)
+        self.mic = QPushButton("  Mic")
         self.mic.setObjectName("mic")
+        self.mic.setIcon(theme.icon("mic", theme.TEXT, "#FFFFFF"))
+        self.mic.setIconSize(QSize(16, 16))
         self.mic.setCheckable(True)
         self.mic.setToolTip("Open or close the mic (Ctrl+M); the music dips while it is open")
         self.mic.clicked.connect(lambda on: self.api.call("POST", "/input/open", {"value": on}, self.mic_switched))
         controls.addWidget(self.mic)
-        self.mic_meter = QProgressBar()
-        self.mic_meter.setObjectName("meter")
-        self.mic_meter.setRange(0, 600)
-        self.mic_meter.setTextVisible(False)
-        self.mic_meter.setFixedSize(70, 8)
+        self.mic_meter = theme.LevelMeter(1, 70)
         self.mic_meter.setToolTip("Mic level")
         controls.addWidget(self.mic_meter)
         controls.addStretch()
-        controls.addWidget(QLabel("Crossfade"))
+        controls.addWidget(self.small_icon("crossfade", "Crossfade between songs"))
         self.crossfade = QDoubleSpinBox()
         self.crossfade.setRange(0.0, 6.0)
         self.crossfade.setSingleStep(0.5)
         self.crossfade.setSuffix(" s")
+        self.crossfade.setDecimals(1)
+        self.crossfade.setMinimumWidth(100)
+        self.crossfade.setToolTip("Crossfade between songs")
         self.crossfade.editingFinished.connect(lambda: self.api.call("POST", "/crossfade", {"value": self.crossfade.value()}, self.after))
         controls.addWidget(self.crossfade)
-        controls.addSpacing(12)
-        controls.addWidget(QLabel("Volume"))
+        controls.addSpacing(14)
+        controls.addWidget(self.small_icon("volume", "Volume of this PC's output (not the stream)"))
         self.volume = QSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
-        self.volume.setFixedWidth(140)
+        self.volume.setFixedWidth(130)
+        self.volume.setToolTip("Volume of this PC's output (not the stream)")
         self.volume.sliderReleased.connect(lambda: self.api.call("POST", "/volume", {"value": self.volume.value()}, self.after))
         controls.addWidget(self.volume)
-        controls.addSpacing(12)
-        self.meter = QProgressBar()
-        self.meter.setObjectName("meter")
-        self.meter.setRange(0, 600)  # -60 to 0 dBFS, in tenths
-        self.meter.setTextVisible(False)
-        self.meter.setFixedSize(110, 8)
-        self.meter.setToolTip("Output level")
+        controls.addSpacing(14)
+        self.meter = theme.LevelMeter(2, 150)
+        self.meter.setToolTip("Output level, left and right")
         controls.addWidget(self.meter)
         layout.addLayout(controls)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.build_queue(), "Queue")
-        self.tabs.addTab(self.build_library(), "Library")
-        self.tabs.addTab(self.build_music(), "Music")
-        self.tabs.addTab(self.build_carts(), "Jingles")
-        self.tabs.addTab(self.build_events(), "Timed events")
-        self.tabs.addTab(self.build_played(), "Played")
+        self.tabs.setIconSize(QSize(16, 16))
+        for build, name, icon_name in ((self.build_queue, "Queue", "queue"), (self.build_library, "Library", "library"),
+                                       (self.build_music, "Music", "music"), (self.build_carts, "Jingles", "grid"),
+                                       (self.build_events, "Timed events", "calendar"), (self.build_played, "Played", "history")):
+            self.tabs.addTab(build(), theme.icon(icon_name, theme.TEXT_DIM), name)
         layout.addWidget(self.tabs, 1)
-        bottom = QHBoxLayout()
-        self.footer = QLabel("")
-        self.footer.setObjectName("muted")
-        bottom.addWidget(self.footer, 1)
-        self.stream_label = QLabel("")
-        bottom.addWidget(self.stream_label)
-        streaming = QPushButton("Streaming…")
-        streaming.clicked.connect(self.edit_stream)
-        bottom.addWidget(streaming)
-        mic_setup = QPushButton("Mic/line…")
-        mic_setup.clicked.connect(self.edit_input)
-        bottom.addWidget(mic_setup)
-        silence = QPushButton("Silence alarm…")
-        silence.clicked.connect(self.edit_silence)
-        bottom.addWidget(silence)
-        label = "Start with Windows" if sys.platform == "win32" else "Start when I log in"
-        self.start_with_windows = QCheckBox(label)
-        self.start_with_windows.setToolTip("Start the engine (with its watchdog) when you log in, so it plays without this window")
-        self.start_with_windows.toggled.connect(self.set_start_with_windows)
-        bottom.addWidget(self.start_with_windows)
-        layout.addLayout(bottom)
         self.setCentralWidget(root)
+        self.build_status_bar()
         self.show_start_with_windows()
         self.tabs.currentChanged.connect(lambda _: self.library_tab_shown())
         self.tabs.currentChanged.connect(lambda index: index == 2 and self.load_music())
         for n in range(1, 13):
             QShortcut(QKeySequence(f"F{n}"), self, activated=lambda n=n: self.press_cart(n))
-        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.mic.click)
+
+    def small_icon(self, name, tip):
+        label = QLabel()
+        label.setPixmap(theme.pixmap(name, theme.TEXT_DIM, 16))
+        label.setToolTip(tip)
+        return label
+
+    def action(self, text, icon_name, slot, shortcut=None, tip=None):
+        action = QAction(theme.icon(icon_name) if icon_name else QIcon(), text, self)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+        if tip:
+            action.setToolTip(tip)
+            action.setStatusTip(tip)
+        action.triggered.connect(slot)
+        return action
+
+    def build_menus_and_toolbar(self):
+        a = {
+            "add": self.action("Add files…", "plus", lambda: self.add_files(False), "Ctrl+O", "Add files to the end of the queue"),
+            "next": self.action("Play next…", "play-next", lambda: self.add_files(True), "Ctrl+Shift+O", "Add files to play after the current song"),
+            "voice": self.action("Voice tracks…", "voice", self.voice_tracks, "Ctrl+R", "Record a link and put it between two songs"),
+            "folders": self.action("Music folders…", "folder", self.edit_folders, None, "Where the library finds its music"),
+            "rescan": self.action("Rescan library", "refresh", self.rescan_library, None, "Read the music folders again"),
+            "stream": self.action("Streaming…", "stream", self.edit_stream, None, "Send the station to an Icecast or Shoutcast server"),
+            "input": self.action("Mic / line input…", "mic", self.edit_input, None, "Which input the Mic button opens, its gain and the dip"),
+            "silence": self.action("Silence alarm…", "bell", self.edit_silence, None, "What to do when the station goes silent"),
+            "event": self.action("New timed event…", "calendar", self.new_event, None, "Play something at a set time"),
+        }
+        bar = self.menuBar()
+        menu = bar.addMenu("&File")
+        menu.addAction(a["add"])
+        menu.addAction(a["next"])
+        menu.addSeparator()
+        menu.addAction(self.action("Open the data folder", "folder", self.open_data_folder, None, "Settings, schedule and play log"))
+        menu.addAction(self.action("Open the engine log", "file", self.open_engine_log))
+        menu.addSeparator()
+        menu.addAction(self.action("Shut down the engine…", "power", self.quit_engine, None, "Stop the engine and its watchdog: nothing plays"))
+        menu.addAction(self.action("Close the window", "exit", self.close, "Ctrl+Q", "The engine plays on"))
+        menu = bar.addMenu("&Playback")
+        menu.addAction(self.action("Play", "play", self.play))
+        menu.addAction(self.action("Pause", "pause", self.pause))
+        menu.addAction(self.action("Stop…", "stop", self.stop))
+        menu.addAction(self.action("Next", "next", self.next))
+        menu.addSeparator()
+        menu.addAction(self.action("Mic on / off", "mic", lambda: self.mic.click(), "Ctrl+M"))
+        menu.addAction(self.action("Stop all jingles", "stop", self.stop_carts))
+        menu.addSeparator()
+        menu.addAction(a["voice"])
+        menu.addAction(a["event"])
+        menu = bar.addMenu("&Library")
+        menu.addAction(a["folders"])
+        menu.addAction(a["rescan"])
+        menu.addSeparator()
+        menu.addAction(self.action("Music scheduling", "music", lambda: self.tabs.setCurrentIndex(2)))
+        menu = bar.addMenu("&Settings")
+        menu.addAction(a["stream"])
+        menu.addAction(a["input"])
+        menu.addAction(a["silence"])
+        menu.addSeparator()
+        label = "Start with Windows" if sys.platform == "win32" else "Start when I log in"
+        self.start_with_windows = QAction(label, self)
+        self.start_with_windows.setCheckable(True)
+        self.start_with_windows.setStatusTip("Start the engine (with its watchdog) when you log in, so it plays without this window")
+        self.start_with_windows.toggled.connect(self.set_start_with_windows)
+        menu.addAction(self.start_with_windows)
+        menu = bar.addMenu("&Help")
+        menu.addAction(self.action("Keyboard shortcuts", "keyboard", self.show_shortcuts))
+        menu.addSeparator()
+        menu.addAction(self.action("About RadiQ Player", "info", self.show_about))
+
+        tools = QToolBar("Tools")
+        tools.setMovable(False)
+        tools.setFloatable(False)
+        tools.setIconSize(QSize(18, 18))
+        tools.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        tools.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
+        short = {"add": "Add files", "next": "Play next", "voice": "Voice tracks", "folders": "Folders", "rescan": "Rescan",
+                 "event": "New event", "stream": "Streaming", "input": "Mic / line", "silence": "Silence alarm"}
+        for key in ("add", "next", "voice", None, "folders", "rescan", None, "event", None, "stream", "input", "silence"):
+            if key is None:
+                tools.addSeparator()
+            else:
+                a[key].setIconText(" " + short[key])
+                tools.addAction(a[key])
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tools)
+
+    def build_status_bar(self):
+        bar = self.statusBar()
+        bar.setSizeGripEnabled(False)
+        self.footer = QLabel("")
+        bar.addWidget(self.footer, 1)
+
+        def divider():
+            line = QLabel()
+            line.setObjectName("divider")
+            return line
+
+        self.engine_label = QLabel("● Connecting…")
+        self.output_label = QLabel("")
+        self.stream_label = QLabel("")
+        self.mic_label = QLabel("")
+        self.version_label = QLabel(f"Window {APP_VERSION}")
+        for widget in (self.stream_label, divider(), self.mic_label, divider(), self.output_label, divider(),
+                       self.engine_label, divider(), self.version_label):
+            bar.addPermanentWidget(widget)
+
+    def open_data_folder(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(engine_data_dir())))
+
+    def open_engine_log(self):
+        log = engine_data_dir() / "engine.log"
+        if log.exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(log)))
+        else:
+            self.footer.setText("No engine log yet")
+
+    def quit_engine(self):
+        answer = QMessageBox.warning(self, "Shut down the engine",
+                                     "Stop the engine and its watchdog? Nothing plays until it is started again "
+                                     "(opening this window starts it).",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.tried_start = True  # don't start it again by ourselves
+            self.api.call("POST", "/quit", {}, lambda *_: self.footer.setText("The engine was shut down"))
+
+    def stop_carts(self):
+        self.api.call("POST", "/carts/stop", {}, lambda *_: self.load_carts())
+
+    def show_shortcuts(self):
+        QMessageBox.information(self, "Keyboard shortcuts", "\n".join((
+            "F1 - F12\tPlay jingle buttons 1 - 12",
+            "Ctrl+M\tMic on / off",
+            "Ctrl+O\tAdd files to the queue",
+            "Ctrl+Shift+O\tPlay files next",
+            "Ctrl+R\tVoice tracks",
+            "Delete\tRemove the selected queue items",
+            "Ctrl+Q\tClose the window (the engine plays on)")))
+
+    def show_about(self):
+        status = self.status or {}
+        box = QMessageBox(self)
+        box.setWindowTitle("About RadiQ Player")
+        box.setIconPixmap(theme.logo_tile(64, self.devicePixelRatioF() or 1.0))
+        box.setText("<b style='font-size:13pt'>RadiQ Player</b><br>Radio automation for RadiQ stations")
+        box.setInformativeText(
+            f"Window {APP_VERSION}<br>Engine {status.get('version') or 'not connected'}<br>"
+            f"Output: {status.get('output') or '-'}<br>API: {self.api.base}<br><br>"
+            "The music plays in the engine: closing this window doesn't stop it.")
+        box.exec()
 
     def build_queue(self):
         page = QWidget()
         layout = QVBoxLayout(page)
-        self.queue_list = QListWidget()
-        self.queue_list.setAlternatingRowColors(True)
+        layout.setContentsMargins(10, 10, 10, 10)
+        self.queue_list = QTableWidget(0, 4)
+        self.queue_list.setHorizontalHeaderLabels(["#", "Title", "From", "File"])
+        header = self.queue_list.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.queue_list.setColumnWidth(0, 44)
+        self.queue_list.setColumnWidth(2, 170)
+        self.queue_list.setColumnWidth(3, 300)
+        self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.queue_list.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.queue_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.queue_list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.queue_list.setShowGrid(False)
+        self.queue_list.verticalHeader().hide()
+        self.queue_list.verticalHeader().setDefaultSectionSize(30)
+        self.queue_list.setAlternatingRowColors(True)
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.queue_list, activated=self.remove_queued,
+                  context=Qt.ShortcutContext.WidgetShortcut)
         layout.addWidget(self.queue_list)
         row = QHBoxLayout()
-        for text, slot in (("Add files…", lambda: self.add_files(False)), ("Play next…", lambda: self.add_files(True)),
-                           ("Remove", self.remove_queued), ("Clear", self.clear_queue), ("Voice track…", self.voice_tracks)):
-            button = QPushButton(text)
-            button.clicked.connect(slot)
-            row.addWidget(button)
+        row.addWidget(make_button("Add files…", lambda: self.add_files(False)))
+        button = make_button("Play next", lambda: self.add_files(True))
+        button.setText(" Play next…")
+        row.addWidget(button)
+        row.addWidget(make_button("Remove", self.remove_queued))
+        row.addWidget(make_button("Clear", self.clear_queue))
         row.addStretch()
+        voice = QPushButton(" Voice tracks…")
+        voice.setIcon(theme.icon("voice", "#C9D1E0"))
+        voice.setIconSize(QSize(15, 15))
+        voice.clicked.connect(self.voice_tracks)
+        row.addWidget(voice)
         layout.addLayout(row)
         return page
 
     def build_library(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
         top = QHBoxLayout()
         self.library_search = QLineEdit()
         self.library_search.setPlaceholderText("Search artist, title, album or file…")
         self.library_search.setClearButtonEnabled(True)
+        self.library_search.addAction(theme.icon("search", theme.TEXT_DIM), QLineEdit.ActionPosition.LeadingPosition)
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
         self.search_timer.setInterval(250)
@@ -786,13 +984,16 @@ class StudioWindow(QMainWindow):
         self.library_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.library_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.library_table.verticalHeader().hide()
+        self.library_table.verticalHeader().setDefaultSectionSize(30)
+        self.library_table.setShowGrid(False)
+        self.library_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.library_table.setAlternatingRowColors(True)
         self.library_table.doubleClicked.connect(lambda _: self.queue_from_library(False))
         layout.addWidget(self.library_table)
         row = QHBoxLayout()
         for text, slot in (("Add to queue", lambda: self.queue_from_library(False)), ("Play next", lambda: self.queue_from_library(True)),
                            ("Music folders…", self.edit_folders), ("Rescan", self.rescan_library)):
-            button = QPushButton(text)
+            button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
         row.addStretch()
@@ -804,6 +1005,7 @@ class StudioWindow(QMainWindow):
     def build_music(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
         top = QHBoxLayout()
         self.music_on = QCheckBox("Fill the queue automatically from the hour clocks")
         self.music_on.setToolTip("While playing, the queue is kept topped up with songs; RadiQ's events still cut in")
@@ -820,11 +1022,12 @@ class StudioWindow(QMainWindow):
         box = QGroupBox("Categories")
         inner = QVBoxLayout(box)
         self.category_list = QListWidget()
+        self.category_list.setObjectName("bordered")
         self.category_list.doubleClicked.connect(lambda _: self.edit_category())
         inner.addWidget(self.category_list)
         row = QHBoxLayout()
         for text, slot in (("Add…", self.add_category), ("Edit…", self.edit_category), ("Remove", self.remove_category)):
-            button = QPushButton(text)
+            button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
@@ -833,24 +1036,26 @@ class StudioWindow(QMainWindow):
         box = QGroupBox("Hour clocks")
         inner = QVBoxLayout(box)
         self.clock_list = QListWidget()
+        self.clock_list.setObjectName("bordered")
         self.clock_list.currentRowChanged.connect(lambda _: self.show_slots())
         self.clock_list.setMaximumHeight(110)
         inner.addWidget(self.clock_list)
         row = QHBoxLayout()
         for text, slot in (("New…", self.new_clock), ("Rename…", self.rename_clock), ("Delete", self.delete_clock)):
-            button = QPushButton(text)
+            button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
         inner.addWidget(QLabel("Plays in turn, round and round through the hour:"))
         self.slot_list = QListWidget()
+        self.slot_list.setObjectName("bordered")
         inner.addWidget(self.slot_list)
         row = QHBoxLayout()
         self.slot_category = QComboBox()
         self.slot_category.setMinimumWidth(150)
         row.addWidget(self.slot_category, 1)
         for text, slot in (("Add", self.add_slot), ("Remove", self.remove_slot), ("↑", lambda: self.move_slot(-1)), ("↓", lambda: self.move_slot(1))):
-            button = QPushButton(text)
+            button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
@@ -864,9 +1069,13 @@ class StudioWindow(QMainWindow):
         self.week.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.week.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.week.verticalHeader().setDefaultSectionSize(18)
+        self.week.setObjectName("bordered")
+        self.week.setStyleSheet("QHeaderView::section { padding: 3px 2px; } QHeaderView::section:vertical { padding: 0 4px; }")
+        self.week.horizontalHeader().setMinimumSectionSize(30)
         inner.addWidget(self.week)
         row = QHBoxLayout()
         self.week_clock = QComboBox()
+        self.week_clock.setMinimumWidth(150)
         row.addWidget(self.week_clock, 1)
         button = QPushButton("Set for the selected hours")
         button.clicked.connect(self.set_week_cells)
@@ -878,7 +1087,7 @@ class StudioWindow(QMainWindow):
         row = QHBoxLayout()
         form = QFormLayout()
         self.default_clock = QComboBox()
-        self.default_clock.setMinimumWidth(170)
+        self.default_clock.setMinimumWidth(210)
         self.default_clock.setToolTip("For the hours the week leaves empty")
         form.addRow("Other hours", self.default_clock)
         row.addLayout(form)
@@ -914,6 +1123,7 @@ class StudioWindow(QMainWindow):
     def build_carts(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
         top = QHBoxLayout()
         hint = QLabel("Click to play, click again to stop  ·  right-click to set a button  ·  F1-F12 play buttons 1-12")
         hint.setObjectName("muted")
@@ -927,9 +1137,7 @@ class StudioWindow(QMainWindow):
         self.duck.setToolTip("How much quieter the music gets while a jingle plays (0 = not at all)")
         self.duck.editingFinished.connect(self.save_carts)
         top.addWidget(self.duck)
-        stop = QPushButton("■  Stop all")
-        stop.setObjectName("stop")
-        stop.clicked.connect(lambda: self.api.call("POST", "/carts/stop", {}, lambda *_: self.load_carts()))
+        stop = make_button("Stop all", self.stop_carts, "stop")
         top.addWidget(stop)
         layout.addLayout(top)
         grid = QGridLayout()
@@ -953,17 +1161,21 @@ class StudioWindow(QMainWindow):
     def build_events(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
         self.events_table = QTableWidget(0, 5)
         self.events_table.setHorizontalHeaderLabels(["Time", "Days", "Name", "Start", "Plays"])
         self.events_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.events_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.events_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.events_table.verticalHeader().hide()
+        self.events_table.verticalHeader().setDefaultSectionSize(30)
+        self.events_table.setShowGrid(False)
+        self.events_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.events_table.setAlternatingRowColors(True)
         layout.addWidget(self.events_table)
         row = QHBoxLayout()
         for text, slot in (("New event…", self.new_event), ("Run now", self.run_event), ("Delete", self.delete_event)):
-            button = QPushButton(text)
+            button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
         row.addStretch()
@@ -973,14 +1185,32 @@ class StudioWindow(QMainWindow):
     def build_played(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
         self.played_table = QTableWidget(0, 3)
         self.played_table.setHorizontalHeaderLabels(["Started", "Title", "Event"])
         self.played_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.played_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.played_table.verticalHeader().hide()
+        self.played_table.verticalHeader().setDefaultSectionSize(30)
+        self.played_table.setShowGrid(False)
+        self.played_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.played_table.setAlternatingRowColors(True)
         layout.addWidget(self.played_table)
         return page
+
+    # --- start-up ---
+
+    def splash_say(self, text):
+        if self.splash:
+            self.splash.say(text)
+
+    def splash_done(self):
+        """Shows the window and closes the splash (when the engine answers, or after a while anyway)."""
+        if self.splash:
+            self.splash.close()
+            self.splash = None
+        if not self.isVisible():
+            self.show()
 
     # --- engine ---
 
@@ -1029,33 +1259,60 @@ class StudioWindow(QMainWindow):
         self.refresh_lists()
 
     def refresh_status(self):
-        self.clock.setText(datetime.now().strftime("%H:%M:%S"))
+        now = datetime.now()
+        self.clock.setText(now.strftime("%H:%M:%S"))
+        self.date.setText(now.strftime("%A %d %B %Y"))
         self.api.call("GET", "/status", done=self.show_status)
 
     def show_status(self, status, error):
         if error or not status:
             self.state.setText("ENGINE OFFLINE")
-            self.state.setStyleSheet("background:#7f1d1d;")
+            self.state.setStyleSheet("background: #7F1D1D; color: #FFFFFF;")
+            self.engine_label.setText("● Engine offline")
+            self.engine_label.setStyleSheet(f"color: {theme.RED};")
+            self.engine_label.setToolTip(error or "")
+            self.meter.set_levels([])
             if not self.tried_start:
                 self.start_engine()
+                self.splash_say("Starting the engine…")
             return
+        first = not self.status
         self.status = status
-        level = max(status.get("level_db") or [-100])
-        self.meter.setValue(int(max(0, min(600, (level + 60) * 10))))
+        if first:
+            self.splash_say("Connected to the engine")
+            QTimer.singleShot(400, self.splash_done)
+        self.meter.set_levels(status.get("level_db") or [])
+        self.engine_label.setText("● Engine online")
+        self.engine_label.setStyleSheet(f"color: {theme.GREEN};")
+        self.engine_label.setToolTip(f"{self.api.base}  ·  engine {status.get('version')}  ·  pid {status.get('pid')}")
+        self.version_label.setText(f"v{status.get('version')}")
+        rate = status.get("sample_rate")
+        lost = status.get("output_lost")
+        self.output_label.setText(f"{'⚠ ' if lost else ''}{status.get('output') or 'No output'}" + (f"  ·  {rate / 1000:g} kHz" if rate else ""))
+        self.output_label.setStyleSheet(f"color: {theme.RED};" if lost else "")
         stream = status.get("stream") or {}
         if stream.get("enabled"):
             self.stream_label.setText("● Streaming" if stream.get("connected") else "● Stream down")
-            self.stream_label.setStyleSheet("color: #22c55e;" if stream.get("connected") else "color: #ef4444;")
+            self.stream_label.setStyleSheet(f"color: {theme.GREEN};" if stream.get("connected") else f"color: {theme.RED};")
             self.stream_label.setToolTip(stream.get("error") or f"Connected since {(stream.get('since') or '').replace('T', ' ')}")
         else:
-            self.stream_label.setText("")
+            self.stream_label.setText("Not streaming")
+            self.stream_label.setStyleSheet("")
+            self.stream_label.setToolTip("Settings → Streaming…")
         mic = status.get("mic") or {}
         if not self.mic.isDown():
             self.mic.setChecked(bool(mic.get("open")))
         self.mic.setEnabled(bool(mic.get("input")) or bool(mic.get("open")))
         self.mic.setToolTip(f"Open or close the mic (Ctrl+M): {mic.get('input')}" if mic.get("input")
                             else f"No input: {mic.get('error')}" if mic.get("error") else "No input set: Mic/line… below")
-        self.mic_meter.setValue(int(max(0, min(600, ((mic.get("level_db") or -100) + 60) * 10))))
+        self.mic_meter.set_levels([mic.get("level_db")])
+        if mic.get("open"):
+            self.mic_label.setText("● Mic open")
+            self.mic_label.setStyleSheet(f"color: {theme.RED};")
+        else:
+            self.mic_label.setText("Mic closed" if mic.get("input") else "No mic")
+            self.mic_label.setStyleSheet("")
+        self.mic_label.setToolTip(mic.get("input") or mic.get("error") or "Settings → Mic / line input…")
         playing = status.get("carts_playing") or []
         if playing or self.carts_playing:
             self.load_carts()
@@ -1063,15 +1320,17 @@ class StudioWindow(QMainWindow):
         state = status.get("state", "")
         if (status.get("silence") or {}).get("alarm"):
             self.state.setText("DEAD AIR")
-            self.state.setStyleSheet("background:#b91c1c; font-weight: bold;")
+            self.state.setStyleSheet("background: #B91C1C; color: #FFFFFF;")
         else:
-            self.state.setText(state.upper())
-            self.state.setStyleSheet({"playing": "background:#14532d;", "paused": "background:#78350f;"}.get(state, "background:#232831;"))
+            self.state.setText(f"●  {state.upper()}" if state == "playing" else state.upper())
+            self.state.setStyleSheet({"playing": "background: #0F3D2A; color: #4ADE80;", "paused": "background: #4A2E0A; color: #FBBF24;"}
+                                     .get(state, f"background: {theme.BUTTON}; color: {theme.TEXT_DIM};"))
         now = status.get("now_playing")
         if now:
             self.title.setText(now.get("title") or "")
             event = f"  ·  {now['event_name']}" if now.get("event_name") else ""
-            self.subtitle.setText(f"{now.get('file', '')}{event}")
+            self.subtitle.setText(f"{Path(now.get('file', '')).name}{event}")
+            self.subtitle.setToolTip(now.get("file", ""))
             duration = now.get("duration") or 0
             self.progress.setValue(int(1000 * (now.get("position") or 0) / duration) if duration else 0)
             self.elapsed.setText(clock_text(now.get("position")))
@@ -1085,8 +1344,8 @@ class StudioWindow(QMainWindow):
         upcoming = status.get("next")
         self.next_label.setText(f"Next: {upcoming['title']}" if upcoming else "")
         event = status.get("next_event")
-        self.next_event.setText(f"{'Hard' if event['hard'] else 'Soft'} event \"{event['name']}\" in {clock_text(event['in_seconds'])}"
-                                if event else "No timed events")
+        self.next_event.setText(f"{event['name']}  ·  in {clock_text(event['in_seconds'])}" if event else "None")
+        self.next_event.setToolTip(("Exactly at its time (hard)" if event['hard'] else "After the song (soft)") if event else "")
         if not self.volume.isSliderDown():
             self.volume.setValue(int(status.get("volume") or 0))
         if not self.crossfade.hasFocus():
@@ -1096,7 +1355,12 @@ class StudioWindow(QMainWindow):
             problems.append(f"⚠ {status['last_error']}")
         if status.get("underruns"):
             problems.append(f"{status['underruns']} frames played late")
-        self.footer.setText("   ".join(problems) or f"Output: {status.get('output')}  ·  {status.get('sample_rate')} Hz  ·  engine {status.get('version')}")
+        if problems:
+            self.footer.setText("   ".join(problems))
+            self.footer.setStyleSheet(f"color: {theme.AMBER};")
+        elif self.footer.styleSheet():
+            self.footer.setText("")
+            self.footer.setStyleSheet("")
 
     def library_tab_shown(self):
         if self.tabs.currentIndex() == 1 and not self.library_loaded:
@@ -1239,17 +1503,17 @@ class StudioWindow(QMainWindow):
             if not cart:
                 button.setText(f"{n}\n(empty)")
                 button.setToolTip("Right-click or click to choose a file")
-                button.setStyleSheet("color: #5b6270; border-style: dashed;")
+                button.setStyleSheet(f"color: {theme.TEXT_FAINT}; border: 1px dashed #2A3550; background: #101624; border-radius: 10px;")
                 continue
             name = cart.get("name") or Path(cart["file"]).stem
             key = f"F{n}  " if n <= 12 else ""
             text = f"{key}{name}"
-            color = cart.get("color") or "#232831"
+            color = cart.get("color") or "#1C2740"
             if cart.get("playing"):
                 text += f"\n▶ {clock_text(cart.get('remaining') or 0)}"
-                style = f"background: {color}; border: 3px solid #22c55e; font-weight: bold;"
+                style = f"background: {color}; border: 2px solid {theme.GREEN}; border-radius: 10px; font-weight: bold;"
             else:
-                style = f"background: {color};"
+                style = f"background: {color}; border: 1px solid #2A3550; border-radius: 10px; font-weight: 600;"
             button.setText(text)
             button.setToolTip(cart["file"])
             button.setStyleSheet(style)
@@ -1292,7 +1556,7 @@ class StudioWindow(QMainWindow):
             self.save_carts()
 
     def color_cart(self, n):
-        color = QColorDialog.getColor(QColor(self.carts[n].get("color") or "#232831"), self, "Button color")
+        color = QColorDialog.getColor(QColor(self.carts[n].get("color") or "#1C2740"), self, "Button color")
         if color.isValid():
             self.carts[n]["color"] = color.name()
             self.save_carts()
@@ -1493,18 +1757,31 @@ class StudioWindow(QMainWindow):
         self.api.call("GET", "/events", done=self.show_events)
         self.api.call("GET", "/played?limit=200", done=self.show_played)
 
+    def selected_queue(self):
+        """The selected queue items: [(id, title)], top first."""
+        table = self.queue_list
+        rows = sorted({index.row() for index in table.selectedIndexes()})
+        return [(table.item(row, 0).data(Qt.ItemDataRole.UserRole), table.item(row, 1).text()) for row in rows if table.item(row, 0)]
+
     def show_queue(self, queue, error):
         if error or queue is None:
             return
-        selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.queue_list.selectedItems()}
-        self.queue_list.clear()
-        for entry in queue:
-            tag = entry.get("event_name") or entry.get("category")
-            item = QListWidgetItem(entry["title"] + (f"   ·  {tag}" if tag else ""))
-            item.setToolTip(entry["file"])
-            item.setData(Qt.ItemDataRole.UserRole, entry["id"])
-            self.queue_list.addItem(item)
-            item.setSelected(entry["id"] in selected)
+        table = self.queue_list
+        selected = {item_id for item_id, _ in self.selected_queue()}
+        table.setRowCount(len(queue))
+        table.clearSelection()
+        for row, entry in enumerate(queue):
+            source = entry.get("event_name") or entry.get("category") or ""
+            for column, text in enumerate((str(row + 1), entry["title"], source, Path(entry["file"]).name)):
+                item = QTableWidgetItem(text)
+                item.setToolTip(entry["file"])
+                item.setData(Qt.ItemDataRole.UserRole, entry["id"])
+                if column in (0, 3):
+                    item.setForeground(QColor(theme.TEXT_DIM))
+                table.setItem(row, column, item)
+            if entry["id"] in selected:
+                for column in range(4):
+                    table.item(row, column).setSelected(True)
 
     def show_events(self, events, error):
         if error or events is None:
@@ -1555,8 +1832,8 @@ class StudioWindow(QMainWindow):
             self.api.call("POST", "/queue", {"files": [os.path.normpath(f) for f in files], "next": next_up}, self.after)
 
     def remove_queued(self):
-        for item in self.queue_list.selectedItems():
-            self.api.call("DELETE", f"/queue/{item.data(Qt.ItemDataRole.UserRole)}", None, self.after)
+        for item_id, _ in self.selected_queue():
+            self.api.call("DELETE", f"/queue/{item_id}", None, self.after)
 
     def clear_queue(self):
         if QMessageBox.question(self, "Clear the queue", "Remove everything waiting in the queue?") == QMessageBox.StandardButton.Yes:
@@ -1593,11 +1870,25 @@ def main():
     configured = f"http://{listen}" if listen else DEFAULT_API
     api = args[args.index("--api") + 1] if "--api" in args else os.environ.get("RADIQ_PLAYER_API", configured)
     key = os.environ.get("RADIQ_PLAYER_KEY") or config.get("password") or None
+    theme.set_app_id()
     app = QApplication(sys.argv)
     app.setApplicationName("RadiQ Player")
-    app.setStyleSheet(STYLE)
+    app.setApplicationVersion(APP_VERSION)
+    app.setWindowIcon(theme.app_icon())
+    app.setStyleSheet(theme.stylesheet())
+    titles = theme.DarkTitleBars(app)
+    app.installEventFilter(titles)
+    splash = None
+    if "--no-splash" not in args:
+        splash = Splash(APP_VERSION)
+        splash.show()
+        splash.say("Connecting to the engine…")
     window = StudioWindow(api, key)
-    window.show()
+    if splash:
+        window.splash = splash
+        QTimer.singleShot(10000, window.splash_done)  # the engine didn't answer: show the window anyway
+    else:
+        window.show()
     sys.exit(app.exec())
 
 

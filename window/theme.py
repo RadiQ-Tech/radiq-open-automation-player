@@ -1,0 +1,375 @@
+"""RadiQ Player's look: the RadiQ colours (dark navy, cyan to purple), the stylesheet, line icons drawn
+from SVG, the RadiQ Q logo, level meters and dark Windows title bars.
+"""
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from PyQt6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
+from PyQt6.QtWidgets import QWidget
+
+# the window's files (PyInstaller puts them under _MEIPASS)
+HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+RESOURCES = HERE / "resources"
+
+BACKGROUND = "#0E1320"
+BAR = "#0A0F1A"           # menu, toolbar and status bar
+PANEL = "#121827"
+CARD = "#141B2B"
+FIELD = "#0D1220"
+BUTTON = "#1A2233"
+HOVER = "#222C42"
+BORDER = "#263149"
+LINE = "#1C2436"
+TEXT = "#E8ECF4"
+TEXT_DIM = "#8B95A8"
+TEXT_FAINT = "#5B6578"
+CYAN = "#00C8F5"
+BLUE = "#00A6E0"
+PURPLE = "#7C5CFF"
+GREEN = "#22C55E"
+AMBER = "#F59E0B"
+RED = "#EF4444"
+FONT = "Segoe UI" if sys.platform == "win32" else "Helvetica Neue" if sys.platform == "darwin" else "Noto Sans"
+
+# Line icons, 24x24, drawn with the colour given ({c})
+_ICONS = {
+    "play": '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z" fill="{c}"/>',
+    "pause": '<rect x="6" y="4" width="4" height="16" rx="1" fill="{c}"/><rect x="14" y="4" width="4" height="16" rx="1" fill="{c}"/>',
+    "stop": '<rect x="5" y="5" width="14" height="14" rx="2" fill="{c}"/>',
+    "next": '<path d="M5 5v14l10-7z" fill="{c}"/><path d="M19 5v14"/>',
+    "mic": '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4M8 22h8"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "play-next": '<path d="M3 6h12M3 12h8M3 18h8"/><path d="M15 12v8l6-4z" fill="{c}"/>',
+    "trash": '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+    "clear": '<path d="M18 6 6 18M6 6l12 12"/>',
+    "voice": '<rect x="2" y="4" width="8" height="10" rx="4"/><path d="M14 8h8M14 12h8M14 16h5"/><path d="M6 18v3"/>',
+    "folder": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+    "refresh": '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12A9 9 0 0 1 18.5 5.8L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
+    "stream": '<circle cx="12" cy="12" r="2" fill="{c}"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><path d="M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
+    "bell": '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/>',
+    "sliders": '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+    "queue": '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1" fill="{c}"/><circle cx="3.5" cy="12" r="1" fill="{c}"/><circle cx="3.5" cy="18" r="1" fill="{c}"/>',
+    "library": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 9 9" opacity=".5"/>',
+    "music": '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    "grid": '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    "calendar": '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M12 13v3l2 1"/>',
+    "history": '<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "power": '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+    "volume": '<path d="M11 5 6 9H2v6h4l5 4z" fill="{c}"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+    "crossfade": '<path d="M2 17c6 0 8-10 14-10h6M2 7c6 0 8 10 14 10h6"/><path d="m19 4 3 3-3 3M19 14l3 3-3 3"/>',
+    "edit": '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+    "up": '<path d="m18 15-6-6-6 6"/>',
+    "down": '<path d="m6 9 6 6 6-6"/>',
+    "save": '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+    "exit": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+    "search": '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+    "file": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M10 13h4M10 17h4"/>',
+    "keyboard": '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/>',
+    "check": '<path d="M20 6 9 17l-5-5"/>',
+    "record": '<circle cx="12" cy="12" r="6" fill="{c}"/>',
+    "event": '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+}
+
+
+def _svg(name, color):
+    body = _ICONS[name].replace("{c}", color)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="2" '
+            'stroke-linecap="round" stroke-linejoin="round">%s</svg>' % (color, body)).encode()
+
+
+def pixmap(name, color=TEXT, size=18, ratio=2.0):
+    image = QImage(int(size * ratio), int(size * ratio), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    QSvgRenderer(QByteArray(_svg(name, color))).render(painter, QRectF(0, 0, image.width(), image.height()))
+    painter.end()
+    result = QPixmap.fromImage(image)
+    result.setDevicePixelRatio(ratio)
+    return result
+
+
+_icon_cache = {}
+
+
+def icon(name, color=TEXT, active=None):
+    """A crisp icon at the usual sizes; faint when disabled; `active` is its colour when checked/on."""
+    key = (name, color, active)
+    if key not in _icon_cache:
+        result = QIcon()
+        for size in (16, 18, 20, 24, 32):
+            result.addPixmap(pixmap(name, color, size), QIcon.Mode.Normal, QIcon.State.Off)
+            result.addPixmap(pixmap(name, TEXT_FAINT, size), QIcon.Mode.Disabled, QIcon.State.Off)
+            if active:
+                result.addPixmap(pixmap(name, active, size), QIcon.Mode.Normal, QIcon.State.On)
+        _icon_cache[key] = result
+    return _icon_cache[key]
+
+
+def logo_tile(size, ratio=2.0):
+    """The white RadiQ Q on a dark rounded tile with a faint edge (as on the splash and in RadiQ Online)."""
+    image = QImage(int(size * ratio), int(size * ratio), QImage.Format.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(ratio)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    rect = QRectF(0.5, 0.5, size - 1, size - 1)
+    tile = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    tile.setColorAt(0, QColor("#16233A"))
+    tile.setColorAt(1, QColor("#0A0F16"))
+    painter.setBrush(tile)
+    painter.setPen(QPen(QColor(255, 255, 255, 30), 1))
+    painter.drawRoundedRect(rect, size * 12 / 44, size * 12 / 44)
+    mark = QPixmap(str(RESOURCES / "radiq_q_white.png"))
+    if not mark.isNull():
+        inset = size * 6 / 44
+        target = rect.adjusted(inset, inset, -inset, -inset)
+        mark = mark.scaled(int(target.width() * ratio), int(target.height() * ratio),
+                           Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        mark.setDevicePixelRatio(ratio)
+        painter.drawPixmap(QPointF(target.x() + (target.width() - mark.width() / ratio) / 2,
+                                   target.y() + (target.height() - mark.height() / ratio) / 2), mark)
+    painter.end()
+    return QPixmap.fromImage(image)
+
+
+def app_icon():
+    result = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        result.addPixmap(logo_tile(size, 1.0))
+    return result
+
+
+def _asset_dir():
+    """PNGs the stylesheet points at (arrows, the check mark): written once to the temp folder."""
+    folder = Path(tempfile.gettempdir()) / "radiq_player_theme"
+    folder.mkdir(exist_ok=True)
+    for name, color in (("up", TEXT_DIM), ("down", TEXT_DIM), ("check", "#FFFFFF")):
+        path = folder / f"{name}.png"
+        if not path.exists():
+            image = QImage(32, 32, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(image)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            QSvgRenderer(QByteArray(_svg(name, color).replace(b'stroke-width="2"', b'stroke-width="3"'))).render(painter, QRectF(0, 0, 32, 32))
+            painter.end()
+            image.save(str(path))
+    return folder.as_posix()
+
+
+def stylesheet():
+    a = _asset_dir()
+    return f"""
+* {{ font-family: '{FONT}'; font-size: 10pt; color: {TEXT}; }}
+QMainWindow, QDialog, QMessageBox, QInputDialog {{ background: {BACKGROUND}; }}
+QWidget#page {{ background: {PANEL}; }}
+QLabel {{ background: transparent; }}
+QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px 8px; border-radius: 4px; }}
+
+QMenuBar {{ background: {BAR}; padding: 2px 6px; border-bottom: 1px solid {LINE}; }}
+QMenuBar::item {{ background: transparent; padding: 5px 10px; border-radius: 5px; color: #C9D1E0; }}
+QMenuBar::item:selected {{ background: {BUTTON}; color: {TEXT}; }}
+QMenu {{ background: {CARD}; border: 1px solid {BORDER}; padding: 6px; border-radius: 8px; }}
+QMenu::item {{ padding: 7px 34px 7px 30px; border-radius: 5px; background: transparent; }}
+QMenu::item:selected {{ background: #1F2A40; }}
+QMenu::item:disabled {{ color: {TEXT_FAINT}; }}
+QMenu::icon {{ padding-left: 10px; }}
+QMenu::separator {{ height: 1px; background: {LINE}; margin: 5px 8px; }}
+QMenu::indicator {{ width: 14px; height: 14px; left: 8px; border: 1px solid #3A4766; border-radius: 3px; background: {FIELD}; }}
+QMenu::indicator:checked {{ background: {BLUE}; border-color: {CYAN}; image: url("{a}/check.png"); }}
+
+QToolBar {{ background: {BAR}; border: none; border-bottom: 1px solid {LINE}; padding: 4px 8px; spacing: 2px; }}
+QToolBar::separator {{ background: {LINE}; width: 1px; margin: 6px 8px; }}
+QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px 7px; color: #C9D1E0; }}
+QToolButton:hover {{ background: {BUTTON}; border-color: {BORDER}; color: {TEXT}; }}
+QToolButton:pressed, QToolButton:checked {{ background: #1F2A40; }}
+
+QStatusBar {{ background: {BAR}; border-top: 1px solid {LINE}; }}
+QStatusBar::item {{ border: none; }}
+QStatusBar QLabel {{ color: {TEXT_DIM}; padding: 0 10px; font-size: 9pt; }}
+QStatusBar QLabel#divider {{ background: {LINE}; padding: 0; min-width: 1px; max-width: 1px; margin: 6px 0; }}
+
+QFrame#card {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 12px; }}
+QFrame#vline {{ background: {LINE}; max-width: 1px; min-width: 1px; border: none; }}
+
+QPushButton {{ background: {BUTTON}; border: 1px solid {BORDER}; border-radius: 7px; padding: 7px 14px; }}
+QPushButton:hover {{ background: {HOVER}; border-color: #3A4766; }}
+QPushButton:pressed {{ background: #151C2B; }}
+QPushButton:disabled {{ color: {TEXT_FAINT}; background: #141A27; border-color: {LINE}; }}
+QPushButton#primary, QPushButton#play, QDialog QPushButton:default {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {BLUE}, stop:1 {PURPLE});
+    border: 1px solid #4F7BFF; color: #FFFFFF; font-weight: 600; }}
+QPushButton#primary:hover, QPushButton#play:hover, QDialog QPushButton:default:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CYAN}, stop:1 #8F74FF); }}
+QPushButton#transport {{ padding: 8px 16px; font-weight: 600; }}
+QPushButton#play {{ padding: 8px 20px; }}
+QPushButton#stop {{ color: #FCA5A5; }}
+QPushButton#stop:hover {{ border-color: #7F1D1D; background: #2A1A22; }}
+QPushButton#mic {{ padding: 8px 16px; font-weight: 600; }}
+QPushButton#mic:checked {{ background: #B91C1C; border-color: {RED}; color: #FFFFFF; }}
+QPushButton#flat {{ background: transparent; border-color: transparent; padding: 6px 10px; color: #C9D1E0; }}
+QPushButton#flat:hover {{ background: {BUTTON}; border-color: {BORDER}; }}
+
+QLineEdit, QAbstractSpinBox, QComboBox, QTimeEdit {{ background: {FIELD}; border: 1px solid {BORDER}; border-radius: 6px;
+    padding: 5px 8px; selection-background-color: {BLUE}; min-height: 18px; }}
+QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus {{ border-color: {CYAN}; }}
+QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {{ color: {TEXT_FAINT}; border-color: {LINE}; }}
+QAbstractSpinBox {{ padding-right: 22px; }}
+QAbstractSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right; width: 20px;
+    border-left: 1px solid {BORDER}; border-top-right-radius: 6px; background: #141B2B; }}
+QAbstractSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right; width: 20px;
+    border-left: 1px solid {BORDER}; border-bottom-right-radius: 6px; background: #141B2B; }}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {HOVER}; }}
+QAbstractSpinBox::up-arrow {{ image: url("{a}/up.png"); width: 9px; height: 9px; }}
+QAbstractSpinBox::down-arrow {{ image: url("{a}/down.png"); width: 9px; height: 9px; }}
+QComboBox {{ padding-right: 26px; }}
+QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox::down-arrow {{ image: url("{a}/down.png"); width: 11px; height: 11px; }}
+QComboBox QAbstractItemView {{ background: {CARD}; border: 1px solid {BORDER}; selection-background-color: #1F2A40;
+    outline: 0; padding: 4px; }}
+
+QCheckBox {{ spacing: 8px; background: transparent; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid #3A4766; border-radius: 4px; background: {FIELD}; }}
+QCheckBox::indicator:hover {{ border-color: {CYAN}; }}
+QCheckBox::indicator:checked {{ background: {BLUE}; border-color: {CYAN}; image: url("{a}/check.png"); }}
+
+QSlider::groove:horizontal {{ height: 4px; background: #222C40; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CYAN}, stop:1 {PURPLE}); border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {TEXT}; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; }}
+QSlider::handle:horizontal:hover {{ background: #FFFFFF; }}
+
+QProgressBar {{ background: #1A2233; border: none; border-radius: 3px; max-height: 6px; min-height: 6px; }}
+QProgressBar::chunk {{ border-radius: 3px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CYAN}, stop:1 {PURPLE}); }}
+QProgressBar#meter::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {GREEN}, stop:0.8 #EAB308, stop:1 {RED}); }}
+
+QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 10px; background: {PANEL}; top: -1px; }}
+QTabBar {{ background: transparent; }}
+QTabBar::tab {{ background: transparent; color: {TEXT_DIM}; padding: 9px 16px 9px 12px; border: none;
+    border-bottom: 2px solid transparent; margin-right: 4px; }}
+QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {CYAN}; }}
+QTabBar::tab:hover:!selected {{ color: #C9D1E0; }}
+
+QTableWidget, QTableView, QListWidget {{ background: {PANEL}; alternate-background-color: #151C2C; border: none;
+    gridline-color: {LINE}; selection-background-color: #1E3A5F; selection-color: #FFFFFF; outline: 0; }}
+QTableWidget::item, QListWidget::item {{ padding: 4px 6px; }}
+QListWidget::item:selected, QTableWidget::item:selected {{ background: #1E3A5F; }}
+QListWidget#bordered, QTableWidget#bordered {{ border: 1px solid {LINE}; border-radius: 8px; }}
+QHeaderView {{ background: {PANEL}; }}
+QHeaderView::section {{ background: {PANEL}; color: {TEXT_DIM}; border: none; border-bottom: 1px solid {LINE};
+    padding: 7px 8px; font-weight: 600; font-size: 9pt; }}
+QHeaderView::section:vertical {{ border-bottom: none; border-right: 1px solid {LINE}; padding: 0 6px; }}
+QTableCornerButton::section {{ background: {PANEL}; border: none; }}
+
+QGroupBox {{ border: 1px solid {LINE}; border-radius: 10px; margin-top: 16px; padding: 12px 8px 8px 8px; background: #111726; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {TEXT_DIM}; font-weight: 600; }}
+
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle {{ background: #2A3550; border-radius: 3px; min-height: 30px; min-width: 30px; }}
+QScrollBar::handle:hover {{ background: #3A4766; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+
+QLabel#title {{ font-size: 21pt; font-weight: 600; color: #F2F5FA; }}
+QLabel#clock {{ font-size: 26pt; font-weight: 300; color: {TEXT}; }}
+QLabel#muted {{ color: {TEXT_DIM}; }}
+QLabel#faint {{ color: {TEXT_FAINT}; }}
+QLabel#section {{ color: {TEXT_FAINT}; font-size: 8pt; font-weight: 700; }}
+QLabel#time {{ color: {TEXT_DIM}; font-size: 9pt; }}
+QLabel#badge {{ border-radius: 10px; padding: 3px 12px; font-weight: 700; font-size: 8pt; }}
+"""
+
+
+class LevelMeter(QWidget):
+    """A horizontal level meter (one bar per channel), -60 to 0 dBFS, green to amber to red, with a held peak."""
+
+    FLOOR = -60.0
+
+    def __init__(self, channels=2, width=150, parent=None):
+        super().__init__(parent)
+        self.channels = channels
+        self.levels = [self.FLOOR] * channels
+        self.peaks = [(self.FLOOR, 0.0)] * channels
+        self.setFixedSize(width, channels * 5 + (channels - 1) * 3)
+
+    def set_levels(self, levels):
+        levels = list(levels or [])[:self.channels]
+        levels += [levels[-1] if levels else self.FLOOR] * (self.channels - len(levels))
+        now = time.monotonic()
+        self.levels = [max(self.FLOOR, min(0.0, float(v if v is not None else self.FLOOR))) for v in levels]
+        self.peaks = [(level, now) if level >= peak or now - since > 1.5 else (peak, since)
+                      for level, (peak, since) in zip(self.levels, self.peaks)]
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        width = self.width()
+        gradient = QLinearGradient(0, 0, width, 0)
+        gradient.setColorAt(0.0, QColor(GREEN))
+        gradient.setColorAt(0.75, QColor(GREEN))
+        gradient.setColorAt(0.88, QColor("#EAB308"))
+        gradient.setColorAt(1.0, QColor(RED))
+        for n, level in enumerate(self.levels):
+            y = n * 8
+            painter.setBrush(QColor("#1A2233"))
+            painter.drawRoundedRect(QRectF(0, y, width, 5), 2, 2)
+            fill = width * (level - self.FLOOR) / -self.FLOOR
+            if fill > 0:
+                painter.setBrush(gradient)
+                painter.drawRoundedRect(QRectF(0, y, fill, 5), 2, 2)
+            peak = self.peaks[n][0]
+            if peak > self.FLOOR + 1:
+                x = width * (peak - self.FLOOR) / -self.FLOOR
+                painter.setBrush(QColor(TEXT))
+                painter.drawRect(QRectF(max(0.0, x - 2), y, 2, 5))
+
+
+class DarkTitleBars(QObject):
+    """Gives every window and dialog a dark title bar in the theme's colour (Windows 10 2004+ / 11)."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow() \
+                and obj.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog) and not obj.property("dark_title"):
+            obj.setProperty("dark_title", True)
+            dark_title_bar(obj)
+        return False
+
+
+def dark_title_bar(widget):
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        hwnd = int(widget.winId())
+        dwm = ctypes.windll.dwmapi
+
+        def colorref(hex_color):
+            color = QColor(hex_color)
+            return ctypes.c_int(color.red() | color.green() << 8 | color.blue() << 16)
+
+        dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)            # dark mode
+        dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(colorref(BAR)), 4)               # caption (Windows 11)
+        dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(colorref(TEXT)), 4)              # caption text
+        dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(colorref(BORDER)), 4)            # border
+    except Exception:
+        pass
+
+
+def set_app_id():
+    """So Windows shows RadiQ Player's own icon in the taskbar (not Python's) when run from source."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RadiQ.Player")
+        except Exception:
+            pass
+

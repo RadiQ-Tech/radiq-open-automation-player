@@ -15,6 +15,7 @@ On Linux the same, without .exe (RadiQ-Player-<version>-linux.zip). On macOS the
 The engine is built with cargo (PATH as in CLAUDE.md), the window with PyInstaller. build/ holds
 PyInstaller's work files.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -58,8 +59,13 @@ def main():
         subprocess.run(["cargo", "build", "--release"], cwd=ROOT / "engine", check=True)
     build = ROOT / "build"
     dist = ROOT / "dist"
+    window_version = re.search(r'^APP_VERSION = "([^"]+)"', (ROOT / "window" / "radiq_player_window.py").read_text(encoding="utf-8"), re.M)
+    if not window_version or window_version.group(1) != ver:
+        sys.exit(f"window/radiq_player_window.py APP_VERSION is {window_version and window_version.group(1)}, the engine is {ver}")
+    resources = ROOT / "window" / "resources"
     subprocess.run([sys.executable, "-m", "PyInstaller", str(ROOT / "window" / "radiq_player_window.py"),
                     "--name", NAME, "--onedir", "--windowed", "--noconfirm",
+                    "--icon", str(resources / "radiq.ico"), "--add-data", f"{resources}{os.pathsep}resources",
                     "--distpath", str(dist), "--workpath", str(build / "work"), "--specpath", str(build)],
                    check=True)
     folder = dist / NAME

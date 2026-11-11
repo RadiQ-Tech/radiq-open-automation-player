@@ -124,6 +124,13 @@ air, or with headphones, before a station uses it.
   itself; the bottom bar shows ● Streaming or ● Stream down.
 - Not done: more than one server at once, AAC/Ogg, Shoutcast v2 stream IDs.
 
+## A more professional window (2026-11-11)
+
+- RadiQ's look: a splash at start (the studio photo, the Q logo, what it is doing), the Q in the
+  title bar and the taskbar, dark title bars, a menu bar (File, Playback, Library, Settings, Help),
+  an icon bar, icons on every button and tab, an on-air card, stereo level meters, and a status bar
+  (stream, mic, output, engine, version). The queue is a table.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).

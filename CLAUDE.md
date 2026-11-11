@@ -26,7 +26,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - In the Bash tool, set the PATH first:
   `export PATH="$HOME/.cargo/bin:/d/dev/mingw64/bin:$PATH"`
 - `cargo build --release` takes ~9 minutes from clean on this PC (low memory); incremental ~1 minute.
-- Window: system Python 3.12 with PyQt6 (already installed for RadiQ Desktop).
+- Window: system Python 3.12 with PyQt6 (already installed for RadiQ Desktop). `window/theme.py` has the
+  RadiQ colours, the stylesheet, the line icons (SVG, `theme.icon`), the Q logo and the level meters;
+  `window/splash.py` the start-up splash (like RadiQ's; `--no-splash` skips it); `window/resources/`
+  the logo, the splash photo and radiq.ico (copied from RadiQ's watchdog). `APP_VERSION` in the window
+  must equal the engine's version (make_package checks it).
 - CI: `.github/workflows/build.yml` builds, packages and runs the no-sound-card tests on Windows,
   Linux and macOS (zips as run artifacts). macOS gets `RadiQ Player.app` with the engine inside.
 - Package: `python tools/make_package.py` (cargo + PyInstaller 6.10) -> `dist/RadiQ Player/` and the zip.
