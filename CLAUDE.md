@@ -41,6 +41,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
   song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
+- `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
+  the play log, stop, while paused, errors: 15 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -64,6 +66,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   queue is topped up to `keep_queued` from the clock of the hour the song is expected to start in.
 - The window's `Api` holds each network reply and its callback in `pending` until it is done (else
   the garbage collector could free the callback first: an access violation in `finished`).
+- Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer
+  dips the music (`duck`) while any plays. They live in `State::carts_playing`, not `active`, so the
+  queue logic never sees them.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.

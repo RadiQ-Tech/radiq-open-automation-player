@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?}]` (`category`: picked by music scheduling) |
@@ -23,6 +23,10 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
+| `GET /api/carts` | | `{duck_db, carts: [{button, name, file, color?, playing, position?, remaining?}]}` |
+| `POST /api/carts` | `{"duck_db": -8, "carts": [{"button": 1, "name": "Station ID", "file": "D:\\Jingles\\id.mp3", "color": "#2563eb"}]}` | saves the jingle buttons (1-48) in carts.json |
+| `POST /api/carts/{button}/play` | `{}` | plays it now over the music (again from the top if it is playing); 404 for an empty button, 422 if the file can't be played |
+| `POST /api/carts/{button}/stop` / `POST /api/carts/stop` | `{}` | stops it / all of them (0.1 s fade) |
 | `GET /api/music` | | the music setup (below), each category with `tracks` (songs in it), and `clock_now` |
 | `POST /api/music` | the music setup | saves it in music.json (400 if a clock names an unknown category, etc.) |
 | `POST /api/music/enabled` | `{"value": true}` | turns the automatic queue on or off |
@@ -78,6 +82,14 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   down at most 24 dB. The correction is in the status (`now_playing.gain_db`).
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
+
+## Jingle buttons
+
+- A jingle button plays its file at once (0.1 s after the press), over whatever plays: it doesn't
+  touch the queue, the events or the music's timing. Up to 6 play together.
+- While one plays the music dips by `duck_db` (default -8 dB; 0 = no dip), over 0.25 s each way.
+- Jingles play while the music is paused. They are trimmed and loudness-normalized like any file,
+  and written to the play log with `category` "Jingle button N".
 
 ## Music scheduling
 
