@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?}]` (`category`: picked by music scheduling) |
@@ -23,6 +23,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
+| `GET /api/silence` | | the silence alarm setup (below) and `state` (`alarm`, `silent_seconds`) |
+| `POST /api/silence` | `{"enabled": true, "seconds": 10, "threshold_db": -50, "skip": true, "fallback": "D:\\Fallback", "webhook": null}` | saves it in config.json (`silence_alert`) |
 | `GET /api/carts` | | `{duck_db, carts: [{button, name, file, color?, playing, position?, remaining?}]}` |
 | `POST /api/carts` | `{"duck_db": -8, "carts": [{"button": 1, "name": "Station ID", "file": "D:\\Jingles\\id.mp3", "color": "#2563eb"}]}` | saves the jingle buttons (1-48) in carts.json |
 | `POST /api/carts/{button}/play` | `{}` | plays it now over the music (again from the top if it is playing); 404 for an empty button, 422 if the file can't be played |
@@ -82,6 +84,20 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   down at most 24 dB. The correction is in the status (`now_playing.gain_db`).
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
+
+## Silence alarm (dead air)
+
+- While playing (not paused or stopped, and with the sound card there), the output quieter than
+  `threshold_db` (default -50 dBFS, before the volume) for `seconds` (default 10) raises the alarm:
+  it is logged, shown in the status (`silence.alarm`, `last_error`) and in the window (DEAD AIR).
+- Then: the silent song is skipped (`skip`), and when nothing is left to play, `fallback` plays: a
+  file, a playlist, or a song of a folder (not one of the last 20 played). Every `seconds` it is
+  still silent, this is done again.
+- `webhook` is called when the silence starts (`event` "silence") and when the sound is back
+  ("sound_back"): a POST of `{event, message, seconds, time, pc}`, or, when the address has
+  `{message}` in it, a GET with the message put there (e.g. a Telegram bot:
+  `https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>&text={message}`). It uses curl
+  (part of Windows 10 and 11).
 
 ## Jingle buttons
 

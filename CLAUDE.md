@@ -43,6 +43,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
 - `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
   the play log, stop, while paused, errors: 15 checks.
+- `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
+  fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -69,6 +71,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer
   dips the music (`duck`) while any plays. They live in `State::carts_playing`, not `active`, so the
   queue logic never sees them.
+- Silence alarm: the mixer stores `Clock::last_loud` (the last frame above the threshold, before the
+  volume); `Engine::watch_silence` (each tick) counts from it only while playing with the card there.
+  Webhooks go through curl in a thread. Don't point a test's webhook at a real service.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.

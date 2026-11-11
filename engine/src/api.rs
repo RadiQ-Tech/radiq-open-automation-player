@@ -145,6 +145,8 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(answer)
         }
         (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
+        (Method::Get, ["api", "silence"]) => Ok(engine.silence()),
+        (Method::Post, ["api", "silence"]) => engine.set_silence(parse(body)?),
         (Method::Get, ["api", "carts"]) => Ok(engine.carts()),
         (Method::Post, ["api", "carts"]) => engine.set_carts(parse(body)?),
         (Method::Post, ["api", "carts", "stop"]) => engine.stop_cart(None),

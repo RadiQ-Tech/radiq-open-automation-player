@@ -89,6 +89,17 @@ impl Carts {
     }
 }
 
+/// The dead-air watch (see Config::silence_alert).
+#[derive(Default)]
+struct SilenceWatch {
+    watching: bool,
+    /// Silence is counted from here at the earliest (when playing started, or the card came back).
+    from: u64,
+    /// The alarm: since when it has been silent.
+    since: Option<u64>,
+    acted: u64,
+}
+
 /// A jingle on air.
 struct CartPlaying {
     deck: Arc<DeckShared>,
@@ -168,6 +179,7 @@ struct State {
     music_hour: Option<NaiveDateTime>,
     music_slot: usize,
     carts_playing: Vec<CartPlaying>,
+    silence: SilenceWatch,
 }
 
 pub struct Engine {
@@ -238,11 +250,13 @@ impl Engine {
                 music_hour: None,
                 music_slot: 0,
                 carts_playing: Vec::new(),
+                silence: SilenceWatch::default(),
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
         engine.send(&mut engine.lock(), Cmd::Master(volume as f32 / 100.0));
         engine.send(&mut engine.lock(), Cmd::Duck(duck));
+        engine.clock.set_silence_db(engine.config.lock().unwrap().silence_alert.threshold_db);
         // events whose time is already past when the engine starts don't run late
         {
             let mut st = engine.lock();
@@ -412,6 +426,7 @@ impl Engine {
             self.fill(&mut st);
             self.advance(&mut st);
         }
+        self.watch_silence(&mut st);
         if st.saved_play != Some(st.play) {
             st.saved_play = Some(st.play);
             let playing = st.play == PlayState::Playing;
@@ -552,6 +567,126 @@ impl Engine {
         if !self.start_next(st, at, 0) {
             st.active[i].followed = false;
         }
+    }
+
+    /// Dead air: raises the alarm when the output has been silent too long while playing, skips the
+    /// silent song, plays the fallback when nothing is left, and calls the webhook.
+    fn watch_silence(&self, st: &mut State) {
+        let alert = self.config.lock().map(|c| c.silence_alert.clone()).unwrap_or_default();
+        let now = self.clock.now_frame();
+        let watching = alert.enabled && st.play == PlayState::Playing && !self.output_lost.load(Ordering::Acquire);
+        if !watching {
+            st.silence.watching = false;
+            if let Some(since) = st.silence.since.take() {
+                self.log(&format!("silence alarm off (not playing) after {:.0} s", self.clock.seconds(now.saturating_sub(since))));
+            }
+            return;
+        }
+        if !st.silence.watching {
+            st.silence.watching = true;
+            st.silence.from = now;
+        }
+        let last = self.clock.last_loud().max(st.silence.from);
+        let silent = now.saturating_sub(last);
+        let limit = self.clock.frames(alert.seconds);
+        match st.silence.since {
+            None if silent >= limit => {
+                st.silence.since = Some(last);
+                st.silence.acted = now;
+                let message = format!("silence: nothing on air for {:.0} s", self.clock.seconds(silent));
+                self.log(&message);
+                st.last_error = Some(message.clone());
+                self.call_webhook(&alert, "silence", &message, self.clock.seconds(silent));
+                self.act_on_silence(st, &alert);
+            }
+            Some(since) if last > since => {
+                let seconds = self.clock.seconds(last.saturating_sub(since));
+                st.silence.since = None;
+                let message = format!("sound back on air after {seconds:.0} s of silence");
+                self.log(&message);
+                if st.last_error.as_deref().is_some_and(|e| e.starts_with("silence")) {
+                    st.last_error = None;
+                }
+                self.call_webhook(&alert, "sound_back", &message, seconds);
+            }
+            Some(_) if now.saturating_sub(st.silence.acted) >= limit => {
+                st.silence.acted = now;
+                self.act_on_silence(st, &alert);
+            }
+            _ => {}
+        }
+    }
+
+    fn act_on_silence(&self, st: &mut State, alert: &crate::config::SilenceAlert) {
+        let on_air = st.active.iter().any(|a| !a.outgoing);
+        if alert.skip && on_air {
+            self.log("silence: skipping the silent song");
+            self.next_in(st);
+        }
+        let will_play = st.active.iter().any(|a| !a.outgoing) || !st.queue.is_empty();
+        if !will_play {
+            if let Some(file) = self.fallback_file(st, alert) {
+                self.log(&format!("silence: nothing left to play, playing the fallback {file}"));
+                for file in expand(std::slice::from_ref(&file)) {
+                    let item = self.item(st, &file, None);
+                    st.queue.push_back(QueueItem { category: Some("Fallback".into()), ..item });
+                }
+                self.save_queue(st);
+            }
+        }
+    }
+
+    /// The fallback's file: itself, or a song of the folder (not the one it played last).
+    fn fallback_file(&self, st: &State, alert: &crate::config::SilenceAlert) -> Option<String> {
+        let fallback = alert.fallback.as_deref().map(str::trim).filter(|f| !f.is_empty())?;
+        if !std::path::Path::new(fallback).is_dir() {
+            return Some(fallback.to_string());
+        }
+        let mut files = Vec::new();
+        library::walk(std::path::Path::new(fallback), &mut files);
+        let files: Vec<String> = files.into_iter().map(|f| f.to_string_lossy().to_string()).collect();
+        let last = st.played.iter().rev().take(20).map(|p| library::key(&p.file)).collect::<std::collections::HashSet<_>>();
+        let fresh: Vec<&String> = files.iter().filter(|f| !last.contains(&library::key(f))).collect();
+        let pool: Vec<&String> = if fresh.is_empty() { files.iter().collect() } else { fresh };
+        if pool.is_empty() {
+            self.log(&format!("silence: the fallback folder {fallback} has no audio files"));
+            return None;
+        }
+        Some(pool[(music::seed() % pool.len() as u64) as usize].clone())
+    }
+
+    /// Calls the webhook in the background (curl, 10 s at most).
+    fn call_webhook(&self, alert: &crate::config::SilenceAlert, event: &str, message: &str, seconds: f64) {
+        let Some(hook) = alert.webhook.clone().filter(|h| !h.trim().is_empty()) else { return };
+        let pc = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
+        let text = if pc.is_empty() { format!("RadiQ Player: {message}") } else { format!("RadiQ Player ({pc}): {message}") };
+        let body = json!({"event": event, "message": text, "seconds": (seconds * 10.0).round() / 10.0,
+                          "time": Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(), "pc": pc}).to_string();
+        let data_dir = self.data_dir.clone();
+        let _ = std::thread::Builder::new().name("radiq-webhook".into()).spawn(move || {
+            let mut command = std::process::Command::new("curl");
+            command.args(["-s", "-S", "-m", "10", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-w", "%{http_code}"]);
+            if hook.contains("{message}") {
+                command.arg(hook.replace("{message}", &url_encode(&text)));
+            } else {
+                command.args(["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", &body, &hook]);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x0800_0000); // no console window
+            }
+            let shown = hook.split('?').next().unwrap_or_default().to_string();
+            match command.output() {
+                Ok(out) => {
+                    let code = String::from_utf8_lossy(&out.stdout).to_string();
+                    if !code.starts_with('2') {
+                        log_line(&data_dir, &format!("webhook {shown}: answer {code} {}", String::from_utf8_lossy(&out.stderr).trim()));
+                    }
+                }
+                Err(e) => log_line(&data_dir, &format!("webhook {shown}: can't run curl: {e}")),
+            }
+        });
     }
 
     /// Music scheduling: tops the queue up to `keep_queued` songs from the clock of the hour each
@@ -839,6 +974,7 @@ impl Engine {
             "volume": config.volume,
             "output_delay_ms": config.output_delay_ms,
             "level_db": self.clock.level_db(),
+            "silence": self.silence_state(&st),
             "carts_playing": st.carts_playing.iter().map(|c| c.button).collect::<Vec<_>>(),
             "music": {
                 "enabled": music.enabled,
@@ -904,6 +1040,12 @@ impl Engine {
 
     pub fn next(&self) -> ApiResult {
         let mut st = self.lock();
+        let started = self.next_in(&mut st);
+        Ok(json!({"started": started}))
+    }
+
+    fn next_in(&self, st: &mut State) -> bool {
+        let mut st = st;
         self.unschedule(&mut st, 0);
         let now = self.clock.now_frame();
         let fade = self.clock.frames(QUICK_FADE_SECONDS);
@@ -916,8 +1058,32 @@ impl Engine {
         }
         st.play = PlayState::Playing;
         self.send(&mut st, Cmd::Pause(false));
-        let started = self.start_next(&mut st, now + self.clock.frames(LEAD_SECONDS), 0);
-        Ok(json!({"started": started}))
+        self.start_next(&mut st, now + self.clock.frames(LEAD_SECONDS), 0)
+    }
+
+    pub fn silence(&self) -> Value {
+        let alert = self.config.lock().unwrap().silence_alert.clone();
+        let mut answer = serde_json::to_value(&alert).unwrap_or_default();
+        answer["state"] = self.silence_state(&self.lock());
+        answer
+    }
+
+    fn silence_state(&self, st: &State) -> Value {
+        let now = self.clock.now_frame();
+        let silent = if st.silence.watching { now.saturating_sub(self.clock.last_loud().max(st.silence.from)) } else { 0 };
+        json!({"alarm": st.silence.since.is_some(), "silent_seconds": (self.clock.seconds(silent) * 10.0).round() / 10.0})
+    }
+
+    pub fn set_silence(&self, alert: crate::config::SilenceAlert) -> ApiResult {
+        alert.validate().map_err(bad)?;
+        self.clock.set_silence_db(alert.threshold_db);
+        {
+            let mut config = self.config.lock().unwrap();
+            config.silence_alert = alert;
+            config.save(&self.data_dir);
+        }
+        self.log("silence alert setup changed");
+        Ok(self.silence())
     }
 
     pub fn queue(&self) -> Value {
@@ -1177,6 +1343,15 @@ impl Engine {
         config.save(&self.data_dir);
         Ok(json!({"crossfade_seconds": seconds}))
     }
+}
+
+fn url_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn log_line(data_dir: &std::path::Path, message: &str) {
