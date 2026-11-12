@@ -1,0 +1,361 @@
+"""The Help menu's windows, like RadiQ's: the User Guide (a contents list, a search and the page), Contact
+Support, Report a problem (RadiQ's Bug Tracer: the engine's log, to copy or save as a report for support)
+and Release notes.
+"""
+import json
+import time
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+from PyQt6.QtCore import QUrl, Qt
+from PyQt6.QtGui import QDesktopServices, QGuiApplication
+from PyQt6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                             QListWidgetItem, QPlainTextEdit, QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
+
+import theme
+
+CONTACTS = [
+    ("Technical support", "support@radiq.io", "mailto:support@radiq.io"),
+    ("Sales and partnerships", "sales@radiq.io", "mailto:sales@radiq.io"),
+    ("Website", "www.radiq.io", "https://radiq.io"),
+]
+
+# (id, title, HTML). Links between pages are "page:<id>".
+GUIDE = [
+    ("start", "Getting started", """
+<p>RadiQ Player is two programs: the <b>engine</b>, which plays the station, and this <b>window</b>, which
+controls it. The music never depends on the window: closing it, or a crash, doesn't stop what is on air.</p>
+<p>When you open the window it starts the engine if it isn't running. To have the station play as soon as
+the PC logs in, turn on <i>Start with Windows</i> in <a href="page:options">Settings › Options › General</a>.</p>
+<ol>
+<li>Add your music folders: <i>Library › Music folders…</i> The library is read in the background.</li>
+<li>Put songs in the <a href="page:queue">queue</a>, or let <a href="page:music">music scheduling</a> fill it.</li>
+<li>Press <b>Play</b>.</li>
+</ol>"""),
+    ("onair", "On air", """
+<p>The top of the window shows the song on air, how far it has played, what comes next, the clock and the
+next timed event. The badge says PLAYING, PAUSED or STOPPED; it turns red with DEAD AIR when the
+<a href="page:silence">silence alarm</a> goes off, and with ENGINE OFFLINE when the window can't reach the
+engine.</p>
+<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> (it asks first) and <b>Next</b> control the queue. The crossfade
+box sets how much songs overlap (0 = gapless). The volume is this PC's output only, not the stream.</p>
+<p>The status bar shows the stream, the mic, the sound card, the engine and the version.</p>"""),
+    ("queue", "Queue", """
+<p>The queue is what plays next, top first. <i>File › Add files…</i> (Ctrl+O) adds to the end,
+<i>Play next…</i> (Ctrl+Shift+O) puts files first. Playlists (.m3u, .m3u8, .pls) are opened into their
+songs. Select rows and press Delete to remove them.</p>
+<p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness
+(<a href="page:options">Options › Sound › Files</a>).</p>"""),
+    ("library", "Library", """
+<p>The Library tab lists every audio file in the music folders and their subfolders, with the tags. Type
+words in the search to find songs by artist, title, album or folder; then <i>Add to queue</i> or
+<i>Play next</i>. <i>Library › Rescan</i> reads the folders again (unchanged files are skipped).</p>"""),
+    ("music", "Music scheduling", """
+<p>With music scheduling on, the engine keeps the queue topped up by itself, so there is no dead air.</p>
+<ul>
+<li><b>Categories</b> are folders of songs (Bongo, Gospel, Jingles…).</li>
+<li>A <b>clock</b> is the order of categories in an hour.</li>
+<li>The <b>week</b> grid says which clock each hour uses.</li>
+<li><b>Rules</b> keep the same song and the same artist apart.</li>
+</ul>
+<p>RadiQ's ads and programs (timed events) cut in as before and the music goes on after them.
+Open it with <i>Tools › Music scheduling</i>.</p>"""),
+    ("jingles", "Jingle buttons", """
+<p>24 buttons on the Jingles tab; F1 to F12 play the first twelve. A jingle plays at once over the music,
+which dips while it plays. Click it again to stop it. Right-click a button to choose its file, rename it
+or give it a colour. <i>Playback › Stop all jingles</i> stops them all.</p>"""),
+    ("events", "Timed events", """
+<p>A timed event plays a file or a playlist at a set time, on chosen weekdays and dates.</p>
+<ul><li><b>Hard</b>: exactly on time; what is playing fades out.</li>
+<li><b>Soft</b>: after the current song ends.</li></ul>
+<p>RadiQ Desktop adds each ad break and pre-recorded program as an event, and reads the play log to confirm
+they aired. <i>Run now</i> plays an event at once.</p>"""),
+    ("mic", "Mic and voice tracks", """
+<p><i>Tools › Mic / line input…</i> picks the input (a mic or a desk's line out), its gain and how much the
+music dips under it. The <b>Mic</b> button (Ctrl+M) opens and closes it.</p>
+<p><i>Tools › Voice tracks…</i> (Ctrl+R) records a link from the input and puts it after a song: it starts
+over the song's end and the next song starts as it finishes.</p>"""),
+    ("stream", "Streaming", """
+<p><i>Tools › Streaming…</i> sends the station to an Icecast or Shoutcast server as MP3, with the song
+titles. It reconnects by itself; the status bar shows ● Streaming or ● Stream down.</p>"""),
+    ("silence", "Silence alarm", """
+<p><i>Tools › Silence alarm…</i> watches for dead air while playing (10 s under -50 dBFS by default). It can
+skip the silent song, play a fallback file, playlist or folder when nothing is left, and call a webhook
+(for example to send a Telegram or SMS message) when the silence starts and ends.</p>"""),
+    ("options", "Options", """
+<p><i>Settings › Options…</i> (Ctrl+,) has:</p>
+<ul>
+<li><b>General</b>: start with Windows, play on after a restart, the splash, asking before closing.</li>
+<li><b>Appearance</b>: dark, light, or the same as Windows.</li>
+<li><b>Output</b>: the sound card, its extra delay, the crossfade. A new card or delay is used once the
+engine starts again (<i>File › Restart the engine</i>).</li>
+<li><b>Files</b>: silence trimming and loudness.</li>
+</ul>"""),
+    ("radiq", "With RadiQ Desktop", """
+<p>RadiQ Desktop drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
+RadiQ Player in RadiQ's <i>Settings › Options › Radio player</i>. RadiQ adds each ad break and program as a
+<a href="page:events">timed event</a> and confirms the plays from RadiQ Player's play log.</p>"""),
+    ("trouble", "When something is wrong", """
+<ul>
+<li><b>ENGINE OFFLINE</b>: the engine isn't running. Close and open the window; it starts the engine.</li>
+<li><b>Output lost</b>: the sound card is gone. The engine waits for it and keeps the schedule on time.</li>
+<li><b>DEAD AIR</b>: see the <a href="page:silence">silence alarm</a>.</li>
+<li>To send RadiQ what happened: <i>Help › Report a problem…</i> saves the engine's log in one file.</li>
+</ul>"""),
+]
+
+
+def page_html(title, body):
+    return (f"<html><body style='font-family:\"{theme.FONT}\"; font-size:10.5pt; color:{theme.TEXT};'>"
+            f"<h2 style='color:{theme.TEXT_STRONG}; font-weight:600;'>{title}</h2>{body}</body></html>")
+
+
+class UserGuide(QDialog):
+    """Help › User Guide: the contents and a search on the left, the page on the right."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("RadiQ Player User Guide")
+        self.resize(900, 600)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        split = QSplitter()
+        left = QVBoxLayout()
+        side = QWidget()
+        side.setLayout(left)
+        left.setContentsMargins(0, 0, 0, 0)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search, e.g. jingle, stream, mic")
+        self.search.addAction(theme.icon("search", theme.TEXT_DIM), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.textChanged.connect(self.filter)
+        self.contents = QListWidget()
+        self.contents.setObjectName("bordered")
+        for page_id, title, _body in GUIDE:
+            item = QListWidgetItem(title)
+            item.setData(Qt.ItemDataRole.UserRole, page_id)
+            self.contents.addItem(item)
+        self.contents.currentItemChanged.connect(lambda item, _: item and self.open(item.data(Qt.ItemDataRole.UserRole)))
+        left.addWidget(self.search)
+        left.addWidget(self.contents, 1)
+        self.view = QTextBrowser()
+        self.view.setOpenLinks(False)
+        self.view.anchorClicked.connect(self.link)
+        self.view.setStyleSheet(f"QTextBrowser {{ background: {theme.PANEL}; border: 1px solid {theme.LINE};"
+                                f" border-radius: 8px; padding: 12px 18px; }}")
+        split.addWidget(side)
+        split.addWidget(self.view)
+        split.setSizes([240, 660])
+        layout.addWidget(split, 1)
+        self.contents.setCurrentRow(0)
+
+    def open(self, page_id):
+        for n, (pid, title, body) in enumerate(GUIDE):
+            if pid == page_id:
+                self.view.setHtml(page_html(title, body))
+                for row in range(self.contents.count()):
+                    if self.contents.item(row).data(Qt.ItemDataRole.UserRole) == pid:
+                        self.contents.blockSignals(True)
+                        self.contents.setCurrentRow(row)
+                        self.contents.blockSignals(False)
+
+    def link(self, url):
+        text = url.toString()
+        if text.startswith("page:"):
+            self.open(text[5:])
+        else:
+            QDesktopServices.openUrl(url)
+
+    def filter(self, text):
+        words = text.lower().split()
+        for row in range(self.contents.count()):
+            item = self.contents.item(row)
+            page = next(p for p in GUIDE if p[0] == item.data(Qt.ItemDataRole.UserRole))
+            haystack = (page[1] + " " + page[2]).lower()
+            item.setHidden(not all(word in haystack for word in words))
+
+
+def link_label(text, url):
+    label = QLabel(f"<a href='{url}' style='color:{theme.CYAN}; text-decoration:none;'>{text}</a>")
+    label.setOpenExternalLinks(True)
+    return label
+
+
+class SupportDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Contact Support")
+        self.setFixedSize(420, 260)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 14)
+        heading = QLabel("Contact RadiQ")
+        heading.setStyleSheet("font-size: 13pt; font-weight: 600;")
+        layout.addWidget(heading)
+        about = QLabel("We're here to help with RadiQ Player, RadiQ Desktop and RadiQ Online.")
+        about.setObjectName("muted")
+        about.setWordWrap(True)
+        layout.addWidget(about)
+        form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        for label, text, url in CONTACTS:
+            form.addRow(label, link_label(text, url))
+        layout.addLayout(form)
+        tip = QLabel("Reporting a problem? Help › Report a problem… saves the engine's log for us as well.")
+        tip.setObjectName("muted")
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
+        layout.addStretch()
+        row = QHBoxLayout()
+        row.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        row.addWidget(close)
+        layout.addLayout(row)
+
+
+def tail(path, lines=300):
+    try:
+        with open(path, "rb") as file:
+            file.seek(0, 2)
+            size = file.tell()
+            file.seek(max(0, size - 200_000))
+            text = file.read().decode("utf-8", "replace")
+        return "\n".join(text.splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+def without_secrets(config):
+    config = json.loads(json.dumps(config))
+    if config.get("password"):
+        config["password"] = "(hidden)"
+    stream = config.get("stream") or {}
+    if stream.get("password"):
+        stream["password"] = "(hidden)"
+    alert = config.get("silence_alert") or {}
+    if alert.get("webhook"):
+        alert["webhook"] = "(hidden)"
+    return config
+
+
+class ProblemDialog(QDialog):
+    """Help › Report a problem: the engine's latest log lines, to copy, or to save with the versions and the
+    settings (passwords and webhooks left out) in one zip for support."""
+
+    def __init__(self, window, data_dir, version):
+        super().__init__(window)
+        self.window = window
+        self.data_dir = Path(data_dir)
+        self.version = version
+        self.setWindowTitle("Report a problem")
+        self.resize(820, 560)
+        layout = QVBoxLayout(self)
+        intro = QLabel("What the engine wrote down most recently (newest at the bottom). Save a report and send "
+                       "it to support@radiq.io with a few words about what happened and when.")
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        layout.addWidget(intro)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.text.setStyleSheet(f"QPlainTextEdit {{ background: {theme.FIELD}; border: 1px solid {theme.BORDER};"
+                                f" border-radius: 6px; font-family: Consolas, monospace; font-size: 9pt; }}")
+        layout.addWidget(self.text, 1)
+        row = QHBoxLayout()
+        self.only_errors = QPushButton("Only problems")
+        self.only_errors.setCheckable(True)
+        self.only_errors.setAutoDefault(False)
+        self.only_errors.toggled.connect(self.load)
+        row.addWidget(self.only_errors)
+        row.addStretch()
+        for text, slot in (("Copy", self.copy), ("Open the log", self.open_log), ("Save a report…", self.save),
+                           ("Close", self.close)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            button.setAutoDefault(False)
+            if text == "Save a report…":
+                button.setObjectName("primary")
+            row.addWidget(button)
+        layout.addLayout(row)
+        self.load()
+
+    WORDS = ("error", "fail", "lost", "panic", "stopped", "dead air", "can't", "couldn't", "underrun", "missing",
+             "not found", "restart", "hang")
+
+    def load(self):
+        text = tail(self.data_dir / "engine.log")
+        if self.only_errors.isChecked():
+            text = "\n".join(line for line in text.splitlines() if any(w in line.lower() for w in self.WORDS))
+        self.text.setPlainText(text or "(nothing written yet)")
+        self.text.verticalScrollBar().setValue(self.text.verticalScrollBar().maximum())
+
+    def copy(self):
+        QGuiApplication.clipboard().setText(self.text.toPlainText())
+
+    def open_log(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_dir / "engine.log")))
+
+    def save(self):
+        name = f"RadiQ Player report {datetime.now():%Y-%m-%d %H%M}.zip"
+        path, _ = QFileDialog.getSaveFileName(self, "Save a report", str(Path.home() / "Desktop" / name), "Zip (*.zip)")
+        if not path:
+            return
+        try:
+            config = json.loads((self.data_dir / "config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            config = {}
+        about = {"window": self.version, "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+                 "status": self.window.status or None}
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as report:
+            report.writestr("about.json", json.dumps(about, indent=2))
+            report.writestr("config.json", json.dumps(without_secrets(config), indent=2))
+            report.writestr("engine.log", tail(self.data_dir / "engine.log", 5000))
+            for extra in ("playlog.jsonl",):
+                lines = tail(self.data_dir / extra, 500)
+                if lines:
+                    report.writestr(extra, lines)
+        self.window.footer.setText(f"Report saved: {path}")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+
+
+RELEASES = [
+    ("0.10.0", "2026-11-11", ["Streaming to Icecast and Shoutcast (MP3), with song titles; reconnects by itself.",
+                              "A RadiQ look: splash, menus, icon bar, on-air panel, level meters, status bar.",
+                              "Settings › Options (start-up, theme, sound card, trimming, loudness); Tools menu; "
+                              "User Guide, Contact Support, Report a problem and Release notes in Help."]),
+    ("0.9.0", "2026-11-11", ["Voice tracking: record a link and put it between two songs, to the frame."]),
+    ("0.8.0", "2026-11-11", ["Mic / line input with talk-over: the music dips under the mic."]),
+    ("0.7.0", "2026-11-11", ["Silence alarm: skip, fallback, webhook (Telegram, SMS services)."]),
+    ("0.6.0", "2026-11-11", ["Jingle buttons: 24 in the window, F1-F12, the music dips under them."]),
+    ("0.5.0", "2026-11-11", ["Music scheduling: categories, hour clocks, a week grid, song and artist separation."]),
+    ("0.4.0", "2026-11-11", ["Loudness: every file played at the same level (EBU R128)."]),
+    ("0.3.0", "2026-11-11", ["Music library with search; silence at the start and end of files trimmed."]),
+    ("0.2.0", "2026-11-11", ["Watchdog, start with Windows, portable package."]),
+    ("0.1.0", "2026-11-11", ["The engine: exact crossfades, timed events to the millisecond, play log, local API, "
+                             "and the link for RadiQ Desktop."]),
+]
+
+
+class ReleaseNotes(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Release notes")
+        self.resize(640, 520)
+        layout = QVBoxLayout(self)
+        view = QTextBrowser()
+        view.setOpenExternalLinks(True)
+        view.setStyleSheet(f"QTextBrowser {{ background: {theme.PANEL}; border: 1px solid {theme.LINE};"
+                           f" border-radius: 8px; padding: 10px 16px; }}")
+        body = "".join(
+            f"<h3 style='margin-bottom:2px; color:{theme.TEXT_STRONG};'>RadiQ Player {version}"
+            f" <span style='color:{theme.TEXT_DIM}; font-weight:400; font-size:9pt;'>{date}</span></h3>"
+            "<ul style='margin-top:2px;'>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
+            for version, date, items in RELEASES)
+        view.setHtml(page_html("What's new", body))
+        layout.addWidget(view, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        row.addWidget(close)
+        layout.addLayout(row)

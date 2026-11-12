@@ -20,6 +20,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?, category?}]` |
 | `POST /api/volume` | `{"value": 0-100}` | |
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
+| `GET /api/settings` | | `{device, output_delay_ms, resume_on_start, trim_silence, silence_db, normalize_loudness, loudness_target, crossfade_seconds, restart_needed}`; `restart_needed`: the output or its delay was changed and is used from the next start |
+| `POST /api/settings` | any of those fields, e.g. `{"device": null, "output_delay_ms": 31, "loudness_target": -16}` | saves them in config.json (the others stay; 400 if one is out of range: delay 0-1000 ms, silence_db -90 to -20, loudness_target -30 to -6, crossfade 0-6); `device` null or "" = the default output, "null" = none |
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |

@@ -131,6 +131,21 @@ air, or with headphones, before a station uses it.
   an icon bar, icons on every button and tab, an on-air card, stereo level meters, and a status bar
   (stream, mic, output, engine, version). The queue is a table.
 
+## Menus like RadiQ's, Options and Help (2026-11-12)
+
+- Menus: File, Playback, Library, **Tools** (voice tracks, music scheduling, jingles, streaming, mic/line,
+  silence alarm, data folder, engine log), **Settings** (Options…, Theme) and **Help** (User Guide, keyboard
+  shortcuts, About, Contact Support, Report a problem…, Release notes), as in RadiQ Desktop.
+- **Settings › Options** (Ctrl+,), laid out like RadiQ's: General (start with Windows, play on after a
+  restart, splash, ask before closing), Appearance (dark, light, or the same as Windows), Output (sound
+  card, extra delay, crossfade), Files (silence trimming, loudness). The engine's part goes through the new
+  `GET/POST /api/settings`; a new output or delay is used after *File › Restart the engine*.
+- A light theme beside the dark one; the window opens again in the new theme (the music doesn't stop).
+- Help: a User Guide with contents and search (Ctrl+F1; F1-F12 stay the jingle buttons), Contact
+  Support (RadiQ's contacts), Report a problem (the engine log; saves a zip for support with passwords
+  and webhooks left out), Release notes.
+- Not done: Check for updates (there is no update server for the player yet), a Kiswahili guide.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
