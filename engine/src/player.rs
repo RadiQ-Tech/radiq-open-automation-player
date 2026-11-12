@@ -228,6 +228,8 @@ pub struct Engine {
     /// It was playing when it last stopped (state.json, read at start).
     was_playing: bool,
     pub config: Mutex<Config>,
+    /// The output and its delay as the engine started with them (they change only at a restart).
+    started_output: (Option<String>, f64),
     pub library: Arc<Library>,
     pub loudness: Arc<Loudness>,
     pub music: Mutex<Setup>,
@@ -262,7 +264,9 @@ impl Engine {
         let carts: Carts = std::fs::read_to_string(data_dir.join("carts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let duck = carts.duck_level();
         let input = InputSide { shared: crate::input::LiveShared::new(config.input.gain_db, config.input.duck_db), running: None, error: None, record: None, recorder: None };
+        let started_output = (config.device.clone(), config.output_delay_ms);
         let engine = Arc::new(Engine {
+            started_output,
             stream_shared: Arc::new(crate::stream::StreamShared::default()),
             streamer: Mutex::new(None),
             input: Mutex::new(input),
@@ -1711,6 +1715,89 @@ impl Engine {
         config.crossfade_seconds = seconds;
         config.save(&self.data_dir);
         Ok(json!({"crossfade_seconds": seconds}))
+    }
+
+    /// The sound settings (Options in the window): the output, its delay, playing on after a restart,
+    /// silence trimming and loudness.
+    pub fn settings(&self) -> Value {
+        let c = self.config.lock().unwrap();
+        let restart = (c.device.clone(), c.output_delay_ms) != self.started_output;
+        json!({
+            "device": c.device,
+            "output_delay_ms": c.output_delay_ms,
+            "resume_on_start": c.resume_on_start,
+            "trim_silence": c.trim_silence,
+            "silence_db": c.silence_db,
+            "normalize_loudness": c.normalize_loudness,
+            "loudness_target": c.loudness_target,
+            "crossfade_seconds": c.crossfade_seconds,
+            "restart_needed": restart,
+        })
+    }
+
+    /// Changes the settings given (the others stay). The output and its delay apply at the next start.
+    pub fn set_settings(&self, body: &Value) -> ApiResult {
+        let Some(fields) = body.as_object() else {
+            return Err(bad("send a JSON object"));
+        };
+        let number = |key: &str, low: f64, high: f64| -> Result<Option<f64>, (u16, String)> {
+            match fields.get(key) {
+                None => Ok(None),
+                Some(v) => match v.as_f64() {
+                    Some(n) if (low..=high).contains(&n) => Ok(Some(n)),
+                    _ => Err(bad(format!("{key} is {low} to {high}"))),
+                },
+            }
+        };
+        let flag = |key: &str| -> Result<Option<bool>, (u16, String)> {
+            match fields.get(key) {
+                None => Ok(None),
+                Some(v) => v.as_bool().map(Some).ok_or_else(|| bad(format!("{key} is true or false"))),
+            }
+        };
+        let device = match fields.get("device") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(name)) if name.trim().is_empty() => Some(None),
+            Some(Value::String(name)) => Some(Some(name.trim().to_string())),
+            Some(_) => return Err(bad("device is a name, or null for the default output")),
+        };
+        let delay = number("output_delay_ms", 0.0, 1000.0)?;
+        let silence_db = number("silence_db", -90.0, -20.0)?;
+        let target = number("loudness_target", -30.0, -6.0)?;
+        let limit = deck::RING_SECONDS as f64 - 2.0;
+        let crossfade = number("crossfade_seconds", 0.0, limit)?;
+        let (resume, trim, normalize) = (flag("resume_on_start")?, flag("trim_silence")?, flag("normalize_loudness")?);
+        {
+            let mut c = self.config.lock().unwrap();
+            if let Some(d) = device {
+                c.device = d;
+            }
+            if let Some(v) = delay {
+                c.output_delay_ms = v;
+            }
+            if let Some(v) = silence_db {
+                c.silence_db = v;
+            }
+            if let Some(v) = target {
+                c.loudness_target = v;
+            }
+            if let Some(v) = crossfade {
+                c.crossfade_seconds = v;
+            }
+            if let Some(v) = resume {
+                c.resume_on_start = v;
+            }
+            if let Some(v) = trim {
+                c.trim_silence = v;
+            }
+            if let Some(v) = normalize {
+                c.normalize_loudness = v;
+            }
+            c.save(&self.data_dir);
+        }
+        self.log("settings changed");
+        Ok(self.settings())
     }
 }
 

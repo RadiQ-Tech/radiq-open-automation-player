@@ -29,7 +29,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Window: system Python 3.12 with PyQt6 (already installed for RadiQ Desktop). `window/theme.py` has the
   RadiQ colours, the stylesheet, the line icons (SVG, `theme.icon`), the Q logo and the level meters;
   `window/splash.py` the start-up splash (like RadiQ's; `--no-splash` skips it); `window/resources/`
-  the logo, the splash photo and radiq.ico (copied from RadiQ's watchdog). `APP_VERSION` in the window
+  the logo, the splash photo and radiq.ico (copied from RadiQ's watchdog). `window/options.py` is Settings > Options
+  (the window's own settings in `window.json` in the data folder; the engine's via /api/settings),
+  `window/help_windows.py` the Help menu's windows. Themes: `theme.PALETTES` (dark, light), made current
+  by `theme.use()` before the window is built; use the theme's names, not fixed colours, in new code. `APP_VERSION` in the window
   must equal the engine's version (make_package checks it).
 - CI: `.github/workflows/build.yml` builds, packages and runs the no-sound-card tests on Windows,
   Linux and macOS (zips as run artifacts). macOS gets `RadiQ Player.app` with the engine inside.

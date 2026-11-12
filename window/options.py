@@ -1,0 +1,372 @@
+"""Settings > Options: RadiQ Player's settings in one window, laid out like RadiQ's (a sidebar of pages in
+sections, the page's title and description, and Save / Apply / Cancel for every page).
+
+The window's own settings (theme, splash, asking before closing) are kept in window.json in the engine's
+data folder; the engine's (output, delay, playing on after a restart, trimming, loudness) go through
+GET/POST /api/settings; "Start with Windows" is the engine's Run entry (radiq-engine service install).
+"""
+import json
+import sys
+from pathlib import Path
+
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
+                             QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
+                             QStackedWidget, QVBoxLayout, QWidget)
+
+import theme
+
+WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False}
+
+
+def load_window_settings(path):
+    settings = dict(WINDOW_DEFAULTS)
+    try:
+        saved = json.loads(Path(path).read_text(encoding="utf-8"))
+        if isinstance(saved, dict):
+            settings.update({k: saved[k] for k in WINDOW_DEFAULTS if k in saved})
+    except (OSError, ValueError):
+        pass
+    if settings["theme"] not in theme.THEMES:
+        settings["theme"] = "dark"
+    return settings
+
+
+def save_window_settings(path, settings):
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def hint(text):
+    label = QLabel(text)
+    label.setObjectName("muted")
+    label.setWordWrap(True)
+    return label
+
+
+def group(title, *rows):
+    """A titled block of a page: widgets, or (label, widget) pairs for a form row."""
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(16, 12, 16, 14)
+    layout.setSpacing(8)
+    heading = QLabel(title.upper())
+    heading.setObjectName("section")
+    layout.addWidget(heading)
+    form = None
+    for row in rows:
+        if isinstance(row, tuple):
+            if form is None:
+                form = QFormLayout()
+                form.setHorizontalSpacing(16)
+                form.setVerticalSpacing(8)
+                layout.addLayout(form)
+            form.addRow(row[0], row[1])
+        else:
+            form = None
+            layout.addWidget(row)
+    return frame
+
+
+def page(*blocks):
+    widget = QWidget()
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(12)
+    for block in blocks:
+        layout.addWidget(block)
+    layout.addStretch()
+    return widget
+
+
+class OptionsDialog(QDialog):
+    def __init__(self, window, start_page=None):
+        super().__init__(window)
+        self.window = window
+        self.setWindowTitle("Options")
+        self.resize(820, 580)
+        self.setMinimumSize(720, 500)
+        self.engine = None        # the engine's settings, once loaded
+        self.devices = None
+        self.saved_window = dict(window.window_settings)
+        self.build()
+        self.load_window_page()
+        self.window.api.call("GET", "/settings", done=self.engine_loaded)
+        self.window.api.call("GET", "/devices", done=self.devices_loaded)
+        self.set_page(start_page or self.pages[0])
+
+    # --- layout ---
+
+    def build(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        body = QHBoxLayout()
+        body.setSpacing(0)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("options_sidebar")
+        sidebar.setFixedWidth(210)
+        sidebar.setStyleSheet(f"#options_sidebar {{ background: {theme.BAR}; border-right: 1px solid {theme.LINE}; }}")
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(0, 18, 0, 12)
+        title = QLabel("Options")
+        title.setStyleSheet("font-size: 14pt; font-weight: 600;")
+        title.setContentsMargins(18, 0, 0, 8)
+        side.addWidget(title)
+        self.nav = QListWidget()
+        self.nav.setIconSize(QSize(18, 18))
+        self.nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.nav.setStyleSheet(
+            "QListWidget { background: transparent; border: none; outline: 0; }"
+            "QListWidget::item { border: none; border-radius: 6px; padding: 7px 8px; margin: 1px 8px; }"
+            f"QListWidget::item:hover:!selected {{ background: {theme.BUTTON}; }}"
+            f"QListWidget::item:selected {{ background: {theme.MENU_SELECT}; color: {theme.TEXT};"
+            f" border-left: 3px solid {theme.CYAN}; }}")
+        side.addWidget(self.nav, 1)
+
+        content = QVBoxLayout()
+        content.setContentsMargins(28, 22, 28, 0)
+        content.setSpacing(4)
+        self.page_title = QLabel()
+        self.page_title.setStyleSheet("font-size: 15pt; font-weight: 600;")
+        self.page_about = hint("")
+        content.addWidget(self.page_title)
+        content.addWidget(self.page_about)
+        content.addSpacing(10)
+        self.stack = QStackedWidget()
+        content.addWidget(self.stack, 1)
+
+        body.addWidget(sidebar)
+        body.addLayout(content, 1)
+        outer.addLayout(body, 1)
+
+        footer = QFrame()
+        footer.setObjectName("options_footer")
+        footer.setStyleSheet(f"#options_footer {{ border-top: 1px solid {theme.LINE}; }}")
+        row = QHBoxLayout(footer)
+        row.setContentsMargins(18, 10, 18, 10)
+        self.note = hint("")
+        row.addWidget(self.note, 1)
+        save = QPushButton("Save")
+        save.setObjectName("primary")
+        save.setDefault(True)
+        save.clicked.connect(lambda: self.apply(close=True))
+        apply = QPushButton("Apply")
+        apply.clicked.connect(lambda: self.apply(close=False))
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        for button in (save, apply, cancel):
+            row.addWidget(button)
+        outer.addWidget(footer)
+
+        # (section, page, description, icon, widget)
+        sections = [
+            ("App", [
+                ("General", "How RadiQ Player starts and closes.", "power", self.build_general()),
+                ("Appearance", "The window's theme.", "sliders", self.build_appearance()),
+            ]),
+            ("Sound", [
+                ("Output", "The sound card the station plays on, its delay and the crossfade.", "volume",
+                 self.build_output()),
+                ("Files", "What the engine does to every file it plays: silence trimming and loudness.", "music",
+                 self.build_files()),
+            ]),
+        ]
+        self.pages = []
+        self.about = []
+        for section, pages in sections:
+            header = QListWidgetItem(section.upper())
+            header.setFlags(Qt.ItemFlag.NoItemFlags)
+            header.setForeground(QColor(theme.TEXT_FAINT))
+            self.nav.addItem(header)
+            for name, about, icon_name, widget in pages:
+                item = QListWidgetItem(theme.icon(icon_name, theme.TEXT_DIM, theme.CYAN), name)
+                item.setData(Qt.ItemDataRole.UserRole, len(self.pages))
+                self.nav.addItem(item)
+                self.stack.addWidget(widget)
+                self.pages.append(name)
+                self.about.append(about)
+        self.nav.currentItemChanged.connect(self.show_page)
+
+    def show_page(self, item, _previous=None):
+        index = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if index is None:
+            return
+        self.stack.setCurrentIndex(index)
+        self.page_title.setText(self.pages[index])
+        self.page_about.setText(self.about[index])
+
+    def set_page(self, name):
+        for row in range(self.nav.count()):
+            if self.nav.item(row).text() == name:
+                self.nav.setCurrentRow(row)
+
+    def build_general(self):
+        label = "Start with Windows" if sys.platform == "win32" else "Start when I log in"
+        self.start_with_windows = QCheckBox(f"{label} (the engine and its watchdog, without this window)")
+        self.resume = QCheckBox("Play on after a restart, a crash or a power cut, if it was playing")
+        self.show_splash = QCheckBox("Show the splash while the window starts")
+        self.ask_close = QCheckBox("Ask before closing the window")
+        return page(
+            group("Starting", self.start_with_windows,
+                  hint("Recommended on an on-air PC: the station plays as soon as Windows logs in. "
+                       "The watchdog restarts the engine if it crashes or hangs."),
+                  self.resume, self.show_splash),
+            group("Closing", self.ask_close,
+                  hint("Closing the window never stops the music: the engine plays on. "
+                       "To stop it too, use File › Shut down the engine.")))
+
+    def build_appearance(self):
+        self.theme_box = QComboBox()
+        for key, name in theme.THEMES.items():
+            self.theme_box.addItem(name, key)
+        return page(group("Theme", ("Theme", self.theme_box),
+                          hint("The window opens again in the new theme (the music doesn't stop).")))
+
+    def build_output(self):
+        self.device_box = QComboBox()
+        self.device_box.setMinimumWidth(320)
+        self.device_box.addItem("Loading…", "")
+        self.delay = QSpinBox()
+        self.delay.setRange(0, 1000)
+        self.delay.setSuffix(" ms")
+        self.crossfade = QDoubleSpinBox()
+        self.crossfade.setRange(0, 6)
+        self.crossfade.setSingleStep(0.5)
+        self.crossfade.setDecimals(1)
+        self.crossfade.setSuffix(" s")
+        for spin in (self.delay, self.crossfade):
+            spin.setMaximumWidth(160)
+        self.restart_note = hint("")
+        self.restart_note.setStyleSheet(f"color: {theme.AMBER};")
+        return page(
+            group("Sound card", ("Output", self.device_box), ("Extra delay", self.delay),
+                  hint("Extra delay: how much later this card plays than Windows says, so the play log and "
+                       "hard events match the sound (tools/latency_test.py measures it). Usually 0."),
+                  hint("The output and the delay change when the engine starts again."),
+                  self.restart_note),
+            group("Between songs", ("Crossfade", self.crossfade), hint("0 s = gapless.")))
+
+    def build_files(self):
+        self.trim = QCheckBox("Trim the silence at the start and end of every file")
+        self.trim_level = QSpinBox()
+        self.trim_level.setRange(-90, -20)
+        self.trim_level.setSuffix(" dBFS")
+        self.normalize = QCheckBox("Play every file at the same loudness")
+        self.target = QDoubleSpinBox()
+        self.target.setRange(-30, -6)
+        self.target.setDecimals(1)
+        self.target.setSuffix(" LUFS")
+        self.trim.toggled.connect(self.trim_level.setEnabled)
+        self.normalize.toggled.connect(self.target.setEnabled)
+        self.trim_level.setMaximumWidth(160)
+        self.target.setMaximumWidth(160)
+        return page(
+            group("Silence", self.trim, ("Quieter than", self.trim_level),
+                  hint("Songs, ads and RadiQ's breaks then follow each other tightly.")),
+            group("Loudness", self.normalize, ("Target", self.target),
+                  hint("Each file is measured once (EBU R128). -16 LUFS suits most stations; a file is turned "
+                       "up by at most 10 dB.")))
+
+    # --- loading ---
+
+    def load_window_page(self):
+        settings = self.window.window_settings
+        self.start_with_windows.setChecked(self.window.start_with_windows.isChecked())
+        self.start_with_windows.setEnabled(self.window.start_with_windows.isEnabled())
+        self.show_splash.setChecked(bool(settings["show_splash"]))
+        self.ask_close.setChecked(bool(settings["ask_before_close"]))
+        self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
+        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.trim_level,
+                       self.normalize, self.target):
+            widget.setEnabled(False)
+
+    def engine_loaded(self, settings, error):
+        if error or not isinstance(settings, dict):
+            self.note.setText(f"⚠ The engine's settings couldn't be read: {error or 'no answer'}")
+            return
+        self.engine = settings
+        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.normalize):
+            widget.setEnabled(True)
+        self.resume.setChecked(bool(settings.get("resume_on_start")))
+        self.delay.setValue(int(round(settings.get("output_delay_ms") or 0)))
+        self.crossfade.setValue(float(settings.get("crossfade_seconds") or 0))
+        self.trim.setChecked(bool(settings.get("trim_silence")))
+        self.trim_level.setValue(int(round(settings.get("silence_db") or -45)))
+        self.trim_level.setEnabled(self.trim.isChecked())
+        self.normalize.setChecked(bool(settings.get("normalize_loudness")))
+        self.target.setValue(float(settings.get("loudness_target") or -16))
+        self.target.setEnabled(self.normalize.isChecked())
+        self.show_restart(settings.get("restart_needed"))
+        self.fill_devices()
+
+    def devices_loaded(self, devices, error):
+        self.devices = devices if isinstance(devices, list) else []
+        self.fill_devices()
+
+    def fill_devices(self):
+        if self.engine is None or self.devices is None:
+            return
+        current = self.engine.get("device")
+        self.device_box.clear()
+        self.device_box.addItem("Windows' default output", None)
+        for name in self.devices:
+            self.device_box.addItem(name, name)
+        self.device_box.addItem("None (a silent clock, for tests)", "null")
+        if current:
+            index = self.device_box.findData(current)
+            if index < 0:   # a part of a name, as config.json allows
+                index = next((n for n in range(1, self.device_box.count())
+                              if current.lower() in (self.device_box.itemText(n) or "").lower()), -1)
+            if index < 0:
+                self.device_box.addItem(f"{current} (not found now)", current)
+                index = self.device_box.count() - 1
+            self.device_box.setCurrentIndex(index)
+
+    def show_restart(self, needed):
+        self.restart_note.setText("Saved, not in use yet: restart the engine (File › Restart the engine) "
+                                  "for the new output or delay." if needed else "")
+
+    # --- saving ---
+
+    def apply(self, close):
+        settings = dict(self.window.window_settings)
+        settings.update(show_splash=self.show_splash.isChecked(), ask_before_close=self.ask_close.isChecked(),
+                        theme=self.theme_box.currentData())
+        theme_changed = settings["theme"] != self.saved_window["theme"]
+        self.window.save_window_settings(settings)
+        self.saved_window = dict(settings)
+        if self.start_with_windows.isEnabled() and \
+                self.start_with_windows.isChecked() != self.window.start_with_windows.isChecked():
+            self.window.set_start_with_windows(self.start_with_windows.isChecked())
+            self.start_with_windows.setChecked(self.window.start_with_windows.isChecked())
+
+        def after(answer, error):
+            if error:
+                self.note.setText(f"⚠ {error}")
+                QMessageBox.warning(self, "Options", f"The engine didn't take the sound settings: {error}")
+                return
+            self.engine = answer
+            self.show_restart(answer.get("restart_needed"))
+            self.note.setText("Saved")
+            self.window.refresh_status()
+            if close:
+                self.accept()
+            if theme_changed:
+                self.window.offer_reopen()
+
+        if self.engine is not None:
+            body = {"resume_on_start": self.resume.isChecked(), "device": self.device_box.currentData(),
+                    "output_delay_ms": self.delay.value(), "crossfade_seconds": self.crossfade.value(),
+                    "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
+                    "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value()}
+            self.window.api.call("POST", "/settings", body, after)
+        else:
+            after({}, None)

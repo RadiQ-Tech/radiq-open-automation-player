@@ -29,6 +29,8 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorD
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import theme  # noqa: E402
+import help_windows  # noqa: E402
+import options  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.10.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -53,6 +55,10 @@ def engine_config():
         return json.loads((engine_data_dir() / "config.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def window_settings_path():
+    return engine_data_dir() / "window.json"
 
 
 def engine_exe():
@@ -85,7 +91,7 @@ def make_button(text, slot=None, name=None):
     button = QPushButton("" if only_icon else (f" {text}" if icon_name else text))
     if icon_name:
         white = name == "primary"
-        button.setIcon(theme.icon(icon_name, "#FFFFFF" if white else "#FCA5A5" if name == "stop" else "#C9D1E0"))
+        button.setIcon(theme.icon(icon_name, "#FFFFFF" if white else theme.STOP_TEXT if name == "stop" else theme.TEXT_SOFT))
         button.setIconSize(QSize(15, 15))
     if only_icon:
         button.setToolTip("Move up" if text == "↑" else "Move down")
@@ -597,9 +603,12 @@ class EventDialog(QDialog):
 
 
 class StudioWindow(QMainWindow):
-    def __init__(self, api_base, key=None):
+    def __init__(self, api_base, key=None, window_settings=None):
         super().__init__()
         self.api = Api(api_base, key)
+        self.window_settings = window_settings or options.load_window_settings(window_settings_path())
+        self.closing_quietly = False   # reopening for a new theme: don't ask
+        self.help_windows = {}
         self.engine_process = None
         self.tried_start = False
         self.status = {}
@@ -709,7 +718,7 @@ class StudioWindow(QMainWindow):
                 ("Next", "transport", "next", self.next, "Fade to the next item now")):
             button = QPushButton(f"  {text}")
             button.setObjectName(name)
-            button.setIcon(theme.icon(icon_name, "#FFFFFF" if name == "play" else "#FCA5A5" if name == "stop" else theme.TEXT))
+            button.setIcon(theme.icon(icon_name, "#FFFFFF" if name == "play" else theme.STOP_TEXT if name == "stop" else theme.TEXT))
             button.setIconSize(QSize(16, 16))
             button.setToolTip(tip)
             button.clicked.connect(slot)
@@ -793,16 +802,18 @@ class StudioWindow(QMainWindow):
             "input": self.action("Mic / line input…", "mic", self.edit_input, None, "Which input the Mic button opens, its gain and the dip"),
             "silence": self.action("Silence alarm…", "bell", self.edit_silence, None, "What to do when the station goes silent"),
             "event": self.action("New timed event…", "calendar", self.new_event, None, "Play something at a set time"),
+            "options": self.action("Options…", "sliders", lambda: self.show_options(), "Ctrl+,",
+                                   "Start-up, theme, sound card, trimming and loudness"),
         }
         bar = self.menuBar()
         menu = bar.addMenu("&File")
         menu.addAction(a["add"])
         menu.addAction(a["next"])
         menu.addSeparator()
-        menu.addAction(self.action("Open the data folder", "folder", self.open_data_folder, None, "Settings, schedule and play log"))
-        menu.addAction(self.action("Open the engine log", "file", self.open_engine_log))
-        menu.addSeparator()
+        menu.addAction(self.action("Restart the engine…", "refresh", self.restart_engine, None,
+                                   "Stop the engine and start it again (it plays on if it was playing)"))
         menu.addAction(self.action("Shut down the engine…", "power", self.quit_engine, None, "Stop the engine and its watchdog: nothing plays"))
+        menu.addSeparator()
         menu.addAction(self.action("Close the window", "exit", self.close, "Ctrl+Q", "The engine plays on"))
         menu = bar.addMenu("&Playback")
         menu.addAction(self.action("Play", "play", self.play))
@@ -813,28 +824,48 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Mic on / off", "mic", lambda: self.mic.click(), "Ctrl+M"))
         menu.addAction(self.action("Stop all jingles", "stop", self.stop_carts))
         menu.addSeparator()
-        menu.addAction(a["voice"])
         menu.addAction(a["event"])
         menu = bar.addMenu("&Library")
         menu.addAction(a["folders"])
         menu.addAction(a["rescan"])
+        menu = bar.addMenu("&Tools")
+        menu.addAction(a["voice"])
+        menu.addAction(self.action("Music scheduling", "music", lambda: self.tabs.setCurrentIndex(2), None,
+                                   "Categories, hour clocks and the week"))
+        menu.addAction(self.action("Jingle buttons", "grid", lambda: self.tabs.setCurrentIndex(3)))
         menu.addSeparator()
-        menu.addAction(self.action("Music scheduling", "music", lambda: self.tabs.setCurrentIndex(2)))
-        menu = bar.addMenu("&Settings")
         menu.addAction(a["stream"])
         menu.addAction(a["input"])
         menu.addAction(a["silence"])
         menu.addSeparator()
+        menu.addAction(self.action("Open the data folder", "folder", self.open_data_folder, None, "Settings, schedule and play log"))
+        menu.addAction(self.action("Open the engine log", "file", self.open_engine_log))
+        menu = bar.addMenu("&Settings")
+        menu.addAction(a["options"])
+        themes = menu.addMenu(theme.icon("sliders"), "Theme")
+        self.theme_actions = {}
+        for key, name in theme.THEMES.items():
+            choice = QAction(name, self)
+            choice.setCheckable(True)
+            choice.setChecked(self.window_settings["theme"] == key)
+            choice.triggered.connect(lambda _checked, key=key: self.choose_theme(key))
+            themes.addAction(choice)
+            self.theme_actions[key] = choice
+        # kept as the state of the Run entry; changed in Options > General
         label = "Start with Windows" if sys.platform == "win32" else "Start when I log in"
         self.start_with_windows = QAction(label, self)
         self.start_with_windows.setCheckable(True)
-        self.start_with_windows.setStatusTip("Start the engine (with its watchdog) when you log in, so it plays without this window")
-        self.start_with_windows.toggled.connect(self.set_start_with_windows)
-        menu.addAction(self.start_with_windows)
         menu = bar.addMenu("&Help")
+        menu.addAction(self.action("User Guide", "book", lambda: self.show_help("guide"), "Ctrl+F1",
+                                   "How RadiQ Player works (F1-F12 are the jingle buttons)"))
         menu.addAction(self.action("Keyboard shortcuts", "keyboard", self.show_shortcuts))
         menu.addSeparator()
         menu.addAction(self.action("About RadiQ Player", "info", self.show_about))
+        menu.addAction(self.action("Contact Support", "mail", lambda: self.show_help("support")))
+        menu.addAction(self.action("Report a problem…", "bug", lambda: self.show_help("problem"), None,
+                                   "The engine's log, to send to RadiQ support"))
+        menu.addSeparator()
+        menu.addAction(self.action("Release notes", "file", lambda: self.show_help("notes")))
 
         tools = QToolBar("Tools")
         tools.setMovable(False)
@@ -948,7 +979,7 @@ class StudioWindow(QMainWindow):
         row.addWidget(make_button("Clear", self.clear_queue))
         row.addStretch()
         voice = QPushButton(" Voice tracks…")
-        voice.setIcon(theme.icon("voice", "#C9D1E0"))
+        voice.setIcon(theme.icon("voice", theme.TEXT_SOFT))
         voice.setIconSize(QSize(15, 15))
         voice.clicked.connect(self.voice_tracks)
         row.addWidget(voice)
@@ -1232,6 +1263,78 @@ class StudioWindow(QMainWindow):
             self.engine_process = subprocess.Popen([str(exe), "--supervise"], start_new_session=True, **options)
         self.footer.setText(f"Started the engine: {exe}")
 
+    # --- settings and help ---
+
+    def save_window_settings(self, settings):
+        self.window_settings = dict(settings)
+        for key, choice in self.theme_actions.items():
+            choice.setChecked(key == settings["theme"])
+        if not options.save_window_settings(window_settings_path(), settings):
+            self.footer.setText("⚠ The window's settings couldn't be saved")
+
+    def show_options(self, page=None):
+        options.OptionsDialog(self, page).exec()
+
+    def choose_theme(self, key):
+        changed = key != self.window_settings["theme"]
+        self.save_window_settings(dict(self.window_settings, theme=key))
+        if changed:
+            self.offer_reopen()
+
+    def offer_reopen(self):
+        answer = QMessageBox.question(self, "Theme", "Open the window again in the new theme now? The music doesn't stop.",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.reopen()
+
+    def reopen(self):
+        # a new window process (the engine is left alone), then this one closes
+        args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+        args = [a for a in args if a != "--no-splash"] + ["--no-splash"]
+        subprocess.Popen([sys.executable] + args, close_fds=True)
+        self.closing_quietly = True
+        self.close()
+
+    def show_help(self, which):
+        window = self.help_windows.get(which)
+        if window is None:
+            if which == "guide":
+                window = help_windows.UserGuide(self)
+            elif which == "support":
+                window = help_windows.SupportDialog(self)
+            elif which == "problem":
+                window = help_windows.ProblemDialog(self, engine_data_dir(), APP_VERSION)
+            else:
+                window = help_windows.ReleaseNotes(self)
+            self.help_windows[which] = window
+        elif which == "problem":
+            window.load()
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def restart_engine(self):
+        answer = QMessageBox.question(self, "Restart the engine",
+                                      "Stop the engine and start it again? The station is silent for a few seconds; "
+                                      "if it was playing it plays on.",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.tried_start = True
+        self.footer.setText("Restarting the engine…")
+        self.api.call("POST", "/quit", {}, lambda *_: QTimer.singleShot(2500, self.start_engine))
+
+    def closeEvent(self, event):
+        if self.window_settings.get("ask_before_close") and not self.closing_quietly:
+            answer = QMessageBox.question(self, "Close RadiQ Player", "Close the window? The engine keeps playing.",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+        for window in self.help_windows.values():
+            window.close()
+        super().closeEvent(event)
+
     def set_start_with_windows(self, on):
         exe = engine_exe()
         if exe is None:
@@ -1323,7 +1426,7 @@ class StudioWindow(QMainWindow):
             self.state.setStyleSheet("background: #B91C1C; color: #FFFFFF;")
         else:
             self.state.setText(f"●  {state.upper()}" if state == "playing" else state.upper())
-            self.state.setStyleSheet({"playing": "background: #0F3D2A; color: #4ADE80;", "paused": "background: #4A2E0A; color: #FBBF24;"}
+            self.state.setStyleSheet({"playing": f"background: {theme.OK_BG}; color: {theme.OK_TEXT};", "paused": f"background: {theme.WARN_BG}; color: {theme.WARN_TEXT};"}
                                      .get(state, f"background: {theme.BUTTON}; color: {theme.TEXT_DIM};"))
         now = status.get("now_playing")
         if now:
@@ -1503,17 +1606,18 @@ class StudioWindow(QMainWindow):
             if not cart:
                 button.setText(f"{n}\n(empty)")
                 button.setToolTip("Right-click or click to choose a file")
-                button.setStyleSheet(f"color: {theme.TEXT_FAINT}; border: 1px dashed #2A3550; background: #101624; border-radius: 10px;")
+                button.setStyleSheet(f"color: {theme.TEXT_FAINT}; border: 1px dashed {theme.SCROLL}; background: {theme.CART_EMPTY}; border-radius: 10px;")
                 continue
             name = cart.get("name") or Path(cart["file"]).stem
             key = f"F{n}  " if n <= 12 else ""
             text = f"{key}{name}"
-            color = cart.get("color") or "#1C2740"
+            color = cart.get("color") or theme.CART
+            ink = "#FFFFFF" if QColor(color).lightness() < 140 else "#0E1320"  # readable on the button's colour
             if cart.get("playing"):
                 text += f"\n▶ {clock_text(cart.get('remaining') or 0)}"
-                style = f"background: {color}; border: 2px solid {theme.GREEN}; border-radius: 10px; font-weight: bold;"
+                style = f"background: {color}; color: {ink}; border: 2px solid {theme.GREEN}; border-radius: 10px; font-weight: bold;"
             else:
-                style = f"background: {color}; border: 1px solid #2A3550; border-radius: 10px; font-weight: 600;"
+                style = f"background: {color}; color: {ink}; border: 1px solid {theme.SCROLL}; border-radius: 10px; font-weight: 600;"
             button.setText(text)
             button.setToolTip(cart["file"])
             button.setStyleSheet(style)
@@ -1556,7 +1660,7 @@ class StudioWindow(QMainWindow):
             self.save_carts()
 
     def color_cart(self, n):
-        color = QColorDialog.getColor(QColor(self.carts[n].get("color") or "#1C2740"), self, "Button color")
+        color = QColorDialog.getColor(QColor(self.carts[n].get("color") or theme.CART), self, "Button color")
         if color.isValid():
             self.carts[n]["color"] = color.name()
             self.save_carts()
@@ -1623,7 +1727,8 @@ class StudioWindow(QMainWindow):
             if chosen in clocks:
                 combo.setCurrentText(chosen)
         self.default_clock.setCurrentText(self.default_name if self.default_name in clocks else "Any song of the library")
-        colors = ["#1f3b57", "#3b2f57", "#1f5745", "#57401f", "#571f3a", "#2f5719", "#19505a"]
+        colors = ["#1f3b57", "#3b2f57", "#1f5745", "#57401f", "#571f3a", "#2f5719", "#19505a"] if theme.DARK else \
+            ["#cfe3f7", "#e0d7f7", "#cdeee2", "#f4e3c6", "#f5d3e2", "#d9efc8", "#c8eaf0"]
         for (day, hour), name in self.cells.items():
             name = name if name in clocks else None
             item = QTableWidgetItem(name or "")
@@ -1870,6 +1975,8 @@ def main():
     configured = f"http://{listen}" if listen else DEFAULT_API
     api = args[args.index("--api") + 1] if "--api" in args else os.environ.get("RADIQ_PLAYER_API", configured)
     key = os.environ.get("RADIQ_PLAYER_KEY") or config.get("password") or None
+    window_settings = options.load_window_settings(window_settings_path())
+    theme.use(window_settings["theme"])
     theme.set_app_id()
     app = QApplication(sys.argv)
     app.setApplicationName("RadiQ Player")
@@ -1879,11 +1986,11 @@ def main():
     titles = theme.DarkTitleBars(app)
     app.installEventFilter(titles)
     splash = None
-    if "--no-splash" not in args:
+    if "--no-splash" not in args and window_settings["show_splash"]:
         splash = Splash(APP_VERSION)
         splash.show()
         splash.say("Connecting to the engine…")
-    window = StudioWindow(api, key)
+    window = StudioWindow(api, key, window_settings)
     if splash:
         window.splash = splash
         QTimer.singleShot(10000, window.splash_done)  # the engine didn't answer: show the window anyway

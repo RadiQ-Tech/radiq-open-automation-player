@@ -117,6 +117,8 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         }
         (Method::Post, ["api", "volume"]) => engine.set_volume(parse::<Number>(body)?.value.round().max(0.0) as u32),
         (Method::Post, ["api", "crossfade"]) => engine.set_crossfade(parse::<Number>(body)?.value),
+        (Method::Get, ["api", "settings"]) => Ok(engine.settings()),
+        (Method::Post, ["api", "settings"]) => engine.set_settings(&parse::<Value>(body)?),
         (Method::Get, ["api", "devices"]) => Ok(json!(crate::audio::list_devices())),
         (Method::Get, ["api", "probe"]) => {
             let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
