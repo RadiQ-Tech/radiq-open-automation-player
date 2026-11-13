@@ -81,7 +81,7 @@ air, or with headphones, before a station uses it.
   rules, on/off.
 - Window fix: a network reply's callback could be freed by Python's garbage collector before Qt
   called it (a crash); the window now holds them until they are done.
-- Not done then: timing the hour (done in 0.13.0), per-song rules (no-repeat for jingles/ads, rotation weights), tempo/mood rules.
+- Not done then: timing the hour (done in 0.13.0), per-song rules and tempo rules (done in 0.16.0), mood rules.
 
 ## Jingle buttons (0.6.0, 2026-11-11)
 
@@ -222,6 +222,19 @@ air, or with headphones, before a station uses it.
   `tools/program_limiter_test.py` (7 checks: music at -2 dBFS left alone; with a jingle over it at
   -2 dBFS the output held at -1.0 dBFS, turned down 5 dB; with the limiter off it clips at 0 dBFS).
 - Not done: multiband processing (an "on-air sound" processor), a limiter meter in the window.
+
+## Music rules per song (0.16.0, 2026-11-13)
+
+- Library › *Song rules…* (one song or many): a rotation (Rested: never picked; Light, Normal, Heavy,
+  Power: about half, once, twice, four times as often as the others of its category) and a tempo
+  (Slow, Medium, Fast). The library shows both. Kept in `songs.json`; `GET/POST /api/songs`.
+- A category can have its own no-repeat times (e.g. 20 minutes for a few jingles) in its Edit… dialog.
+- Music tab: *Same tempo in a row at most* (no rule by default).
+- Tests: `cargo test` (rotation, rested, tempo runs, a category's own separation, songs.json) and
+  `tools/song_rules_test.py` (10 checks: over 45 plays the rested song never played, the power song 11
+  times against 4 for each other slow song, slow and fast always took turns).
+- Not done: mood or energy rules, a rule against two songs of one tempo jumping (slow straight to fast),
+  importing rotation and tempo from other players.
 
 ## Next
 

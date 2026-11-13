@@ -322,6 +322,8 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.16.0", "2026-11-13", ["Song rules (Library): rotation (rested, light, heavy, power) and tempo; "
+                              "a category's own no-repeat times; at most so many songs of one tempo in a row (Music tab)."]),
     ("0.15.0", "2026-11-13", ["A limiter on the whole program: a crossfade, jingles and the mic together never go above -1 dBFS."]),
     ("0.14.0", "2026-11-13", ["The queue shows when each song is expected to start.",
                               "Changing the queue near an event: the picked songs after it are picked again to be on time."]),

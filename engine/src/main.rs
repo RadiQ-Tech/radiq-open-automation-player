@@ -26,6 +26,7 @@ mod stream;
 mod player;
 mod schedule;
 mod service;
+mod songs;
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};

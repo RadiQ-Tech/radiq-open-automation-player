@@ -43,6 +43,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/music` | the music setup | saves it in music.json (400 if a clock names an unknown category, etc.) |
 | `POST /api/music/enabled` | `{"value": true}` | turns the automatic queue on or off |
 | `GET /api/cues?file=D:\a.mp3` | | `{file, cue_in, mix, cue_out, plays_with_mix, auto_mix, fade_at, in_library, length}` (seconds in the file; null = not set): the points set by hand, the mix point it plays with (`auto_mix`: the automatic one), where its fade-out begins, and its length |
+| `GET /api/songs?file=D:\a.mp3` | | `{file, rotation, tempo}`: its rules for music scheduling (`rotation`: rested, light, normal, heavy or power; `tempo`: slow, medium, fast or null) |
+| `POST /api/songs` | `{"files": ["D:\\a.mp3"], "rotation": "heavy", "tempo": "slow"}` | `{"updated": n}`; sets what is given (`tempo: null` clears it), keeps the rest; 400 for a wrong value or nothing to change. `GET /api/library` shows each track's `rotation` and `tempo` |
 | `POST /api/cues` | `{"file": "D:\\a.mp3", "cue_in": 1.5, "mix": 182.0, "cue_out": null}` | sets the file's points (one left out or null is cleared; only `file` clears them all); 400 unless cue in < mix <= cue out, within the file |
 | `GET /api/loudness?file=D:\a.mp3` | | `{file, loudness: {lufs, peak, gain_db} or null, pending}`; a file not measured yet is measured next |
 | `GET /api/devices` | | sound outputs on this PC |
@@ -187,13 +189,14 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
 ```json
 {
   "enabled": true,
-  "categories": [{"name": "Bongo", "folders": ["D:\\Music\\Bongo"]}, {"name": "Jingles", "folders": ["D:\\Music\\Jingles"]}],
+  "categories": [{"name": "Bongo", "folders": ["D:\\Music\\Bongo"]}, {"name": "Jingles", "folders": ["D:\\Music\\Jingles"], "song_separation_minutes": 20}],
   "clocks": [{"name": "Day", "slots": ["Jingles", "Bongo", "Bongo"]}, {"name": "Morning", "slots": ["Jingles", "Bongo"]}],
   "grid": [{"days": [1, 2, 3, 4, 5], "hours": [6, 7, 8, 9], "clock": "Morning"}],
   "default_clock": "Day",
   "song_separation_minutes": 180,
   "artist_separation_minutes": 30,
   "keep_queued": 2,
+  "max_same_tempo": 2,
   "timing": {"to_events": true, "to_hour": false, "filler": "Jingles", "max_overrun_seconds": 10}
 }
 ```
@@ -207,8 +210,17 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   any song of the library. The hour is the one the song is expected to start in.
 - A song isn't played again within `song_separation_minutes`, nor its artist (tag) within
   `artist_separation_minutes`. When every song breaks a rule, the artist rule gives way first, then
-  the one played longest ago is taken. Among those that pass, one of the quarter played longest ago is
-  chosen at random.
+  the one played longest ago is taken. Among those that pass, one of the quarter rested longest is
+  chosen at random. A category can have its own `song_separation_minutes` and
+  `artist_separation_minutes` (e.g. 20 minutes for a few jingles); left out, the station's count.
+- **Per song** (`songs.json`; `/api/songs`; the window's *Song rules…* in the Library): a `rotation`
+  and a `tempo`. How long a song has rested is the minutes since it last played times its rotation's
+  weight (light 0.5, normal 1, heavy 2, power 4), so a heavy song comes round about twice as often as
+  the others of its category and a light one half as often, always within the separation rules. A
+  rested song is never picked (it can still be queued by hand).
+- `max_same_tempo` (0-10, default 0 = no rule): at most this many songs of one tempo in a row (what
+  played and is queued counts; RadiQ's events and jingle buttons don't, a song without a tempo ends a
+  run). The rules give way in this order: tempo first, then artist, then song.
 - **Timing** (`timing`): the engine keeps a timeline of what is queued (each item until the next starts:
   its mix point, or its end less the crossfade) and of RadiQ's events with the length of their files.
   Near a target (`to_events`, default true: RadiQ's next event, hard or soft; `to_hour`, default false:
