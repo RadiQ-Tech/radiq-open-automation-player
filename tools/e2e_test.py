@@ -25,6 +25,15 @@ EXE = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("--"
 PORT = 9399
 
 
+def clocks():
+    """The steady clock and the wall clock read together, just as the wall clock ticks (on Windows it
+    moves in steps of up to 16 ms)."""
+    start = time.time()
+    while (wall := time.time()) == start:
+        pass
+    return time.perf_counter(), wall
+
+
 def option(flag, default):
     return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv[:-1] else default
 
@@ -199,6 +208,7 @@ def main():
         time.sleep(0.5)
         call("POST", "/queue", {"files": [str(media / "long.wav"), str(media / "b.wav")]})
         call("POST", "/play")
+        rate_from = clocks()
         time.sleep(3.0)
         call("POST", "/debug/output-lost", {"value": 2.0})
         lost_at = datetime.now()
@@ -216,7 +226,12 @@ def main():
         song = next((p for p in plays if p["title"] == "long"), None)
         following = next((p for p in plays if p["title"] == "b"), None)
         gap = (when(following["start_time"]) - when(song["start_time"])).total_seconds() if song and following else None
-        results.append(check("the next song starts on time after it (20 - 1 = 19.000 s)", gap is not None and abs(gap - 19.0) < 0.002,
+        # the song plays at the sound card's (steady) clock: 19 s of it is 19 s on the wall clock only if
+        # the system isn't correcting its time (CI's Macs sometimes run the wall clock ~0.05% fast)
+        rate_to = clocks()
+        wall_rate = (rate_to[1] - rate_from[1]) / (rate_to[0] - rate_from[0])
+        expect = 19.0 * wall_rate
+        results.append(check(f"the next song starts on time after it (20 - 1 = 19 s; {expect:.4f} s by the wall clock)", gap is not None and abs(gap - expect) < 0.002,
                              f"{gap:.4f} s" if gap is not None else [p["title"] for p in plays]))
         results.append(check("nothing logged while the card was gone",
                              not any(lost_at <= when(p["start_time"]) < lost_at + timedelta(seconds=2) for p in plays)))
