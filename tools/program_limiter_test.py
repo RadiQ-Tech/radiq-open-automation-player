@@ -91,7 +91,10 @@ def main():
         most, limiting = during_jingle()
         results.append(check("with the limiter off the sum clips at full scale", code == 200 and most >= -0.05 and limiting == 0,
                              f"{most} dBFS, limiting {limiting} dB"))
+        off = call("GET", "/status")[1].get("limiter")
         call("POST", "/settings", {"limiter": True})
+        on = call("GET", "/status")[1].get("limiter")
+        results.append(check("the status says whether it is on (for the window's meter)", off is False and on is True, (off, on)))
         time.sleep(2.0)
         s = status()
         results.append(check("no underruns", s.get("underruns") == 0, s.get("underruns")))
