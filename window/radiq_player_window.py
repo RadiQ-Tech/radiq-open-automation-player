@@ -344,7 +344,106 @@ class InputDialog(QDialog):
                 "gate_db": None if self.gate.value() < -80 else self.gate.value(), "compressor": self.compressor.currentData()}
 
 
-class VoiceTrackDialog(QDialog):
+class RecordsLinks:
+    """Recording a link, hearing the songs around it on the headphones (both voice-track windows use it:
+    they have record, timer_label, before, after and window, and say which songs are around it)."""
+
+    def build_hearing(self, layout):
+        row = QHBoxLayout()
+        self.hear = QCheckBox("Hear the songs on the headphones, from")
+        self.hear.setToolTip("The end of the song before plays on the headphones (Options › Sound card › Headphones), and "
+                             "recording starts as the voice track will start on air. Nothing of it goes on air.")
+        self.hear.setChecked(getattr(self.window, "hear_songs", False))
+        self.hear.toggled.connect(lambda on: setattr(self.window, "hear_songs", on))
+        row.addWidget(self.hear)
+        self.lead = QSpinBox()
+        self.lead.setRange(3, 30)
+        self.lead.setValue(10)
+        self.lead.setSuffix(" s before its end")
+        self.lead.setMinimumWidth(150)
+        row.addWidget(self.lead)
+        self.next_song = make_button("Song after  ▶", self.play_next)
+        self.next_song.setToolTip("Start the song after under your voice, on the headphones: where you press it "
+                                  "becomes when it starts on air (Next song starts before it ends)")
+        self.next_song.setEnabled(False)
+        row.addWidget(self.next_song)
+        row.addStretch()
+        layout.addLayout(row)
+        self.waiting = False
+        self.started = None
+        self.song_after = None
+
+    def songs_around(self):
+        """(the song before's file, the song after's file or None)."""
+        return None, None
+
+    def start_link(self, name):
+        body = {"name": name}
+        self.song_after = None
+        if self.hear.isChecked():
+            before, after = self.songs_around()
+            if not before:
+                self.record.setChecked(False)
+                QMessageBox.information(self, self.windowTitle(), "Select the song the link goes after first.")
+                return
+            body.update(before=before, lead=self.lead.value(), overlap_before=self.before.value())
+            if after:
+                body["after"] = after
+                self.song_after = after
+
+        def started(answer, error):
+            if error:
+                self.record.setChecked(False)
+                QMessageBox.warning(self, self.windowTitle(), error)
+                return
+            self.record.setText("■  Stop")
+            if answer.get("waiting"):
+                self.waiting = True
+                self.timer_label.setText(f"in {answer.get('talk_in', 0):.0f} s")
+            else:
+                self.started = datetime.now()
+            self.next_song.setEnabled(bool(self.song_after))
+        self.api.call("POST", "/voicetracks/record", body, started)
+
+    def tick_link(self):
+        if self.waiting:
+            status = self.window.status or {}
+            if (status.get("mic") or {}).get("recording"):
+                self.waiting = False
+                self.started = datetime.now()
+            else:
+                talk_in = (status.get("preview") or {}).get("talk_in")
+                self.timer_label.setText(f"talk in {talk_in:.0f}" if talk_in is not None else "…")
+        if self.started is not None:
+            self.timer_label.setText(clock_text((datetime.now() - self.started).total_seconds()))
+
+    def play_next(self):
+        def done(_answer, error):
+            if error:
+                QMessageBox.warning(self, self.windowTitle(), error)
+        self.next_song.setEnabled(False)
+        self.api.call("POST", "/voicetracks/next", {}, done)
+
+    def stop_link(self, recorded):
+        """Stops (or calls off) the recording; `recorded(answer)` gets the new file."""
+        def stopped(answer, error):
+            self.started = None
+            self.waiting = False
+            self.record.setText("●  Record")
+            self.timer_label.setText("0:00")
+            self.next_song.setEnabled(False)
+            if error:
+                QMessageBox.warning(self, self.windowTitle(), error)
+                return
+            if not answer or answer.get("cancelled"):
+                return
+            if answer.get("overlap_after") is not None:
+                self.after.setValue(answer["overlap_after"])
+            recorded(answer)
+        self.api.call("POST", "/voicetracks/stop", {}, stopped)
+
+
+class VoiceTrackDialog(RecordsLinks, QDialog):
     """Records voice tracks from the input and puts one between two songs."""
 
     def __init__(self, window):
@@ -376,6 +475,7 @@ class VoiceTrackDialog(QDialog):
         note = QLabel("Recorded from the input set in Mic/line… (the mic doesn't have to be open on air).")
         note.setObjectName("muted")
         layout.addWidget(note)
+        self.build_hearing(layout)
         self.files = QListWidget()
         self.files.setAlternatingRowColors(True)
         layout.addWidget(self.files, 1)
@@ -431,9 +531,7 @@ class VoiceTrackDialog(QDialog):
     def refresh(self):
         mic = self.window.status.get("mic") or {}
         self.meter.setValue(int(max(0, min(600, ((mic.get("level_db") or -100) + 60) * 10))))
-        if self.started is not None:
-            seconds = (datetime.now() - self.started).total_seconds()
-            self.timer_label.setText(clock_text(seconds))
+        self.tick_link()
         _, title = self.target()
         self.place.setText(f"Goes after: {title}" if title else "Select a song in the queue (or play one) to put it after")
 
@@ -451,24 +549,22 @@ class VoiceTrackDialog(QDialog):
                 self.files.setCurrentRow(0)
         self.api.call("GET", "/voicetracks", done=got)
 
+    def songs_around(self):
+        target, _ = self.target()
+        queue = getattr(self.window, "queue_entries", None) or []
+        now = self.window.status.get("now_playing") or {}
+        if target is not None and target == now.get("id"):
+            return now.get("file"), queue[0]["file"] if queue else None
+        for i, entry in enumerate(queue):
+            if entry["id"] == target:
+                return entry["file"], queue[i + 1]["file"] if i + 1 < len(queue) else None
+        return None, None
+
     def toggle(self, on):
         if on:
-            def started(_answer, error):
-                if error:
-                    self.record.setChecked(False)
-                    QMessageBox.warning(self, "Voice tracks", error)
-                    return
-                self.started = datetime.now()
-                self.record.setText("■  Stop")
-            self.api.call("POST", "/voicetracks/record", {"name": self.name.text().strip()}, started)
+            self.start_link(self.name.text().strip())
         else:
-            def stopped(_answer, error):
-                self.started = None
-                self.record.setText("●  Record")
-                if error:
-                    QMessageBox.warning(self, "Voice tracks", error)
-                self.load()
-            self.api.call("POST", "/voicetracks/stop", {}, stopped)
+            self.stop_link(lambda _answer: self.load())
 
     def edit(self):
         item = self.files.currentItem()
@@ -498,7 +594,7 @@ class VoiceTrackDialog(QDialog):
         super().closeEvent(event)
 
 
-class PlanDialog(QDialog):
+class PlanDialog(RecordsLinks, QDialog):
     """Voice tracking ahead: the music planned for a coming hour, with links recorded between its songs
     before it is on air. When the hour comes the engine plays the plan (music scheduling on)."""
 
@@ -593,6 +689,7 @@ class PlanDialog(QDialog):
         self.meter.setFixedSize(90, 8)
         row.addWidget(self.meter)
         grid.addLayout(row)
+        self.build_hearing(grid)
         row = QHBoxLayout()
         row.addWidget(QLabel("Or a recording"))
         self.recordings = QComboBox()
@@ -646,8 +743,7 @@ class PlanDialog(QDialog):
     def tick(self):
         mic = self.window.status.get("mic") or {}
         self.meter.setValue(int(max(0, min(600, ((mic.get("level_db") or -100) + 60) * 10))))
-        if self.started is not None:
-            self.timer_label.setText(clock_text((datetime.now() - self.started).total_seconds()))
+        self.tick_link()
 
     # --- the plan ---
 
@@ -798,33 +894,26 @@ class PlanDialog(QDialog):
         if file:
             self.insert_after(file)
 
+    def songs_around(self):
+        row = self.selected()
+        if row is None or row >= len(self.items):
+            return None, None
+        after = self.items[row + 1] if row + 1 < len(self.items) else None
+        return self.items[row]["file"], after["file"] if after and not after.get("voice") else None
+
     def toggle(self, on):
         if on:
             if self.selected() is None:
                 self.record.setChecked(False)
                 QMessageBox.information(self, "Voice tracking ahead", "Select the song the link goes after first.")
                 return
-
-            def started(_answer, error):
-                if error:
-                    self.record.setChecked(False)
-                    QMessageBox.warning(self, "Voice tracking ahead", error)
-                    return
-                self.started = datetime.now()
-                self.record.setText("■  Stop")
-            name = self.name.text().strip() or f"Link {self.hour_text()[11:13]}h"
-            self.api.call("POST", "/voicetracks/record", {"name": name}, started)
+            self.start_link(self.name.text().strip() or f"Link {self.hour_text()[11:13]}h")
         else:
-            def stopped(answer, error):
-                self.started = None
-                self.record.setText("●  Record")
-                if error:
-                    QMessageBox.warning(self, "Voice tracking ahead", error)
-                    return
+            def recorded(answer):
                 self.name.clear()
                 self.load_recordings(answer.get("file"))
                 self.insert_after(answer.get("file"))
-            self.api.call("POST", "/voicetracks/stop", {}, stopped)
+            self.stop_link(recorded)
 
     def closeEvent(self, event):
         if self.record.isChecked():
@@ -2820,6 +2909,7 @@ class StudioWindow(QMainWindow):
     def show_queue(self, queue, error):
         if error or queue is None:
             return
+        self.queue_entries = queue
         table = self.queue_list
         selected = {item_id for item_id, _ in self.selected_queue()}
         table.setRowCount(len(queue))

@@ -21,6 +21,10 @@ pub struct Config {
     /// Sound output: part of its name, "null" for none, or empty for the default.
     #[serde(default)]
     pub device: Option<String>,
+    /// Headphones: a second output for hearing songs while recording a voice track (part of its
+    /// name, "null" for none with the timing kept); unset = none.
+    #[serde(default)]
+    pub preview_device: Option<String>,
     /// Overlap between songs, in seconds (0 = gapless).
     #[serde(default = "default_crossfade")]
     pub crossfade_seconds: f64,
@@ -199,7 +203,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new() }
+        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new() }
     }
 }
 

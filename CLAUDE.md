@@ -58,7 +58,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   talk-over dip, gain, dead air, errors, the compressor and noise gate, this PC's default input opened
   (not played): 20 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
-  put after the song on air, overlaps to the millisecond, trimmed and turned up: 17 checks.
+  put after the song on air, overlaps to the millisecond, trimmed and turned up, hearing the songs on
+  the headphones ("null" preview output) with the talk point and the song after: 29 checks.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
   login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password, two
   servers at once (each at its bitrate, one lost and the other going on): 19 checks.
@@ -126,6 +127,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `LiveShared`. The engine never holds the input lock and the state lock at once. The mic processing
   (`micfx.rs`: noise gate, compressor) runs in that callback after the gain; the mixer still applies
   the gain and the fade, so `Processor::process` returns the input times the processing only.
+- Headphones (`preview.rs`, config `preview_device`): a second output with its own two-deck player
+  (`BEFORE`, `AFTER`), lock-free like the mixer, opened when first used (`Engine::preview_out`).
+  Recording with the songs: `record_voice` plays the song before and sets `PreviewSide::talk`;
+  `watch_preview` (each tick) starts the recording when the preview reaches it. Its decks open with
+  `Open::seek` (jump near the cue in); on air never seeks (positions count from the file's start).
 - Voice tracks: the input callback also fills a recording ring while `LiveShared::recording`; a
   recorder thread writes the WAV. A queue item with `voice` plays as a `talk` voice (dips the music);
   `Engine::advance` starts it `overlap_before` before the song ends without fading the song.
