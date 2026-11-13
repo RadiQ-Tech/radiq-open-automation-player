@@ -1576,6 +1576,7 @@ impl Engine {
             "sample_rate": self.clock.rate,
             "underruns": self.clock.underruns.load(Ordering::Relaxed),
             "limiting_db": self.clock.limiting_db(),
+            "limiter": config.limiter,
             "time": Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
             "now_playing": now,
             "next": next,
@@ -2119,7 +2120,7 @@ impl Engine {
         let wanted = self.config.lock().unwrap().preview_device.clone();
         let Some(wanted) = wanted else {
             side.out = None;
-            return Err((409, "no headphones output is set (Options › Devices)".into()));
+            return Err((409, "no headphones output is set (Options › Sound › Output › Headphones)".into()));
         };
         let stale = side.out.as_ref().is_none_or(|p| p.shared.lost.load(Ordering::Acquire)) || side.opened_for.as_deref() != Some(wanted.as_str());
         if stale {

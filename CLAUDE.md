@@ -69,7 +69,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   event ends on time (fillers), the event on the ms, a soft event on time, the queue's expected
   starts vs the play log, re-fitting after a song is added by hand: 12 checks.
 - `python tools/program_limiter_test.py` - the program limiter (port 9378): loud music and a loud
-  jingle together held at -1 dBFS, the music alone untouched, clipping with it off: 7 checks.
+  jingle together held at -1 dBFS, the music alone untouched, clipping with it off: 8 checks.
 - `python tools/song_rules_test.py` - per-song rules (port 9376): rested never picked, power more
   often, slow/fast take turns with "1 in a row", the /api/songs errors: 10 checks.
 - `python tools/plan_test.py` - voice tracking ahead (port 9372): a plan made from the clock, refused

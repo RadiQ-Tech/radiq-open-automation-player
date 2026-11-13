@@ -373,6 +373,36 @@ class LevelMeter(QWidget):
                 painter.drawRect(QRectF(max(0.0, x - 2), y, 2, 5))
 
 
+class ReductionMeter(QWidget):
+    """How much the program limiter turns the music down (0 to -12 dB), growing from the right in amber,
+    red past -6 dB; grey when the limiter is off."""
+
+    RANGE = 12.0
+
+    def __init__(self, width=60, parent=None):
+        super().__init__(parent)
+        self.db = 0.0
+        self.on = True
+        self.setFixedSize(width, 5)
+
+    def set_reduction(self, db, on=True):
+        self.db = max(-self.RANGE, min(0.0, float(db or 0.0)))
+        self.on = bool(on)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        width = self.width()
+        painter.setBrush(QColor(TRACK))
+        painter.drawRoundedRect(QRectF(0, 0, width, 5), 2, 2)
+        fill = width * -self.db / self.RANGE
+        if self.on and fill > 0.5:
+            painter.setBrush(QColor(RED if self.db < -6 else AMBER))
+            painter.drawRoundedRect(QRectF(width - fill, 0, fill, 5), 2, 2)
+
+
 class DarkTitleBars(QObject):
     """Gives every window and dialog a title bar in the theme's colours (Windows 10 2004+ / 11)."""
 

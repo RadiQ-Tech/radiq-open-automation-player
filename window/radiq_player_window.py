@@ -351,7 +351,7 @@ class RecordsLinks:
     def build_hearing(self, layout):
         row = QHBoxLayout()
         self.hear = QCheckBox("Hear the songs on the headphones, from")
-        self.hear.setToolTip("The end of the song before plays on the headphones (Options › Sound card › Headphones), and "
+        self.hear.setToolTip("The end of the song before plays on the headphones (Options › Sound › Output › Headphones), and "
                              "recording starts as the voice track will start on air. Nothing of it goes on air.")
         self.hear.setChecked(getattr(self.window, "hear_songs", False))
         self.hear.toggled.connect(lambda on: setattr(self.window, "hear_songs", on))
@@ -1677,6 +1677,18 @@ class StudioWindow(QMainWindow):
         self.meter = theme.LevelMeter(2, 150)
         self.meter.setToolTip("Output level, left and right")
         controls.addWidget(self.meter)
+        controls.addSpacing(8)
+        limiter = QVBoxLayout()
+        limiter.setSpacing(2)
+        self.limit_label = QLabel("LIM")
+        self.limit_label.setObjectName("muted")
+        self.limit_label.setStyleSheet("font-size: 7pt;")
+        self.limit_label.setFixedWidth(56)
+        self.limit_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        limiter.addWidget(self.limit_label)
+        self.limit_meter = theme.ReductionMeter(56)
+        limiter.addWidget(self.limit_meter)
+        controls.addLayout(limiter)
         layout.addLayout(controls)
 
         self.tabs = QTabWidget()
@@ -1693,6 +1705,17 @@ class StudioWindow(QMainWindow):
         self.tabs.currentChanged.connect(lambda index: index == 2 and self.load_music())
         for n in range(1, 13):
             QShortcut(QKeySequence(f"F{n}"), self, activated=lambda n=n: self.press_cart(n))
+
+    def show_limiting(self, status):
+        on = status.get("limiter", True) is not False
+        db = status.get("limiting_db") or 0.0
+        self.limit_meter.set_reduction(db, on)
+        self.limit_label.setText(f"LIM {db:.1f}" if on and db <= -0.5 else "LIM" if on else "LIM off")
+        tip = ("The program limiter: how much it turns the station down right now so nothing goes past -1 dBFS "
+               "(amber; red past 6 dB: the music is too loud, turn the loudness target down in Options › Sound › Files)."
+               if on else "The program limiter is off (Options › Sound › Files).")
+        for widget in (self.limit_meter, self.limit_label):
+            widget.setToolTip(tip)
 
     def small_icon(self, name, tip):
         label = QLabel()
@@ -2349,6 +2372,7 @@ class StudioWindow(QMainWindow):
             self.splash_say("Connected to the engine")
             QTimer.singleShot(400, self.splash_done)
         self.meter.set_levels(status.get("level_db") or [])
+        self.show_limiting(status)
         self.engine_label.setText("● Engine online")
         self.engine_label.setStyleSheet(f"color: {theme.GREEN};")
         self.engine_label.setToolTip(f"{self.api.base}  ·  engine {status.get('version')}  ·  pid {status.get('pid')}")

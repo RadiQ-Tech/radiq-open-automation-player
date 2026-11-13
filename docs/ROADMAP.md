@@ -222,7 +222,8 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (the program limiter is a fixed delay; limited when on, full scale when off) and
   `tools/program_limiter_test.py` (7 checks: music at -2 dBFS left alone; with a jingle over it at
   -2 dBFS the output held at -1.0 dBFS, turned down 5 dB; with the limiter off it clips at 0 dBFS).
-- Not done: multiband processing (an "on-air sound" processor), a limiter meter in the window.
+- Not done then: multiband processing (an "on-air sound" processor), a limiter meter in the window
+  (done after 0.16.0).
 
 ## Music rules per song (0.16.0, 2026-11-13)
 
@@ -299,7 +300,7 @@ air, or with headphones, before a station uses it.
 
 ## Hearing the songs while recording (after 0.16.0, not released yet)
 
-- A second output for headphones (Options › Sound card › Headphones, config `preview_device`):
+- A second output for headphones (Options › Sound › Output › Headphones, config `preview_device`):
   nothing played there goes on air. In both voice-track windows, *Hear the songs on the headphones*:
   Record plays the last seconds of the song before (10 s by default) and starts recording as the
   voice track will start on air (its "Starts before the song ends"), with a countdown. *Song after ▶*
@@ -311,6 +312,13 @@ air, or with headphones, before a station uses it.
   and its overlap, calling it off).
 - Not done: hearing your own voice through the headphones (use the mixing desk), the song before
   carrying on under the voice in the headphones at the dipped level.
+
+## A limiter meter in the window (after 0.16.0, not released yet)
+
+- Next to the output meter, **LIM**: how much the program limiter turns the station down right now
+  (amber, red past 6 dB, with the dB shown from 0.5 dB; its peak falls 20 dB a second), "LIM off"
+  when it is off. The status has `limiter` (on or off) next to `limiting_db`.
+- Tests: `tools/program_limiter_test.py` (8 checks; new: the status says whether it is on).
 
 ## Next
 
