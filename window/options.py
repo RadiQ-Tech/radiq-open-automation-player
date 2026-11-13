@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QScrollArea, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
                              QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
                              QStackedWidget, QVBoxLayout, QWidget)
 
@@ -75,14 +75,21 @@ def group(title, *rows):
 
 
 def page(*blocks):
+    """The blocks one under the other; it scrolls when they don't fit."""
     widget = QWidget()
     layout = QVBoxLayout(widget)
-    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setContentsMargins(0, 0, 6, 0)
     layout.setSpacing(12)
     for block in blocks:
         layout.addWidget(block)
     layout.addStretch()
-    return widget
+    scroll = QScrollArea()
+    scroll.setWidget(widget)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+    return scroll
 
 
 class OptionsDialog(QDialog):
@@ -175,7 +182,7 @@ class OptionsDialog(QDialog):
             ("Sound", [
                 ("Output", "The sound card the station plays on, its delay and the crossfade.", "volume",
                  self.build_output()),
-                ("Files", "What the engine does to every file it plays: silence trimming and loudness.", "music",
+                ("Files", "What the engine does to every file it plays: silence trimming, loudness and mix points.", "music",
                  self.build_files()),
             ]),
         ]
@@ -265,6 +272,12 @@ class OptionsDialog(QDialog):
         self.target.setDecimals(1)
         self.target.setSuffix(" LUFS")
         self.limiter = QCheckBox("Limiter: nothing louder than -1 dBFS")
+        self.auto_mix = QCheckBox("Start the next song where a song's fade-out begins")
+        self.auto_mix_db = QComboBox()
+        for db in (9, 12, 15, 18, 24):
+            self.auto_mix_db.addItem(f"{db} dB under the song's loudness", float(db))
+        self.auto_mix.toggled.connect(self.auto_mix_db.setEnabled)
+        self.auto_mix_db.setMaximumWidth(260)
         self.trim.toggled.connect(self.trim_level.setEnabled)
         self.normalize.toggled.connect(self.target.setEnabled)
         self.trim_level.setMaximumWidth(160)
@@ -275,7 +288,10 @@ class OptionsDialog(QDialog):
             group("Loudness", self.normalize, ("Target", self.target), self.limiter,
                   hint("Each file is measured once (EBU R128). -16 LUFS suits most stations; a file is turned "
                        "up by at most 10 dB. The limiter turns down the loudest moments smoothly, so quiet "
-                       "songs can be turned up further and loud MP3s don't distort.")))
+                       "songs can be turned up further and loud MP3s don't distort.")),
+            group("Mix points", self.auto_mix, ("Fade-out from", self.auto_mix_db),
+                  hint("For songs in the music folders without a mix point of their own (Cue points… in the "
+                       "Queue and Library). 15 dB suits most music; a lower number starts the next song sooner.")))
 
     # --- loading ---
 
@@ -287,7 +303,7 @@ class OptionsDialog(QDialog):
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
         for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.trim_level,
-                       self.normalize, self.target, self.limiter):
+                       self.normalize, self.target, self.limiter, self.auto_mix, self.auto_mix_db):
             widget.setEnabled(False)
 
     def engine_loaded(self, settings, error):
@@ -295,7 +311,7 @@ class OptionsDialog(QDialog):
             self.note.setText(f"⚠ The engine's settings couldn't be read: {error or 'no answer'}")
             return
         self.engine = settings
-        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter):
+        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.auto_mix):
             widget.setEnabled(True)
         self.resume.setChecked(bool(settings.get("resume_on_start")))
         self.delay.setValue(int(round(settings.get("output_delay_ms") or 0)))
@@ -307,6 +323,10 @@ class OptionsDialog(QDialog):
         self.target.setValue(float(settings.get("loudness_target") or -16))
         self.target.setEnabled(self.normalize.isChecked())
         self.limiter.setChecked(settings.get("limiter", True) is not False)
+        self.auto_mix.setChecked(settings.get("auto_mix", True) is not False)
+        db = float(settings.get("auto_mix_db") or 15)
+        self.auto_mix_db.setCurrentIndex(min(range(self.auto_mix_db.count()), key=lambda i: abs(self.auto_mix_db.itemData(i) - db)))
+        self.auto_mix_db.setEnabled(self.auto_mix.isChecked())
         self.show_restart(settings.get("restart_needed"))
         self.fill_devices()
 
@@ -370,7 +390,8 @@ class OptionsDialog(QDialog):
                     "output_delay_ms": self.delay.value(), "crossfade_seconds": self.crossfade.value(),
                     "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
                     "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),
-                    "limiter": self.limiter.isChecked()}
+                    "limiter": self.limiter.isChecked(), "auto_mix": self.auto_mix.isChecked(),
+                    "auto_mix_db": self.auto_mix_db.currentData()}
             self.window.api.call("POST", "/settings", body, after)
         else:
             after({}, None)

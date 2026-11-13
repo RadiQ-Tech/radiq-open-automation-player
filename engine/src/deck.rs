@@ -36,11 +36,27 @@ pub fn title_of(path: &str) -> String {
     Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
 }
 
+/// How a file is played.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Open {
+    /// Silence trimming: the silence at the start is dropped and the deck ends at its last sound
+    /// louder than this (a level, 0-1).
+    pub silence: Option<f32>,
+    /// The loudness correction (linear; 0 is taken as 1).
+    pub gain: f32,
+    /// No sample above -1 dBFS (crate::limiter).
+    pub limit: bool,
+    /// Cue points (seconds in the file): it starts at `cue_in` and ends at `cue_out`.
+    pub cue_in: f64,
+    pub cue_out: Option<f64>,
+}
+
+/// Fade in after a cue in and out before a cue out (a cut in the middle of the music clicks).
+const CUE_RAMP_SECONDS: f64 = 0.005;
+
 /// Starts decoding `path` for an engine running at `out_rate`. Returns the deck and the ring the
-/// mixer reads, once the file has opened (or why it couldn't). With `silence` (a level, 0-1), the
-/// silence at the start is dropped and the deck ends at its last sound louder than that. `gain`
-/// (linear) is the loudness correction; with `limit` no sample goes above -1 dBFS (crate::limiter).
-pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>, gain: f32, limit: bool) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
+/// mixer reads, once the file has opened (or why it couldn't).
+pub fn open(id: u64, path: &str, out_rate: u32, how: Open) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
     let shared = Arc::new(DeckShared::new(id, path, &title_of(path)));
     let (producer, consumer) = rtrb::RingBuffer::<f32>::new((out_rate * RING_SECONDS) as usize * CHANNELS);
     let (opened_tx, opened_rx) = mpsc::channel::<Result<FileInfo, String>>();
@@ -49,14 +65,18 @@ pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>, gain: f32,
     std::thread::Builder::new()
         .name(format!("radiq-deck-{id}"))
         .spawn(move || {
-            decode(&file, out_rate, silence, gain, limit, &deck, producer, opened_tx);
+            decode(&file, out_rate, how, &deck, producer, opened_tx);
             deck.done.store(true, Ordering::Release);
         })
         .map_err(|e| e.to_string())?;
     match opened_rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Ok(info)) => {
             if let Some(frames) = info.frames {
-                let hint = frames as f64 * out_rate as f64 / info.rate.max(1) as f64;
+                let mut seconds = frames as f64 / info.rate.max(1) as f64;
+                if let Some(out) = how.cue_out {
+                    seconds = seconds.min(out);
+                }
+                let hint = (seconds - how.cue_in).max(0.0) * out_rate as f64;
                 shared.length_hint.store(hint.round() as u64, Ordering::Release);
             }
             Ok((shared, consumer))
@@ -130,9 +150,7 @@ fn open_format(path: &str) -> Result<Box<dyn symphonia::core::formats::FormatRea
 fn decode(
     path: &str,
     out_rate: u32,
-    silence: Option<f32>,
-    gain: f32,
-    limit: bool,
+    how: Open,
     deck: &DeckShared,
     mut ring: rtrb::Producer<f32>,
     opened: mpsc::Sender<Result<FileInfo, String>>,
@@ -160,11 +178,15 @@ fn decode(
     let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
     let _ = opened.send(Ok(FileInfo { rate: in_rate, channels, frames }));
 
-    let mut out = Pusher::new(in_rate, out_rate, silence);
-    out.gain = gain;
-    if limit {
+    let mut out = Pusher::new(in_rate, out_rate, how.silence);
+    out.gain = if how.gain > 0.0 { how.gain } else { 1.0 };
+    if how.limit {
         out.limiter = Some(crate::limiter::Limiter::new(out_rate));
     }
+    let at = |seconds: f64| (seconds.max(0.0) * out_rate as f64).round() as u64;
+    out.cue_in = at(how.cue_in);
+    out.cue_out = how.cue_out.map(at).filter(|end| *end > at(how.cue_in));
+    out.ramp = at(CUE_RAMP_SECONDS).max(1);
     let mut samples: Vec<f32> = Vec::new();
     loop {
         if deck.stop.load(Ordering::Acquire) {
@@ -188,6 +210,9 @@ fn decode(
                 to_stereo(&samples, c, &mut out.pending);
                 if !out.flush(&mut ring, deck, false) {
                     return;
+                }
+                if out.reached_out {
+                    break; // the cue out: the rest isn't played
                 }
             }
             Err(SymError::DecodeError(_)) => continue, // a damaged frame: skip it
@@ -223,7 +248,20 @@ fn to_stereo(samples: &[f32], c: usize, out: &mut Vec<f32>) {
 
 /// A file's integrated loudness (EBU R128, LUFS; None if silent) and its loudest sample (0-1), as it
 /// plays (stereo). Decodes the whole file.
-pub fn measure(path: &str) -> Result<(Option<f64>, f64), String> {
+/// How far under its loudness a song's ending must fall to be taken as its fade-out (dB): the
+/// automatic mix point is measured at each, and the setting picks one.
+pub const FADE_DB: [f64; 5] = [9.0, 12.0, 15.0, 18.0, 24.0];
+
+/// A file's measure: integrated loudness (None for silence), sample peak (0-1), and for each of
+/// `FADE_DB` the last moment (seconds in the file) its momentary loudness was within that of the
+/// integrated loudness: where its fade-out has begun.
+pub struct Measure {
+    pub lufs: Option<f64>,
+    pub peak: f64,
+    pub fades: Vec<Option<f64>>,
+}
+
+pub fn measure(path: &str) -> Result<Measure, String> {
     use ebur128::{EbuR128, Mode};
     let mut format = open_format(path)?;
     let (track_id, params) = {
@@ -235,9 +273,13 @@ pub fn measure(path: &str) -> Result<(Option<f64>, f64), String> {
         .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .map_err(|e| format!("{path}: {e}"))?;
     let rate = params.sample_rate.unwrap_or(44100);
-    let mut meter = EbuR128::new(CHANNELS as u32, rate, Mode::I | Mode::SAMPLE_PEAK).map_err(|e| format!("{path}: {e:?}"))?;
+    let mut meter = EbuR128::new(CHANNELS as u32, rate, Mode::I | Mode::M | Mode::SAMPLE_PEAK).map_err(|e| format!("{path}: {e:?}"))?;
     let mut samples: Vec<f32> = Vec::new();
     let mut stereo: Vec<f32> = Vec::new();
+    // the momentary loudness (400 ms) every 100 ms: (the window's middle in seconds, LUFS)
+    let step = (rate / 10).max(1) as usize;
+    let mut fed: usize = 0;
+    let mut momentary: Vec<(f64, f64)> = Vec::new();
     loop {
         let packet = match format.next_packet() {
             Ok(Some(packet)) => packet,
@@ -253,7 +295,18 @@ pub fn measure(path: &str) -> Result<(Option<f64>, f64), String> {
                 buf.copy_to_slice_interleaved(&mut samples);
                 stereo.clear();
                 to_stereo(&samples, c, &mut stereo);
-                let _ = meter.add_frames_f32(&stereo);
+                let mut rest = &stereo[..];
+                while !rest.is_empty() {
+                    let take = (step - fed % step).min(rest.len() / CHANNELS).max(1);
+                    let _ = meter.add_frames_f32(&rest[..take * CHANNELS]);
+                    rest = &rest[take * CHANNELS..];
+                    fed += take;
+                    if fed % step == 0 {
+                        if let Ok(m) = meter.loudness_momentary() {
+                            momentary.push((fed as f64 / rate as f64 - 0.2, m));
+                        }
+                    }
+                }
             }
             Err(SymError::DecodeError(_)) => continue,
             Err(_) => break,
@@ -261,7 +314,14 @@ pub fn measure(path: &str) -> Result<(Option<f64>, f64), String> {
     }
     let lufs = meter.loudness_global().ok().filter(|l| l.is_finite());
     let peak = (0..CHANNELS as u32).filter_map(|ch| meter.sample_peak(ch).ok()).fold(0.0, f64::max);
-    Ok((lufs, peak))
+    let fades = FADE_DB
+        .iter()
+        .map(|db| {
+            let floor = lufs? - db;
+            momentary.iter().rev().find(|(_, m)| m.is_finite() && *m >= floor).map(|(t, _)| (t.max(0.0) * 100.0).round() / 100.0)
+        })
+        .collect();
+    Ok(Measure { lufs, peak, fades })
 }
 
 /// Converts the decoded stereo to the engine's rate and pushes it into the ring, waiting for room.
@@ -286,6 +346,15 @@ struct Pusher {
     /// ...then the limiter, when it is on.
     limiter: Option<crate::limiter::Limiter>,
     limited: Vec<f32>,
+    /// Cue points (frames in the file at the engine's rate), the ramp at them, where in the file
+    /// `emit` is, and whether it has passed the cue out.
+    cue_in: u64,
+    cue_out: Option<u64>,
+    ramp: u64,
+    pos: u64,
+    reached_out: bool,
+    /// Frames that reached the silence trimming (from the cue in on).
+    trimmed_in: u64,
 }
 
 impl Pusher {
@@ -300,17 +369,51 @@ impl Pusher {
             Some(r) => (vec![0.0; r.output_frames_max() * CHANNELS], r.output_delay()),
             None => (Vec::new(), 0),
         };
-        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0, gain: 1.0, limiter: None, limited: Vec::new() }
+        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0, gain: 1.0, limiter: None, limited: Vec::new(), cue_in: 0, cue_out: None, ramp: 1, pos: 0, reached_out: false, trimmed_in: 0 }
     }
 
-    /// Pushes stereo frames at the engine's rate, dropping the silence at the start and noting the
-    /// last audible frame. False when the deck was stopped.
-    /// The loudness gain and the limiter, then `trim`.
+    /// Pushes stereo frames at the engine's rate (in step with the file): the cue points, the
+    /// loudness gain and the limiter, then `trim`. False when the deck was stopped.
     fn emit(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, data: &[f32]) -> bool {
+        let frames = (data.len() / CHANNELS) as u64;
+        let from = self.pos;
+        self.pos += frames;
+        // only what lies between the cue points
+        let lo = self.cue_in.saturating_sub(from).min(frames);
+        let hi = self.cue_out.map_or(frames, |end| end.saturating_sub(from).min(frames));
+        if self.cue_out.is_some_and(|end| self.pos >= end) {
+            self.reached_out = true;
+        }
+        if hi <= lo {
+            return true;
+        }
+        let data = &data[lo as usize * CHANNELS..hi as usize * CHANNELS];
+        let (cue_in, cue_out, ramp) = (self.cue_in, self.cue_out, self.ramp);
+        let ramped = |p: u64| {
+            let mut g = 1.0f32;
+            if cue_in > 0 && p < cue_in + ramp {
+                g = (p - cue_in + 1) as f32 / ramp as f32;
+            }
+            if let Some(end) = cue_out {
+                if p + ramp > end {
+                    g = g.min((end - p) as f32 / ramp as f32);
+                }
+            }
+            g
+        };
+        let first = from + lo;
+        let touched = (cue_in > 0 && first < cue_in + ramp) || cue_out.is_some_and(|end| from + hi + ramp > end);
         let scaled: Vec<f32>;
-        let data = if self.gain != 1.0 {
+        let data = if self.gain != 1.0 || touched {
             let gain = self.gain;
-            scaled = data.iter().map(|s| s * gain).collect();
+            scaled = data
+                .chunks_exact(CHANNELS)
+                .enumerate()
+                .flat_map(|(k, f)| {
+                    let g = gain * if touched { ramped(first + k as u64) } else { 1.0 };
+                    [f[0] * g, f[1] * g]
+                })
+                .collect();
             &scaled[..]
         } else {
             data
@@ -338,13 +441,21 @@ impl Pusher {
 
     /// Silence trimming, then into the ring.
     fn trim(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, data: &[f32]) -> bool {
-        let Some(level) = self.silence else { return push(ring, deck, data) };
+        let came = self.trimmed_in;
+        self.trimmed_in += (data.len() / CHANNELS) as u64;
+        let Some(level) = self.silence else {
+            if came == 0 && !data.is_empty() {
+                deck.first_frame.store(self.cue_in, Ordering::Release);
+            }
+            return push(ring, deck, data);
+        };
         let loud = |frame: &[f32]| frame[0].abs() > level || frame[1].abs() > level;
         let mut data = data;
         if self.leading {
             match data.chunks_exact(CHANNELS).position(|f| loud(f)) {
                 Some(first) => {
                     self.leading = false;
+                    deck.first_frame.store(self.cue_in + came + first as u64, Ordering::Release);
                     data = &data[first * CHANNELS..];
                 }
                 None => return true,

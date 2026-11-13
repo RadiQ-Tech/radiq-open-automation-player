@@ -16,6 +16,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from PyQt6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
@@ -33,7 +34,7 @@ import help_windows  # noqa: E402
 import options  # noqa: E402
 from splash import Splash  # noqa: E402
 
-APP_VERSION = "0.11.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
+APP_VERSION = "0.12.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
 AUDIO_FILTER = "Audio and playlists (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.mp4 *.aiff *.aif *.m3u *.m3u8 *.pls);;All files (*)"
@@ -80,7 +81,7 @@ BUTTON_ICONS = {
     "Rename…": "edit", "Delete": "trash", "↑": "up", "↓": "down", "Set for the selected hours": "check",
     "Save": "save", "Add to queue": "plus", "Play next": "play-next", "Music folders…": "folder", "Rescan": "refresh",
     "New event…": "plus", "Run now": "play", "Put after": "play-next", "Close": "clear", "Remove folder": "trash",
-    "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop",
+    "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop", "Cue points…": "sliders",
 }
 
 
@@ -392,6 +393,120 @@ class VoiceTrackDialog(QDialog):
             self.api.call("POST", "/voicetracks/stop", {})
         self.poll.stop()
         super().closeEvent(event)
+
+
+def seconds_text(seconds):
+    """1:02.50 for 62.5 seconds."""
+    minutes, rest = divmod(max(0.0, seconds), 60)
+    return f"{int(minutes)}:{rest:05.2f}"
+
+
+class CueDialog(QDialog):
+    """A file's cue points: where it starts (cue in), where the next song starts over it (mix) and where
+    it ends (cue out), in seconds in the file."""
+
+    POINTS = (("cue_in", "Cue in", "It starts here (what comes before isn't played)."),
+              ("mix", "Mix", "The next song starts here, and this one fades out over the crossfade."),
+              ("cue_out", "Cue out", "It ends here."))
+
+    def __init__(self, window, file):
+        super().__init__(window)
+        self.window = window
+        self.file = file
+        self.setWindowTitle("Cue points")
+        self.resize(560, 360)
+        layout = QVBoxLayout(self)
+        name = QLabel(Path(file).name)
+        name.setObjectName("section")
+        name.setToolTip(file)
+        layout.addWidget(name)
+        self.about = QLabel("Reading the file…")
+        self.about.setWordWrap(True)
+        self.about.setObjectName("hint")
+        layout.addWidget(self.about)
+        form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        self.fields = {}
+        for key, label, tip in self.POINTS:
+            row = QHBoxLayout()
+            use = QCheckBox()
+            use.setToolTip(tip)
+            box = QDoubleSpinBox()
+            box.setDecimals(2)
+            box.setSingleStep(0.1)
+            box.setSuffix(" s")
+            box.setRange(0, 24 * 3600)
+            box.setMaximumWidth(140)
+            box.setEnabled(False)
+            box.setToolTip(tip)
+            shown = QLabel("")
+            shown.setObjectName("hint")
+            use.toggled.connect(box.setEnabled)
+            box.valueChanged.connect(lambda value, shown=shown: shown.setText(seconds_text(value)))
+            row.addWidget(use)
+            row.addWidget(box)
+            row.addWidget(shown)
+            row.addStretch()
+            form.addRow(label, row)
+            self.fields[key] = (use, box, shown)
+        layout.addLayout(form)
+        hint = QLabel("Cue in and cue out are cut with a 5 ms fade, so nothing clicks. Without a mix point set here, "
+                      "a song in the music folders gets one where its fade-out begins (Options › Files).")
+        hint.setWordWrap(True)
+        hint.setObjectName("hint")
+        layout.addWidget(hint)
+        layout.addStretch()
+        buttons = QHBoxLayout()
+        clear = make_button("Clear", self.clear)
+        clear.setAutoDefault(False)
+        buttons.addWidget(clear)
+        buttons.addStretch()
+        self.save_button = make_button("Save", self.save, "primary")
+        self.save_button.setEnabled(False)
+        self.save_button.setDefault(True)
+        buttons.addWidget(self.save_button)
+        buttons.addWidget(make_button("Close", self.reject))
+        layout.addLayout(buttons)
+        self.window.api.call("GET", "/cues?file=" + quote(file), done=self.loaded)
+
+    def loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.about.setText(f"⚠ The cue points couldn't be read: {error or 'no answer'}")
+            return
+        length = answer.get("length")
+        for key, _, _ in self.POINTS:
+            use, box, shown = self.fields[key]
+            if length:
+                box.setMaximum(length)
+            value = answer.get(key)
+            box.setValue(value if value is not None else (length or 0) if key == "cue_out" else 0)
+            shown.setText(seconds_text(box.value()))
+            use.setChecked(value is not None)
+        parts = [f"Length {seconds_text(length)}." if length else "Length not known until it plays."]
+        if answer.get("auto_mix"):
+            parts.append(f"It mixes at {seconds_text(answer['plays_with_mix'])}, where its fade-out begins (automatic).")
+        elif answer.get("mix") is None and answer.get("fade_at") is not None and not answer.get("in_library"):
+            parts.append("Not in the music folders: no automatic mix point.")
+        self.about.setText(" ".join(parts))
+        self.save_button.setEnabled(True)
+
+    def clear(self):
+        for use, _, _ in self.fields.values():
+            use.setChecked(False)
+
+    def save(self):
+        body = {"file": self.file}
+        for key, (use, box, _) in self.fields.items():
+            body[key] = round(box.value(), 3) if use.isChecked() else None
+
+        def done(answer, error):
+            if error:
+                QMessageBox.warning(self, "Cue points", error)
+                return
+            self.window.footer.setText(f"Cue points of {Path(self.file).name} saved")
+            self.accept()
+
+        self.window.api.call("POST", "/cues", body, done)
 
 
 class StreamDialog(QDialog):
@@ -977,6 +1092,7 @@ class StudioWindow(QMainWindow):
         row.addWidget(button)
         row.addWidget(make_button("Remove", self.remove_queued))
         row.addWidget(make_button("Clear", self.clear_queue))
+        row.addWidget(make_button("Cue points…", self.cue_queued))
         row.addStretch()
         voice = QPushButton(" Voice tracks…")
         voice.setIcon(theme.icon("voice", theme.TEXT_SOFT))
@@ -1023,7 +1139,7 @@ class StudioWindow(QMainWindow):
         layout.addWidget(self.library_table)
         row = QHBoxLayout()
         for text, slot in (("Add to queue", lambda: self.queue_from_library(False)), ("Play next", lambda: self.queue_from_library(True)),
-                           ("Music folders…", self.edit_folders), ("Rescan", self.rescan_library)):
+                           ("Cue points…", self.cue_library), ("Music folders…", self.edit_folders), ("Rescan", self.rescan_library)):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
@@ -1526,6 +1642,25 @@ class StudioWindow(QMainWindow):
 
     def rescan_library(self):
         self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
+
+    def cue_points(self, file):
+        if file:
+            CueDialog(self, file).exec()
+
+    def cue_queued(self):
+        rows = sorted({index.row() for index in self.queue_list.selectedIndexes()})
+        item = self.queue_list.item(rows[0], 1) if rows else None
+        if item is None:
+            self.footer.setText("Select a song in the queue first")
+            return
+        self.cue_points(item.toolTip())
+
+    def cue_library(self):
+        files = self.selected_library_files()
+        if not files:
+            self.footer.setText("Select a song in the library first")
+            return
+        self.cue_points(files[0])
 
     def voice_tracks(self):
         dialog = VoiceTrackDialog(self)

@@ -62,8 +62,7 @@ air, or with headphones, before a station uses it.
   rescan). Queue and play log titles from the tags.
 - Silence at the start and end of every file is trimmed while it is decoded (no analysis beforehand),
   for music and RadiQ's ads alike.
-- Not done: manual cue in/out points per song, and a mix point earlier than the end (start the next
-  song during a long fade-out); these fit with the music scheduling step.
+- Not done then: manual cue in/out points per song, and a mix point earlier than the end (done in 0.12.0).
 
 ## Loudness (0.4.0, 2026-11-11)
 
@@ -171,6 +170,22 @@ air, or with headphones, before a station uses it.
   past its peak; its clicks held at -1 dBFS on the level meter). 38 e2e checks.
 - Not done: a limiter on the whole program (the sum of a crossfade, jingles and the mic can still go
   above -1 dBFS; the output is clipped at full scale), multiband processing.
+
+## Cue and mix points (0.12.0, 2026-11-13)
+
+- Per file, set by hand: cue in, mix (the next song starts there, this one fades out over the
+  crossfade) and cue out, in `cues.json`; `/api/cues`; *Cue points…* in the Queue and Library tabs.
+  Cut in the decoder with a 5 ms fade; lengths and starts stay exact to the frame.
+- Automatic mix point for songs in the music folders: where the fade-out begins (15 dB under the song's
+  loudness by default; Options › Files › Mix points), measured with the loudness. On the development
+  PC's 34 Rhumba songs the next song starts a median 5.8 s earlier; a few with long quiet tails (more than
+  24 dB under the song) 15-60 s earlier. Files outside the music folders (RadiQ's ads) never get one.
+- Options pages scroll when they don't fit.
+- Tests: `cargo test` (the points' checks) and `tools/cue_test.py` (16 checks: refused points, cue in
+  and out to the millisecond, a mix point by hand, one inside the crossfade passed over, the automatic
+  one found and used, trimmed silence allowed for, none outside the library or when off).
+- Not done: a waveform to set the points by eye and listening around them, mix points that depend on
+  the next song (its intro), cue points from other players' files (RadioBOSS, mAirList tags).
 
 ## Next
 

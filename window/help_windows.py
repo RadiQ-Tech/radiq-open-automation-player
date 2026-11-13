@@ -46,7 +46,10 @@ box sets how much songs overlap (0 = gapless). The volume is this PC's output on
 <i>Play next…</i> (Ctrl+Shift+O) puts files first. Playlists (.m3u, .m3u8, .pls) are opened into their
 songs. Select rows and press Delete to remove them.</p>
 <p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness, with a
-limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>).</p>"""),
+limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>).</p>
+<p><b>Cue points…</b> sets where the selected song starts (cue in), where the next song starts over it
+(mix) and where it ends (cue out). A song in the music folders without a mix point of its own mixes where
+its fade-out begins.</p>"""),
     ("library", "Library", """
 <p>The Library tab lists every audio file in the music folders and their subfolders, with the tags. Type
 words in the search to find songs by artist, title, album or folder; then <i>Add to queue</i> or
@@ -319,6 +322,9 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.12.0", "2026-11-13", ["Cue and mix points: set where a song starts, where the next one starts over it, and where "
+                              "it ends (Cue points… in the Queue and Library).",
+                              "Songs in the music folders mix where their fade-out begins (Options › Files)."]),
     ("0.11.0", "2026-11-13", ["A limiter: nothing louder than -1 dBFS, so quiet songs can be turned up further and "
                               "loud MP3s don't distort (Options › Files).",
                               "Streaming keeps up when the PC is busy; events stay on time while it corrects its clock.",

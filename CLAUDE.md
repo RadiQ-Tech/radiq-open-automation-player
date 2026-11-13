@@ -60,6 +60,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   put after the song on air, overlaps to the millisecond: 13 checks.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9381:
   login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password: 12 checks.
+- `python tools/cue_test.py` - cue and mix points (port 9384): refused points, cue in/out to the ms,
+  a mix point by hand, the automatic one at a library song's fade-out: 16 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -81,6 +83,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   the gain is fixed when a deck opens and applied in `Pusher::emit` (the decoder thread, not the mixer).
   The limiter (`limiter.rs`) follows it there: it holds frames back inside but puts out as many as
   go in, in step (`finish` at the file's end), so lengths and starts stay exact.
+- Cue points (`cues.rs`, `cues.json`): cue in/out are cut in `Pusher::emit` (file positions at the
+  engine's rate); `DeckShared::first_frame` is where in the file the deck began (cue in + trimmed
+  silence), so `Engine::advance` turns a mix point into an engine frame. The automatic mix point is
+  `loudness::Entry::fades` (measured in `deck::measure`), for library songs only.
 - Wall clock vs frames: `Engine::frame_of`/`time_of` allow for the wall clock's measured rate
   (`WallRate`, sampled each tick), so events stay on time while the system slews its clock.
 - Music scheduling (`music.rs` the rules, `Engine::fill` in player.rs): each tick while playing, the

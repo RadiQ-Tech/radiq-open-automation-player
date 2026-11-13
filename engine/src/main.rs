@@ -15,6 +15,7 @@
 mod api;
 mod audio;
 mod config;
+mod cues;
 mod deck;
 mod library;
 mod limiter;

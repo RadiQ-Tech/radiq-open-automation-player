@@ -53,6 +53,12 @@ pub struct Config {
     /// further and loud MP3s don't clip.
     #[serde(default = "yes")]
     pub limiter: bool,
+    /// A library song's mix point, when none is set by hand, is where its fade-out begins: the next
+    /// song starts there instead of after a long fade (`auto_mix_db` under the song's loudness).
+    #[serde(default = "yes")]
+    pub auto_mix: bool,
+    #[serde(default = "default_auto_mix_db")]
+    pub auto_mix_db: f64,
     /// The loudness files are brought to, in LUFS.
     #[serde(default = "default_loudness_target")]
     pub loudness_target: f64,
@@ -155,6 +161,10 @@ impl SilenceAlert {
     }
 }
 
+fn default_auto_mix_db() -> f64 {
+    15.0
+}
+
 fn default_loudness_target() -> f64 {
     -16.0
 }
@@ -169,7 +179,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default() }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default() }
     }
 }
 
