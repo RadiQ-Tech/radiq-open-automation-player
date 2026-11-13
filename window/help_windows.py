@@ -322,6 +322,7 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.15.0", "2026-11-13", ["A limiter on the whole program: a crossfade, jingles and the mic together never go above -1 dBFS."]),
     ("0.14.0", "2026-11-13", ["The queue shows when each song is expected to start.",
                               "Changing the queue near an event: the picked songs after it are picked again to be on time."]),
     ("0.13.0", "2026-11-13", ["Timing: the music reaches RadiQ's events (and, if asked, the top of the hour) on time, "

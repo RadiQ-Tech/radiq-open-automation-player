@@ -374,6 +374,8 @@ impl Engine {
         let volume = engine.config.lock().unwrap().volume;
         engine.send(&mut engine.lock(), Cmd::Master(volume as f32 / 100.0));
         engine.send(&mut engine.lock(), Cmd::Duck(duck));
+        let limit = engine.config.lock().unwrap().limiter;
+        engine.send(&mut engine.lock(), Cmd::Limit(limit));
         engine.clock.set_silence_db(engine.config.lock().unwrap().silence_alert.threshold_db);
         // events whose time is already past when the engine starts don't run late
         {
@@ -1382,6 +1384,7 @@ impl Engine {
             "output_lost": self.output_lost.load(Ordering::Acquire),
             "sample_rate": self.clock.rate,
             "underruns": self.clock.underruns.load(Ordering::Relaxed),
+            "limiting_db": self.clock.limiting_db(),
             "time": Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
             "now_playing": now,
             "next": next,
@@ -2214,6 +2217,9 @@ impl Engine {
                 c.auto_mix_db = v;
             }
             c.save(&self.data_dir);
+        }
+        if let Some(on) = limiter {
+            self.send(&mut self.lock(), Cmd::Limit(on));
         }
         self.log("settings changed");
         Ok(self.settings())

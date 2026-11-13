@@ -87,6 +87,9 @@ jobs:
       - name: Timing the music to events
         if: success() || failure()
         run: python tools/timing_test.py
+      - name: Program limiter
+        if: success() || failure()
+        run: python tools/program_limiter_test.py
 
       - name: The window opens
         if: success() || failure()
