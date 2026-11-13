@@ -323,15 +323,16 @@ fn send(config: &StreamConfig, rate: u32, mut socket: TcpStream, ring: &mut rtrb
         Ok(e) => e,
         Err(e) => return format!("the MP3 encoder: {e}"),
     };
-    let block = rate as usize / 50 * CHANNELS; // 20 ms
-    let mut pcm: Vec<i16> = Vec::with_capacity(block * 4);
-    let mut mp3: Vec<u8> = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(block * 4));
+    // all that is waiting (up to 1 s), so a late wake-up (macOS stretches sleeps to save power) catches up
+    let most = rate as usize * CHANNELS;
+    let mut pcm: Vec<i16> = Vec::with_capacity(most);
+    let mut mp3: Vec<u8> = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(most));
     let mut starved_since: Option<Instant> = None;
     let mut last_sound = Instant::now();
     while !shared.stop.load(Ordering::Acquire) {
         std::thread::sleep(Duration::from_millis(20));
         pcm.clear();
-        while pcm.len() < block * 4 {
+        while pcm.len() < most {
             match ring.pop() {
                 Ok(s) => pcm.push((s.clamp(-1.0, 1.0) * 32767.0) as i16),
                 Err(_) => break,
