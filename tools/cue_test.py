@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e2e_test import EXE, check, tone, when  # noqa: E402
+from e2e_test import EXE, check, clocks, tone, when  # noqa: E402
 
 PORT = 9384
 API = f"http://127.0.0.1:{PORT}/api"
@@ -56,21 +56,26 @@ def cues(path):
 
 
 def gap(first, second, wait):
-    """Plays `first` then `second` from a stopped engine: seconds between their starts in the play log."""
+    """Plays `first` then `second` from a stopped engine: seconds between their starts in the play log,
+    on the sound card's (steady) clock: the wall clock's measured rate is taken out (CI's Macs sometimes
+    run the wall clock ~0.05% fast while correcting it)."""
     call("POST", "/stop")
     call("POST", "/queue/clear", {})
     time.sleep(0.3)
     since = datetime.now() - timedelta(seconds=0.2)
     call("POST", "/queue", {"files": [str(first), str(second)]})
     call("POST", "/play")
+    rate_from = clocks()
     time.sleep(wait)
+    rate_to = clocks()
+    wall_rate = (rate_to[1] - rate_from[1]) / (rate_to[0] - rate_from[0])
     plays = [p for p in call("GET", "/played?limit=10")[1] if when(p["start_time"]) >= since]
     a = next((p for p in plays if Path(p["file"]) == Path(first)), None)
     b = next((p for p in plays if Path(p["file"]) == Path(second)), None)
     call("POST", "/stop")
     if not (a and b):
         return None
-    return (when(b["start_time"]) - when(a["start_time"])).total_seconds()
+    return (when(b["start_time"]) - when(a["start_time"])).total_seconds() / wall_rate
 
 
 def shown(value):
