@@ -81,8 +81,7 @@ air, or with headphones, before a station uses it.
   rules, on/off.
 - Window fix: a network reply's callback could be freed by Python's garbage collector before Qt
   called it (a crash); the window now holds them until they are done.
-- Not done: timing the hour (filling exactly to the top of the hour or to RadiQ's next event),
-  per-song rules (no-repeat for jingles/ads, rotation weights), tempo/mood rules.
+- Not done then: timing the hour (done in 0.13.0), per-song rules (no-repeat for jingles/ads, rotation weights), tempo/mood rules.
 
 ## Jingle buttons (0.6.0, 2026-11-11)
 
@@ -186,6 +185,22 @@ air, or with headphones, before a station uses it.
   one found and used, trimmed silence allowed for, none outside the library or when off).
 - Not done: a waveform to set the points by eye and listening around them, mix points that depend on
   the next song (its intro), cue points from other players' files (RadioBOSS, mAirList tags).
+
+## Timing the hour (0.13.0, 2026-11-13)
+
+- Near RadiQ's next event (hard or soft) and, if asked, the top of the hour, the music scheduler picks
+  the songs so the music gets there on time: the song (or two) of the clock's slots that end nearest,
+  then up to three fillers (a category, e.g. jingles) for the last seconds. A small overrun (10 s by
+  default) is allowed: a hard event fades it out on time. Music tab: *Time the music to RadiQ's events*,
+  *and to the top of every hour*, *Fillers*, *Run past it at most*.
+- The queue's timeline now counts each item until the next starts (mix point, cue out, crossfade) and
+  RadiQ's events with their length (hard ones cut, soft ones follow).
+- A soft event due within 1 s of the next item's start plays instead of it.
+- Tests: `cargo test` (the fitting, the timeline through events) and `tools/timing_test.py` (8 checks:
+  the music before a hard event ended 0.2-0.33 s past it with a filler, the event on the millisecond; a
+  soft event started at +0.00 s instead of after a whole song).
+- Not done: re-fitting when the queue is changed by hand near the target, showing the expected start of
+  each queued item in the window, stretching or squeezing a song (time-stretch).
 
 ## Next
 

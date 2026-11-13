@@ -84,6 +84,9 @@ jobs:
       - name: Cue and mix points
         if: success() || failure()
         run: python tools/cue_test.py
+      - name: Timing the music to events
+        if: success() || failure()
+        run: python tools/timing_test.py
 
       - name: The window opens
         if: success() || failure()

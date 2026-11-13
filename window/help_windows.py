@@ -322,6 +322,8 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.13.0", "2026-11-13", ["Timing: the music reaches RadiQ's events (and, if asked, the top of the hour) on time, "
+                              "with fillers for the last seconds (Music tab)."]),
     ("0.12.0", "2026-11-13", ["Cue and mix points: set where a song starts, where the next one starts over it, and where "
                               "it ends (Cue points… in the Queue and Library).",
                               "Songs in the music folders mix where their fade-out begins (Options › Files)."]),

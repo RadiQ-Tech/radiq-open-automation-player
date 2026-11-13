@@ -34,7 +34,7 @@ import help_windows  # noqa: E402
 import options  # noqa: E402
 from splash import Splash  # noqa: E402
 
-APP_VERSION = "0.12.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
+APP_VERSION = "0.13.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
 AUDIO_FILTER = "Audio and playlists (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.mp4 *.aiff *.aif *.m3u *.m3u8 *.pls);;All files (*)"
@@ -1264,6 +1264,32 @@ class StudioWindow(QMainWindow):
         save.clicked.connect(self.save_music)
         row.addWidget(save)
         layout.addLayout(row)
+        # timing: the songs before RadiQ's events (and the top of the hour) are picked to reach them on time
+        row = QHBoxLayout()
+        self.time_events = QCheckBox("Time the music to RadiQ's events")
+        self.time_events.setToolTip("Near an event, the songs are picked so the music reaches it on time "
+                                    "(a hard event doesn't cut a song in the middle; a soft one doesn't wait).")
+        row.addWidget(self.time_events)
+        self.time_hour = QCheckBox("and to the top of every hour")
+        self.time_hour.setToolTip("The hour's clock then starts at :00")
+        row.addWidget(self.time_hour)
+        form = QFormLayout()
+        self.timing_filler = QComboBox()
+        self.timing_filler.setMinimumWidth(170)
+        self.timing_filler.setToolTip("Short items (jingles, IDs) that fill the last seconds")
+        form.addRow("Fillers", self.timing_filler)
+        row.addLayout(form)
+        form = QFormLayout()
+        self.timing_overrun = QSpinBox()
+        self.timing_overrun.setMinimumWidth(90)
+        self.timing_overrun.setRange(0, 60)
+        self.timing_overrun.setSuffix(" s")
+        self.timing_overrun.setToolTip("How far the music may run past the event: a hard event fades it out there, "
+                                       "a soft one waits")
+        form.addRow("Run past it at most", self.timing_overrun)
+        row.addLayout(form)
+        row.addStretch()
+        layout.addLayout(row)
         self.music = {}
         return page
 
@@ -1830,6 +1856,11 @@ class StudioWindow(QMainWindow):
         self.song_gap.setValue(music.get("song_separation_minutes", 180))
         self.artist_gap.setValue(music.get("artist_separation_minutes", 30))
         self.keep_queued.setValue(music.get("keep_queued", 2))
+        timing = music.get("timing") or {}
+        self.time_events.setChecked(timing.get("to_events", True))
+        self.time_hour.setChecked(timing.get("to_hour", False))
+        self.timing_overrun.setValue(int(round(timing.get("max_overrun_seconds", 10))))
+        self.filler_name = timing.get("filler")
         self.cells = {(d, h): clock_at(music, d, h) for d in range(1, 8) for h in range(24)}
         self.default_name = music.get("default_clock")
         now = music.get("clock_now")
@@ -1862,6 +1893,10 @@ class StudioWindow(QMainWindow):
             if chosen in clocks:
                 combo.setCurrentText(chosen)
         self.default_clock.setCurrentText(self.default_name if self.default_name in clocks else "Any song of the library")
+        filler = getattr(self, "filler_name", None)
+        self.timing_filler.clear()
+        self.timing_filler.addItems(["(none)"] + names)
+        self.timing_filler.setCurrentText(filler if filler in names else "(none)")
         colors = ["#1f3b57", "#3b2f57", "#1f5745", "#57401f", "#571f3a", "#2f5719", "#19505a"] if theme.DARK else \
             ["#cfe3f7", "#e0d7f7", "#cdeee2", "#f4e3c6", "#f5d3e2", "#d9efc8", "#c8eaf0"]
         for (day, hour), name in self.cells.items():
@@ -1979,6 +2014,9 @@ class StudioWindow(QMainWindow):
             "song_separation_minutes": self.song_gap.value(),
             "artist_separation_minutes": self.artist_gap.value(),
             "keep_queued": self.keep_queued.value(),
+            "timing": {"to_events": self.time_events.isChecked(), "to_hour": self.time_hour.isChecked(),
+                       "filler": None if self.timing_filler.currentIndex() <= 0 else self.timing_filler.currentText(),
+                       "max_overrun_seconds": self.timing_overrun.value()},
         }
         self.api.call("POST", "/music", body, self.music_saved)
 
