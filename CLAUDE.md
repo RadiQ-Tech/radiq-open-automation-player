@@ -55,7 +55,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/input_test.py` - mic/line input (port 9387) with the built-in "test-tone" input:
-  talk-over dip, gain, dead air, errors, this PC's default input opened (not played): 14 checks.
+  talk-over dip, gain, dead air, errors, the compressor and noise gate, this PC's default input opened
+  (not played): 20 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
   put after the song on air, overlaps to the millisecond: 13 checks.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
@@ -117,7 +118,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Webhooks go through curl in a thread. Don't point a test's webhook at a real service.
 - Mic/line input (`input.rs`): a thread holds the cpal input stream; its callback resamples into a
   ring the mixer reads (`audio::Live`, swapped with `Cmd::Live`). Settings are atomics in
-  `LiveShared`. The engine never holds the input lock and the state lock at once.
+  `LiveShared`. The engine never holds the input lock and the state lock at once. The mic processing
+  (`micfx.rs`: noise gate, compressor) runs in that callback after the gain; the mixer still applies
+  the gain and the fade, so `Processor::process` returns the input times the processing only.
 - Voice tracks: the input callback also fills a recording ring while `LiveShared::recording`; a
   recorder thread writes the WAV. A queue item with `voice` plays as a `talk` voice (dips the music);
   `Engine::advance` starts it `overlap_before` before the song ends without fading the song.

@@ -20,6 +20,7 @@ mod deck;
 mod library;
 mod limiter;
 mod loudness;
+mod micfx;
 mod music;
 mod input;
 mod stream;

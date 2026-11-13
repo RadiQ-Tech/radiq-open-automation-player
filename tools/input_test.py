@@ -85,6 +85,32 @@ def main():
         status = call("GET", "/status")[1]
         results.append(check("the mic is heard at its level (-20 dBFS)", abs(max(status["level_db"]) + 20) < 0.5, max(status["level_db"])))
         results.append(check("talking on the mic isn't dead air", status["silence"]["alarm"] is False, status["silence"]))
+
+        # mic processing: the compressor (strong: -26 dBFS, 5:1, +10.4 dB make-up) and the noise gate
+        code, answer = call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12, "compressor": "huge"})
+        results.append(check("a compressor that doesn't exist is refused", code == 400, answer.get("error")))
+        code, answer = call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12, "gate_db": -5})
+        results.append(check("a gate threshold out of range is refused", code == 400, answer.get("error")))
+        call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12, "compressor": "strong"})
+        time.sleep(1.5)
+        status = call("GET", "/status")[1]
+        expected = -20 - 6 * (1 - 1 / 5) + 26 * (1 - 1 / 5) / 2  # 6 dB over: 4.8 dB off, 10.4 dB made up = -14.4
+        results.append(check("the compressor turns the voice down over its threshold and makes it up (-14.4 dBFS)",
+                             abs(max(status["level_db"]) - expected) < 0.7 and abs(status["mic"]["compressor_db"] + 4.8) < 0.5,
+                             f"{max(status['level_db'])} dBFS, compressor {status['mic']['compressor_db']} dB"))
+        call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12, "gate_db": -15})
+        time.sleep(2.5)
+        status = call("GET", "/status")[1]
+        results.append(check("the gate turns a voice under its threshold down 30 dB", max(status["level_db"]) < -45 and status["mic"]["gate_open"] is False,
+                             f"{max(status['level_db'])} dBFS, gate open {status['mic']['gate_open']}"))
+        call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12, "gate_db": -30})
+        time.sleep(1.0)
+        status = call("GET", "/status")[1]
+        results.append(check("...and lets one over it through untouched", abs(max(status["level_db"]) + 20) < 0.5 and status["mic"]["gate_open"] is True,
+                             f"{max(status['level_db'])} dBFS"))
+        info = call("GET", "/input")[1]
+        results.append(check("the processing is saved", info.get("gate_db") == -30 and info.get("compressor") == "off", {k: info.get(k) for k in ("gate_db", "compressor")}))
+        call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12})
         call("POST", "/input/open", {"value": False})
         time.sleep(4.0)
         status = call("GET", "/status")[1]
