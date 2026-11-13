@@ -2513,6 +2513,69 @@ impl Engine {
         self.plan_json(&st, hour)
     }
 
+    /// Makes the plans of `count` hours from `hour` (each from what is planned before it); an hour
+    /// with a plan is passed unless `replace`, one on air always. What was made or passed, by hour.
+    pub fn make_plans(&self, hour: NaiveDateTime, count: u32, replace: bool) -> ApiResult {
+        if !(1..=24).contains(&count) {
+            return Err(bad("hours is 1 to 24"));
+        }
+        let mut made = Vec::new();
+        for k in 0..count as i64 {
+            let at = hour + Duration::hours(k);
+            match self.make_plan(at, replace) {
+                Ok(plan) => made.push(json!({"hour": plans::hour_text(at), "made": true, "items": plan["items"].as_array().map(|i| i.len())})),
+                Err((code, why)) if code == 409 => made.push(json!({"hour": plans::hour_text(at), "made": false, "why": why})),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(json!({"hours": made}))
+    }
+
+    /// Another song in place of the song at `index` of `hour`'s plan: from the same category, by the
+    /// rules, with the rest of the plan (and what is around it) counted.
+    pub fn repick_plan(&self, hour: NaiveDateTime, index: usize) -> ApiResult {
+        let setup = self.music.lock().map(|s| s.clone()).map_err(|_| (500, "music settings unreadable".to_string()))?;
+        let now = Local::now().naive_local();
+        let mut st = self.lock();
+        let plan = st.plans.get(&hour).ok_or_else(|| (404, format!("there is no plan for {}", plans::hour_text(hour))))?;
+        if plan.taken > 0 {
+            return Err((409, "that hour's plan is on air".into()));
+        }
+        let item = plan.items.get(index).ok_or_else(|| bad(format!("the plan has no item {index}")))?.clone();
+        if item.voice.is_some() {
+            return Err(bad("that is a voice track, not a song"));
+        }
+        let items = plan.items.clone();
+        let events = self.upcoming_events(&st, hour, hour + Duration::hours(1));
+        let (starts, _) = self.plan_starts(hour, &items, &events);
+        let at = starts[index];
+        let mut picker = self.picker(&mut st, &setup, events, at, now, Some(hour));
+        // the plan's other songs, when they play; the tempo run up to it
+        let artist_of = |file: &str| self.library.track(file).and_then(|t| t.artist);
+        for (k, (other, start)) in items.iter().zip(&starts).enumerate() {
+            if k != index && other.voice.is_none() {
+                picker.recent.push(Recent { key: library::key(&other.file), artist: artist_of(&other.file), at: *start });
+            }
+        }
+        picker.tempos.extend(items[..index].iter().filter(|i| i.voice.is_none()).map(|i| self.songs.get(&i.file).tempo));
+        let category = item.category.as_deref().and_then(|name| setup.category(name));
+        let tracks: Vec<library::Track> = self
+            .library
+            .tracks_under(category.map(|c| c.folders.as_slice()).unwrap_or(&[]))
+            .into_iter()
+            .filter(|t| library::key(&t.path) != library::key(&item.file))
+            .collect();
+        let rules = setup.rules(category, &picker.tempos);
+        let track = self.choose(&tracks, &picker.recent, at, &rules).ok_or_else(|| (409, "no other song to pick in that category".to_string()))?;
+        let title = self.library.display(&track.path).unwrap_or_else(|| deck::title_of(&track.path));
+        self.log(&format!("plan of {}: item {index} picked again: {} in place of {}", plans::hour_text(hour), track.path, item.file));
+        if let Some(plan) = st.plans.get_mut(&hour) {
+            plan.items[index] = plans::PlanItem { file: track.path, title, category: item.category, voice: None };
+        }
+        plans::save(&self.data_dir, &st.plans);
+        self.plan_json(&st, hour)
+    }
+
     pub fn delete_plan(&self, hour: NaiveDateTime) -> ApiResult {
         let mut st = self.lock();
         st.plans.remove(&hour).ok_or_else(|| (404, format!("there is no plan for {}", plans::hour_text(hour))))?;

@@ -125,6 +125,31 @@ def main():
         stored = json.loads((data / "plans.json").read_text(encoding="utf-8"))
         results.append(check("plans.json kept", len(next(iter(stored.values()), {}).get("items", [])) == 121))
 
+        # another song in place of one (item 5): the same category, not its neighbours
+        code, answer = call("POST", "/plan", {"hour": hour_text, "repick": 3})
+        results.append(check("a voice track can't be picked again", code == 400, answer.get("error")))
+        code, again = call("POST", "/plan", {"hour": hour_text, "repick": 5})
+        new = again.get("items", [{}] * 121)
+        results.append(check("another song is picked in place of one (same category, not its neighbours)",
+                             code == 200 and new[5]["file"] != got[5]["file"] and new[5]["category"] == "Pop"
+                             and new[5]["file"] not in (new[4]["file"], new[6]["file"]) and [i["file"] for i in new[:5]] == [i["file"] for i in got[:5]],
+                             (Path(got[5]["file"]).name, Path(new[5]["file"]).name)))
+        got = new
+
+        # the next two hours at once; each follows on from the one before (no song again across the hour)
+        nxt = hour + timedelta(hours=1)
+        code, answer = call("POST", "/plan", {"hour": nxt.strftime("%Y-%m-%dT%H:%M"), "make": True, "hours": 2})
+        made = answer.get("hours", [])
+        results.append(check("two hours planned at once", code == 200 and [h["made"] for h in made] == [True, True], made))
+        code, answer = call("POST", "/plan", {"hour": nxt.strftime("%Y-%m-%dT%H:%M"), "make": True, "hours": 2})
+        results.append(check("...again without \"replace\": both passed, kept", code == 200 and [h["made"] for h in answer.get("hours", [])] == [False, False], answer))
+        first = call("GET", f"/plan?hour={urllib.parse.quote(nxt.strftime('%Y-%m-%dT%H:%M'))}")[1]["items"][0]["file"]
+        last = [i["file"] for i in got[-3:]]
+        results.append(check("the next hour's first song isn't one of this hour's last three", first not in last, (Path(first).name, [Path(f).name for f in last])))
+        results.append(check("three hours are listed", len(call("GET", "/plans")[1]) == 3))
+        for k in (1, 2):
+            call("DELETE", f"/plan?hour={urllib.parse.quote((hour + timedelta(hours=k)).strftime('%Y-%m-%dT%H:%M'))}")
+
         # a long file runs into the hour, ending 62 s past it: items 0 and 1 are over by then
         long_seconds = (hour - datetime.now()).total_seconds() + 62.0
         silent(long_folder / "long.wav", long_seconds)

@@ -295,8 +295,8 @@ air, or with headphones, before a station uses it.
   plan on air can't be changed. The scheduler keeps planned songs apart from the music it picks
   around them (a song planned for later counts as near too).
 - Tests: `tools/plan_test.py` (18 checks).
-- Not done then: hearing the songs around a link while recording (done after 0.16.0), re-picking one song of a plan, plans
-  for several hours at once.
+- Not done then: hearing the songs around a link while recording, re-picking one song of a plan, plans
+  for several hours at once (all done after 0.16.0).
 
 ## Hearing the songs while recording (after 0.16.0, not released yet)
 
@@ -345,6 +345,14 @@ air, or with headphones, before a station uses it.
   with a playhead on the waveform. `POST /api/preview` got `raw` and `seconds`.
 - Tests: `tools/cue_test.py` (22 checks; new: as on air from the cue in, raw from before it, the
   length asked, 0 s refused).
+
+## Plans: another song, several hours (after 0.16.0, not released yet)
+
+- Voice tracking ahead: **Another song** picks a new song in place of the selected one (its
+  category, by the rules, the rest of the plan counted); **for N hour(s)** next to Make plan plans up
+  to 24 hours at once, each following on from the one before (an hour with a plan keeps it).
+- Tests: `tools/plan_test.py` (24 checks; new: a voice track not re-picked, a song re-picked apart
+  from its neighbours, two hours at once and kept the second time, no song again across the hour).
 
 ## Next
 

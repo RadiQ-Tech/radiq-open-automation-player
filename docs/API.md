@@ -39,6 +39,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/plan?hour=2026-11-13T18:00` | | `{hour, made, taken, on_air, ends_at, over_by, items: [{index, file, title, artist, category, voice, starts_at, length, taken}]}` (`starts_at` allows for voice-track overlaps and RadiQ's events; `over_by`: seconds past the end of the hour, negative = short); 404 when there is none |
 | `POST /api/plan` | `{"hour": "2026-11-13T18:00", "make": true, "replace": false}` | makes the hour's plan: the songs the music scheduler picks for it (its clock, the rules, timing); 409 if there is one (unless `replace`) or it is on air; 400 for an hour that has begun |
 | `POST /api/plan` | `{"hour": "2026-11-13T18:00", "items": [{"file": "D:\\a.mp3"}, {"file": "D:\\link.wav", "voice": {"overlap_before": 2, "overlap_after": 0}}, ...]}` | saves the hour's plan as edited (voice tracks put in, songs taken out or moved); 409 when it is on air |
+| `POST /api/plan` | `{"hour": "2026-11-13T18:00", "make": true, "hours": 3}` | plans 3 hours (1-24) from that one, each from the one before: `{hours: [{hour, made, items, why}]}` (an hour with a plan keeps it unless `replace`) |
+| `POST /api/plan` | `{"hour": "2026-11-13T18:00", "repick": 5}` | another song in place of item 5 (same category, by the rules, with the rest of the plan counted); 400 for a voice track, 409 on air or nothing else to pick |
 | `DELETE /api/plan?hour=2026-11-13T18:00` | | deletes it (the hour's music is then picked as it plays) |
 | `GET /api/stream` | | the streaming setup (below; the password left out, `password_set` instead) and `state` |
 | `GET /api/streams` | | `{"servers": [...]}`: every streaming server's setup (as `GET /api/stream`, no passwords) with its `state` |

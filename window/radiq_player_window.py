@@ -647,6 +647,13 @@ class PlanDialog(RecordsLinks, QDialog):
         self.make = make_button("Make plan", self.make_plan, "primary")
         self.make.setToolTip("Pick the hour's songs now, as the music scheduler would (its clock and rules)")
         row.addWidget(self.make)
+        self.hours = QSpinBox()
+        self.hours.setRange(1, 24)
+        self.hours.setPrefix("for ")
+        self.hours.setSuffix(" hour(s)")
+        self.hours.setMinimumWidth(120)
+        self.hours.setToolTip("Plan this many hours from the one chosen (an hour that has a plan keeps it)")
+        row.addWidget(self.hours)
         self.delete = make_button("Delete plan", self.delete_plan)
         row.addWidget(self.delete)
         row.addStretch()
@@ -683,6 +690,9 @@ class PlanDialog(RecordsLinks, QDialog):
         self.down = make_button("Down", lambda: self.move(1))
         row.addWidget(self.up)
         row.addWidget(self.down)
+        self.repick_button = make_button("Another song", self.repick)
+        self.repick_button.setToolTip("Pick another song in place of the selected one (same category, by the music rules)")
+        row.addWidget(self.repick_button)
         self.edit_button = make_button("Edit…", self.edit)
         self.edit_button.setToolTip("Trim the selected voice track on its waveform and set its level")
         row.addWidget(self.edit_button)
@@ -816,7 +826,7 @@ class PlanDialog(RecordsLinks, QDialog):
             self.summary.setText(f"{state}{songs} songs, {links} voice track{'s' if links != 1 else ''}; ends {ends} "
                                  f"({fit}). Made {made}.")
         editable = bool(plan) and not self.on_air
-        for widget in (self.remove_button, self.up, self.down, self.record, self.put):
+        for widget in (self.remove_button, self.up, self.down, self.record, self.put, self.repick_button):
             widget.setEnabled(editable or (widget is self.record and self.record.isChecked()))
         self.delete.setEnabled(bool(plan))
         self.make.setText("Make again" if plan else "Make plan")
@@ -836,8 +846,21 @@ class PlanDialog(RecordsLinks, QDialog):
             self.place.setText(f"Goes after: {item.get('title')} (starts {item.get('starts_at', '')[11:19]})")
         voice = row is not None and row < len(self.items) and bool(self.items[row].get("voice"))
         self.edit_button.setEnabled(voice)
+        self.repick_button.setEnabled(row is not None and row < len(self.items) and not voice and not self.on_air)
 
     def make_plan(self):
+        if self.hours.value() > 1:
+            def made(answer, error):
+                if error:
+                    QMessageBox.warning(self, "Voice tracking ahead", error)
+                    return
+                hours = answer.get("hours", [])
+                done = [h["hour"][11:16] for h in hours if h.get("made")]
+                kept = [h["hour"][11:16] for h in hours if not h.get("made")]
+                self.window.footer.setText(f"Planned: {', '.join(done) or 'none'}" + (f"; kept as they were: {', '.join(kept)}" if kept else ""))
+                self.load()
+            self.api.call("POST", "/plan", {"hour": self.hour_text(), "make": True, "hours": self.hours.value()}, made)
+            return
         if self.items:
             answer = QMessageBox.question(self, "Voice tracking ahead",
                                           "Pick this hour's songs again? Its voice tracks are taken out of the plan "
@@ -873,6 +896,17 @@ class PlanDialog(RecordsLinks, QDialog):
         if row is None or self.on_air:
             return
         self.send(self.items[:row] + self.items[row + 1:], min(row, len(self.items) - 2))
+
+    def repick(self):
+        row = self.selected()
+        if row is None or self.on_air or self.items[row].get("voice"):
+            return
+
+        def done(answer, error):
+            self.saved(answer, error)
+            if not error:
+                self.table.selectRow(row)
+        self.api.call("POST", "/plan", {"hour": self.hour_text(), "repick": row}, done)
 
     def move(self, step):
         row = self.selected()
