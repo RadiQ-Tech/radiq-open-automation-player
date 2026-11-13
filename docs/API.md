@@ -187,7 +187,8 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   "default_clock": "Day",
   "song_separation_minutes": 180,
   "artist_separation_minutes": 30,
-  "keep_queued": 2
+  "keep_queued": 2,
+  "timing": {"to_events": true, "to_hour": false, "filler": "Jingles", "max_overrun_seconds": 10}
 }
 ```
 
@@ -202,6 +203,16 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   `artist_separation_minutes`. When every song breaks a rule, the artist rule gives way first, then
   the one played longest ago is taken. Among those that pass, one of the quarter played longest ago is
   chosen at random.
+- **Timing** (`timing`): the engine keeps a timeline of what is queued (each item until the next starts:
+  its mix point, or its end less the crossfade) and of RadiQ's events with the length of their files.
+  Near a target (`to_events`, default true: RadiQ's next event, hard or soft; `to_hour`, default false:
+  the top of every hour), once two more songs could reach it, it picks the song of the clock's slot
+  (keeping the separation rules) that, with one song of the next slot or up to three items of the
+  `filler` category, ends nearest the target. The music may run past it by `max_overrun_seconds` (0-60,
+  default 10): a hard event fades it out on time, a soft one waits; ending early counts three times as
+  much (what follows would start and be cut, or the event would wait). Fillers don't move the clock on.
+- A soft event due less than 1 s after the next item would start plays instead of it (RadiQ takes a
+  play up to 120 s early), so a song doesn't start a moment before it and keep it waiting.
 
 ## Running unattended
 

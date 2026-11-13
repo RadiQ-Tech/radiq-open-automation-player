@@ -28,6 +28,8 @@ const LEAD_SECONDS: f64 = 0.15;
 const HARD_FADE_SECONDS: f64 = 0.5;
 /// Stop and Next fade out over this long.
 const QUICK_FADE_SECONDS: f64 = 0.3;
+/// A soft event this close after the moment the next item would start plays instead of it.
+const SOFT_EARLY_SECONDS: f64 = 1.0;
 /// The next deck is opened this long before a mix point (its decoder fills ahead meanwhile).
 const MIX_PREPARE_SECONDS: f64 = 3.0;
 /// A jingle button starts this long after it is pressed (time to decode its first audio).
@@ -723,6 +725,7 @@ impl Engine {
                 }
                 let at = mix_at.max(now + lead);
                 self.send(st, Cmd::Fade { id: deck.id, at, frames: fade as u32, to: 0.0, stop: true });
+                self.fire_soft_due(st, at);
                 st.active[i].followed = true;
                 if !self.start_next(st, at, 0) {
                     st.active[i].followed = false;
@@ -746,6 +749,7 @@ impl Engine {
         if fade > 0 {
             self.send(st, Cmd::Fade { id: deck.id, at: end - fade, frames: fade as u32, to: 0.0, stop: true });
         }
+        self.fire_soft_due(st, at);
         st.active[i].followed = true;
         if !self.start_next(st, at, 0) {
             st.active[i].followed = false;
@@ -879,16 +883,24 @@ impl Engine {
             Ok(setup) if setup.enabled && st.queue.len() < setup.keep_queued => setup.clone(),
             _ => return,
         };
-        // when the next song added would start: after what's on air and what's queued
-        let mut at = Local::now().naive_local();
+        let now = Local::now().naive_local();
+        // RadiQ's events of the next hours, for the timeline and as targets
+        let events = self.upcoming_events(st, now, now + Duration::hours(3));
+        // when the next song added would start: after what's on air and what's queued (each until the
+        // next item starts), with the events that come between
+        let mut at = now;
         if let Some(a) = st.active.iter().rev().find(|a| !a.outgoing) {
             let start = a.deck.started_at().unwrap_or(a.at);
             let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
-            at = at.max(self.time_of(start + length).naive_local());
+            let next = match a.mix.zip(a.deck.first_frame()) {
+                Some((mix, first)) => start + mix.saturating_sub(first),
+                None => (start + length).saturating_sub(self.crossfade_frames().min(length / 2)),
+            };
+            let ends = self.time_of(next).naive_local().max(now);
+            at = through_events(now, seconds_between(now, ends), &events);
         }
-        let seconds_of = |file: &str| self.library.track(file).and_then(|t| t.seconds).unwrap_or(210.0);
         for q in &st.queue {
-            at += Duration::milliseconds((seconds_of(&q.file) * 1000.0) as i64);
+            at = through_events(at, self.air_seconds(&q.file), &events);
         }
         // what played and what's waiting, for the separation rules
         let longest = setup.song_separation_minutes.max(setup.artist_separation_minutes) as i64;
@@ -902,10 +914,16 @@ impl Engine {
             .take_while(|(_, t)| *t >= since)
             .map(|(p, t)| Recent { key: library::key(&p.file), artist: artist_of(&p.file), at: t })
             .collect();
-        let now = Local::now().naive_local();
         for file in st.active.iter().map(|a| &a.item.file).chain(st.queue.iter().map(|q| &q.file)) {
             recent.push(Recent { key: library::key(file), artist: artist_of(file), at: now });
         }
+        let fillers: Vec<library::Track> = setup
+            .timing
+            .filler
+            .as_deref()
+            .and_then(|name| setup.category(name))
+            .map(|c| self.library.tracks_under(&c.folders))
+            .unwrap_or_default();
         while st.queue.len() < setup.keep_queued {
             let hour = at.date().and_hms_opt(at.hour(), 0, 0).unwrap_or(at);
             if st.music_hour != Some(hour) {
@@ -920,15 +938,29 @@ impl Engine {
                 }
                 _ => Vec::new(),
             };
+            let target = self.target_after(at, &setup.timing, &events);
             let mut chosen = None;
             for (k, category) in slots.iter().enumerate() {
                 let Some(category) = category else { continue };
                 let tracks = self.library.tracks_under(&category.folders);
-                if let Some(track) = self.choose(&tracks, &recent, at, &setup) {
-                    st.music_slot += k + 1;
-                    chosen = Some((track, Some(category.name.clone())));
-                    break;
+                let Some(normal) = self.choose(&tracks, &recent, at, &setup) else { continue };
+                // near a target: the song (or filler) that gets there on time
+                let fitted = target.and_then(|target| {
+                    let next = slots.iter().skip(k + 1).chain(slots.iter().take(k + 1)).flatten().map(|c| self.library.tracks_under(&c.folders)).find(|t| !t.is_empty()).unwrap_or_default();
+                    self.fit_to(target, at, &tracks, &normal, &next, &fillers, &recent, &setup)
+                });
+                match fitted {
+                    Some(Err(filler)) => chosen = Some((filler, setup.timing.filler.clone())),
+                    Some(Ok(song)) => {
+                        st.music_slot += k + 1;
+                        chosen = Some((song, Some(category.name.clone())));
+                    }
+                    None => {
+                        st.music_slot += k + 1;
+                        chosen = Some((normal, Some(category.name.clone())));
+                    }
                 }
+                break;
             }
             if chosen.is_none() {
                 // no clock, or its categories are empty: any song, so there is no dead air
@@ -939,13 +971,106 @@ impl Engine {
                 return; // the library is empty
             };
             recent.push(Recent { key: library::key(&track.path), artist: track.artist.clone(), at });
-            at += Duration::milliseconds((track.seconds.unwrap_or(210.0) * 1000.0) as i64);
+            at = through_events(at, self.air_seconds(&track.path), &events);
             let mut item = self.item(st, &track.path, None);
             item.category = category;
             self.loudness.request(std::slice::from_ref(&track.path), true);
             st.queue.push_back(item);
             self.save_queue(st);
         }
+    }
+
+    /// The next moment the music must reach on time after `at` (seconds away): RadiQ's next event
+    /// and/or the top of the hour, as `timing` asks.
+    fn target_after(&self, at: NaiveDateTime, timing: &music::Timing, events: &[(NaiveDateTime, bool, f64)]) -> Option<NaiveDateTime> {
+        let event = events.iter().map(|e| e.0).filter(|t| *t > at).filter(|_| timing.to_events).min();
+        let hour = timing.to_hour.then(|| at.date().and_hms_opt(at.hour(), 0, 0).map(|h| h + Duration::hours(1))).flatten();
+        event.into_iter().chain(hour).min()
+    }
+
+    /// Near `target`: what to queue so the music gets there on time (Ok a song, Err a filler);
+    /// None when it is still far (the usual pick).
+    #[allow(clippy::too_many_arguments)]
+    fn fit_to(
+        &self,
+        target: NaiveDateTime,
+        at: NaiveDateTime,
+        tracks: &[library::Track],
+        normal: &library::Track,
+        next: &[library::Track],
+        fillers: &[library::Track],
+        recent: &[Recent],
+        setup: &Setup,
+    ) -> Option<Result<library::Track, library::Track>> {
+        let left = seconds_between(at, target);
+        // two long songs can't reach it yet: don't measure anything
+        if left <= 0.0 || left > 2.0 * FIT_REACH_SECONDS {
+            return None;
+        }
+        // this slot's songs that keep the most rules (the usual pick among them), the next slot's,
+        // and the fillers (not one that is already waiting)
+        let keys: Vec<String> = tracks.iter().map(|t| library::key(&t.path)).collect();
+        let candidates: Vec<Candidate> = tracks.iter().zip(&keys).map(|(t, k)| Candidate { key: k, artist: t.artist.as_deref() }).collect();
+        let mut songs: Vec<&library::Track> = music::best_tier(&candidates, recent, at, setup.song_separation_minutes, setup.artist_separation_minutes)
+            .into_iter()
+            .map(|i| &tracks[i])
+            .filter(|t| t.path != normal.path)
+            .take(FIT_CANDIDATES - 1)
+            .collect();
+        songs.insert(0, normal);
+        let song_air: Vec<f64> = songs.iter().map(|t| self.air_seconds(&t.path)).collect();
+        let next_air: Vec<f64> = next.iter().take(FIT_CANDIDATES).map(|t| self.air_seconds(&t.path)).collect();
+        let last = recent.last().map(|r| r.key.clone());
+        let fillers: Vec<&library::Track> = fillers.iter().filter(|f| Some(library::key(&f.path)) != last).take(40).collect();
+        let filler_air: Vec<f64> = fillers.iter().map(|t| self.air_seconds(&t.path)).collect();
+        match music::fit(left, &song_air, &next_air, &filler_air, Some(0), setup.timing.max_overrun_seconds) {
+            music::Fit::Normal => None,
+            music::Fit::Song(i) => Some(Ok(songs[i].clone())),
+            music::Fit::Filler(j) => Some(Err(fillers[j].clone())),
+        }
+    }
+
+    /// Seconds from when `file` starts until the next item starts: to its mix point, or to its end
+    /// (cue out) less the crossfade.
+    fn air_seconds(&self, file: &str) -> f64 {
+        let length = self
+            .library
+            .track(file)
+            .and_then(|t| t.seconds)
+            .or_else(|| deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64)))
+            .unwrap_or(210.0);
+        let (how, mix) = self.how_to_open(file);
+        let crossfade = self.config.lock().map(|c| c.crossfade_seconds).unwrap_or(0.0);
+        let end = how.cue_out.unwrap_or(length).min(length);
+        let start = how.cue_in.min(end);
+        let fade = crossfade.min((end - start) / 2.0);
+        match mix {
+            Some(m) if m + fade < end => (m - start).max(0.0),
+            _ => (end - start - fade).max(0.0),
+        }
+    }
+
+    /// RadiQ's events that play something, from `from` to `until`, not run yet: (when, hard, seconds
+    /// they play), in order.
+    fn upcoming_events(&self, st: &State, from: NaiveDateTime, until: NaiveDateTime) -> Vec<(NaiveDateTime, bool, f64)> {
+        let mut out = Vec::new();
+        for event in st.events.iter().filter(|e| e.enabled) {
+            let files = sounds(&event.files);
+            if files.is_empty() {
+                continue;
+            }
+            let mut air = None;
+            let mut next = event.next_at_or_after(from);
+            while let Some(when) = next.filter(|t| *t <= until) {
+                if st.fired.get(&event.id) != Some(&when) {
+                    let seconds = *air.get_or_insert_with(|| files.iter().map(|f| self.air_seconds(f)).sum::<f64>());
+                    out.push((when, event.hard, seconds));
+                }
+                next = event.next_at_or_after(when + Duration::seconds(1));
+            }
+        }
+        out.sort_by_key(|e| e.0);
+        out
     }
 
     fn choose(&self, tracks: &[library::Track], recent: &[Recent], at: NaiveDateTime, setup: &Setup) -> Option<library::Track> {
@@ -1080,6 +1205,24 @@ impl Engine {
             self.start_next(st, start, 0);
         }
         self.save_queue(st);
+    }
+
+    /// Soft events due less than `SOFT_EARLY_SECONDS` after `at` (the frame the next item would start)
+    /// play instead of it: otherwise a song would start a moment before one and it would wait for the
+    /// whole song (RadiQ takes a play up to 120 s early).
+    fn fire_soft_due(&self, st: &mut State, at: u64) {
+        let until = self.time_of(at).naive_local() + Duration::milliseconds((SOFT_EARLY_SECONDS * 1000.0) as i64);
+        let from = Local::now().naive_local() - Duration::seconds(LATE_GRACE_SECONDS);
+        let due: Vec<(Event, NaiveDateTime)> = st
+            .events
+            .iter()
+            .filter(|e| e.enabled && !e.hard)
+            .filter_map(|e| e.next_at_or_after(from).map(|t| (e.clone(), t)))
+            .filter(|(e, t)| *t <= until && st.fired.get(&e.id) != Some(t))
+            .collect();
+        for (event, t) in due {
+            self.fire_soft(st, &event, t);
+        }
     }
 
     /// Puts an event's files next in the queue: they play when the current song ends.
@@ -2024,6 +2167,35 @@ fn log_line(data_dir: &std::path::Path, message: &str) {
 }
 
 /// A local time to the nearest millisecond, e.g. 2026-11-11T09:30:00.000.
+/// Near a target the music is fitted to it when two songs of up to this long could reach it.
+const FIT_REACH_SECONDS: f64 = 900.0;
+/// At most this many songs of a slot are weighed for the fit.
+const FIT_CANDIDATES: usize = 150;
+
+fn seconds_between(from: NaiveDateTime, to: NaiveDateTime) -> f64 {
+    (to - from).num_milliseconds() as f64 / 1000.0
+}
+
+/// When the item after one that starts at `at` and plays `air` seconds starts: RadiQ's events cut it
+/// (hard) or follow it (soft) and play their own length; one set for its start plays before it.
+fn through_events(at: NaiveDateTime, air: f64, events: &[(NaiveDateTime, bool, f64)]) -> NaiveDateTime {
+    let ms = |seconds: f64| Duration::milliseconds((seconds * 1000.0).round() as i64);
+    let mut start = at;
+    let mut end = start + ms(air);
+    for &(when, hard, seconds) in events {
+        if when < start {
+            continue;
+        }
+        if when <= start + Duration::milliseconds(5) {
+            start = when + ms(seconds);
+            end = start + ms(air);
+        } else if when < end {
+            end = if hard { when + ms(seconds) } else { end + ms(seconds) };
+        }
+    }
+    end
+}
+
 pub fn stamp(at: chrono::DateTime<Local>) -> String {
     (at + Duration::microseconds(500)).format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
 }
@@ -2046,6 +2218,20 @@ fn read_played(dir: &std::path::Path) -> VecDeque<Played> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_timeline_goes_through_events() {
+        let t = |s: i64| chrono::NaiveDate::from_ymd_opt(2026, 11, 13).unwrap().and_hms_opt(10, 0, 0).unwrap() + Duration::seconds(s);
+        // a 200 s song from 0: nothing in between
+        assert_eq!(through_events(t(0), 200.0, &[]), t(200));
+        // a hard event at 150 (60 s): the song is cut there, the next starts at 210
+        assert_eq!(through_events(t(0), 200.0, &[(t(150), true, 60.0)]), t(210));
+        // a soft one: it follows the song, the next starts at 260
+        assert_eq!(through_events(t(0), 200.0, &[(t(150), false, 60.0)]), t(260));
+        // one set for the song's start plays before it; one before the song or after it, nothing
+        assert_eq!(through_events(t(0), 200.0, &[(t(0), true, 60.0)]), t(260));
+        assert_eq!(through_events(t(10), 200.0, &[(t(5), true, 60.0), (t(210), true, 60.0)]), t(210));
+    }
 
     #[test]
     fn wall_rate_follows_a_slewed_clock_and_resets_on_a_jump() {
