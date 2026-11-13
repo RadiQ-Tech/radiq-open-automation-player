@@ -55,8 +55,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/input_test.py` - mic/line input (port 9387) with the built-in "test-tone" input:
-  talk-over dip, gain, dead air, errors, the compressor and noise gate, this PC's default input opened
-  (not played): 20 checks.
+  talk-over dip, gain, dead air, errors, the compressor and noise gate, the equalizer, this PC's
+  default input opened (not played): 24 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
   put after the song on air, overlaps to the millisecond, trimmed and turned up, hearing the songs on
   the headphones ("null" preview output) with the talk point and the song after: 29 checks.
@@ -125,7 +125,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Mic/line input (`input.rs`): a thread holds the cpal input stream; its callback resamples into a
   ring the mixer reads (`audio::Live`, swapped with `Cmd::Live`). Settings are atomics in
   `LiveShared`. The engine never holds the input lock and the state lock at once. The mic processing
-  (`micfx.rs`: noise gate, compressor) runs in that callback after the gain; the mixer still applies
+  (`micfx.rs`: equalizer, noise gate, compressor) runs in that callback; the mixer still applies
   the gain and the fade, so `Processor::process` returns the input times the processing only.
 - Headphones (`preview.rs`, config `preview_device`): a second output with its own two-deck player
   (`BEFORE`, `AFTER`), lock-free like the mixer, opened when first used (`Engine::preview_out`).

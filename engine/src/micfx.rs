@@ -1,5 +1,6 @@
-//! Mic processing, in the input's own thread (never in the mixer): a noise gate that turns the room
-//! down between words, then a compressor that evens the voice out. Both look at the input after the
+//! Mic processing, in the input's own thread (never in the mixer): an equalizer (a bass cut against
+//! rumble and pops, a presence lift for clarity), a noise gate that turns the room down between
+//! words, then a compressor that evens the voice out. Both look at the input after the
 //! mic's gain (so their thresholds are levels as heard), and the mixer still applies the gain and the
 //! mic's fade; voice-track recordings get the same processing. Nothing here allocates or locks.
 
@@ -27,6 +28,52 @@ pub fn compressor(name: &str) -> Option<(f32, f32)> {
 
 pub const COMPRESSORS: [&str; 4] = ["off", "light", "medium", "strong"];
 
+/// The bass cut's range (Hz) and the presence lift's (dB), and where the lift is centred.
+pub const LOW_CUT_RANGE: (f64, f64) = (40.0, 300.0);
+pub const PRESENCE_MAX_DB: f64 = 9.0;
+const PRESENCE_HZ: f32 = 3000.0;
+const PRESENCE_Q: f32 = 1.0;
+
+/// A second-order filter (RBJ's cookbook), for two channels; transposed direct form II.
+#[derive(Clone, Copy, Default)]
+struct Biquad {
+    b: [f32; 3],
+    a: [f32; 2],
+    z: [[f32; 2]; 2],
+}
+
+impl Biquad {
+    fn set(&mut self, b: [f32; 3], a: [f32; 3]) {
+        self.b = [b[0] / a[0], b[1] / a[0], b[2] / a[0]];
+        self.a = [a[1] / a[0], a[2] / a[0]];
+    }
+
+    /// A 12 dB/octave high-pass at `hz` (Butterworth).
+    fn high_pass(&mut self, hz: f32, rate: f32) {
+        let w = 2.0 * std::f32::consts::PI * hz / rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+        self.set([(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha]);
+    }
+
+    /// A peak of `db` at `hz`.
+    fn peak(&mut self, hz: f32, q: f32, db: f32, rate: f32) {
+        let a = 10f32.powf(db / 40.0);
+        let w = 2.0 * std::f32::consts::PI * hz / rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * q);
+        self.set([1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a], [1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a]);
+    }
+
+    fn run(&mut self, ch: usize, x: f32) -> f32 {
+        let z = &mut self.z[ch];
+        let y = self.b[0] * x + z[0];
+        z[0] = self.b[1] * x - self.a[0] * y + z[1];
+        z[1] = self.b[2] * x - self.a[1] * y;
+        y
+    }
+}
+
 /// What the processor is told to do (read from the shared atomics once per block).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -34,9 +81,18 @@ pub struct Settings {
     pub gate: Option<f32>,
     /// The compressor's threshold (dBFS) and ratio, or None.
     pub compressor: Option<(f32, f32)>,
+    /// The bass cut (Hz), or None.
+    pub low_cut: Option<f32>,
+    /// The presence lift (dB; 0 = none).
+    pub presence_db: f32,
 }
 
 pub struct Processor {
+    rate: f32,
+    low_cut: Biquad,
+    presence: Biquad,
+    /// The settings the filters are set for (they are set again when these change).
+    eq_for: (Option<f32>, f32),
     gate_range: f32,
     hold_frames: u32,
     hold: u32,
@@ -61,6 +117,10 @@ impl Processor {
         let rate = rate.max(1) as f32;
         let range = to_lin(GATE_RANGE_DB);
         Processor {
+            rate,
+            low_cut: Biquad::default(),
+            presence: Biquad::default(),
+            eq_for: (None, 0.0),
             gate_range: range,
             hold_frames: (GATE_HOLD_SECONDS * rate) as u32,
             hold: 0,
@@ -76,6 +136,28 @@ impl Processor {
         }
     }
 
+    /// The bass cut and the presence lift (no work when they are off).
+    fn equalize(&mut self, mut l: f32, mut r: f32, settings: &Settings) -> (f32, f32) {
+        let wanted = (settings.low_cut, settings.presence_db);
+        if wanted != self.eq_for {
+            // the filters' memory is kept: a change while talking doesn't click
+            if let Some(hz) = settings.low_cut {
+                self.low_cut.high_pass(hz, self.rate);
+            }
+            if settings.presence_db > 0.0 {
+                self.presence.peak(PRESENCE_HZ, PRESENCE_Q, settings.presence_db, self.rate);
+            }
+            self.eq_for = wanted;
+        }
+        if settings.low_cut.is_some() {
+            (l, r) = (self.low_cut.run(0, l), self.low_cut.run(1, r));
+        }
+        if settings.presence_db > 0.0 {
+            (l, r) = (self.presence.run(0, l), self.presence.run(1, r));
+        }
+        (l, r)
+    }
+
     /// Whether the gate lets the voice through now.
     pub fn gate_open(&self) -> bool {
         self.hold > 0
@@ -84,6 +166,7 @@ impl Processor {
     /// One frame (as captured, before the gain) in; out processed. `gain` is the mic's gain (linear),
     /// which the mixer applies afterwards.
     pub fn process(&mut self, l: f32, r: f32, gain: f32, settings: &Settings) -> (f32, f32) {
+        let (l, r) = self.equalize(l, r, settings);
         let peak = l.abs().max(r.abs()) * gain;
         let mut g = 1.0;
         match settings.gate {
@@ -128,11 +211,15 @@ mod tests {
 
     /// The level (dBFS) of a 1 kHz tone at `db` after `seconds` through the processor.
     fn through(p: &mut Processor, db: f32, seconds: f32, settings: &Settings) -> f32 {
+        tone_through(p, 1000.0, db, seconds, settings)
+    }
+
+    fn tone_through(p: &mut Processor, hz: f32, db: f32, seconds: f32, settings: &Settings) -> f32 {
         let amp = to_lin(db);
         let frames = (seconds * RATE as f32) as usize;
         let mut most = 0.0f32;
         for i in 0..frames {
-            let v = amp * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / RATE as f32).sin();
+            let v = amp * (2.0 * std::f32::consts::PI * hz * i as f32 / RATE as f32).sin();
             let (out, _) = p.process(v, v, 1.0, settings);
             if i > frames * 3 / 4 {
                 most = most.max(out.abs());
@@ -143,7 +230,7 @@ mod tests {
 
     #[test]
     fn the_gate_turns_the_room_down_and_lets_the_voice_through() {
-        let settings = Settings { gate: Some(to_lin(-40.0)), compressor: None };
+        let settings = Settings { gate: Some(to_lin(-40.0)), ..Settings::default() };
         let mut p = Processor::new(RATE);
         // room noise at -50 dBFS: down by the range
         let room = through(&mut p, -50.0, 1.0, &settings);
@@ -162,7 +249,7 @@ mod tests {
     fn the_compressor_evens_the_voice_out() {
         for name in ["light", "medium", "strong"] {
             let (threshold, ratio) = compressor(name).unwrap();
-            let settings = Settings { gate: None, compressor: Some((threshold, ratio)) };
+            let settings = Settings { compressor: Some((threshold, ratio)), ..Settings::default() };
             let makeup = -threshold * (1.0 - 1.0 / ratio) / 2.0;
             // under the threshold: only the make-up gain
             let mut p = Processor::new(RATE);
@@ -177,5 +264,21 @@ mod tests {
             assert!(loud - quiet < 22.0 - 5.0, "{name}: {}", loud - quiet);
         }
         assert_eq!(compressor("off"), None);
+    }
+
+    #[test]
+    fn the_equalizer_cuts_the_bass_and_lifts_the_presence() {
+        let level = |hz: f32, settings: Settings| tone_through(&mut Processor::new(RATE), hz, -20.0, 0.5, &settings);
+        let cut = Settings { low_cut: Some(150.0), ..Settings::default() };
+        // rumble at 40 Hz: down by about 12 dB an octave (two below 150 Hz: ~23 dB)
+        assert!(level(40.0, cut) < -20.0 - 18.0, "{}", level(40.0, cut));
+        // at the cut: -3 dB; the voice (1 kHz) untouched
+        assert!((level(150.0, cut) + 23.0).abs() < 0.5, "{}", level(150.0, cut));
+        assert!((level(1000.0, cut) + 20.0).abs() < 0.2, "{}", level(1000.0, cut));
+        let lift = Settings { presence_db: 6.0, ..Settings::default() };
+        assert!((level(3000.0, lift) + 14.0).abs() < 0.3, "{}", level(3000.0, lift));
+        assert!((level(200.0, lift) + 20.0).abs() < 0.3, "{}", level(200.0, lift));
+        // off: nothing changes
+        assert!((level(40.0, Settings::default()) + 20.0).abs() < 0.1);
     }
 }

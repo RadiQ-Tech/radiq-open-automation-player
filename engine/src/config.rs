@@ -98,6 +98,12 @@ pub struct InputConfig {
     /// The compressor: "off", "light", "medium" or "strong".
     #[serde(default = "default_compressor")]
     pub compressor: String,
+    /// The equalizer: a bass cut (Hz, 40-300; None = off) against rumble and pops, and a presence
+    /// lift around 3 kHz (dB, 0-9) for clarity.
+    #[serde(default)]
+    pub low_cut_hz: Option<f64>,
+    #[serde(default)]
+    pub presence_db: f64,
 }
 
 fn default_compressor() -> String {
@@ -127,6 +133,13 @@ impl InputConfig {
         }
         if !crate::micfx::COMPRESSORS.contains(&self.compressor.as_str()) {
             return Err("compressor is off, light, medium or strong".into());
+        }
+        let (low, high) = crate::micfx::LOW_CUT_RANGE;
+        if self.low_cut_hz.is_some_and(|hz| !(low..=high).contains(&hz)) {
+            return Err(format!("low_cut_hz is {low} to {high} (or null: off)"));
+        }
+        if !(0.0..=crate::micfx::PRESENCE_MAX_DB).contains(&self.presence_db) {
+            return Err(format!("presence_db is 0 to {}", crate::micfx::PRESENCE_MAX_DB));
         }
         Ok(())
     }

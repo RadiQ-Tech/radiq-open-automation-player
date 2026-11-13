@@ -26,7 +26,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
 | `GET /api/input` | | the mic/line setup (below), `state` (`open`, `level_db`, `input`, `error`, `compressor_db`, `gate_open`) and `devices` (this PC's inputs, and "test-tone") |
-| `POST /api/input` | `{"device": "Microphone", "gain_db": 0, "duck_db": -12, "gate_db": -45, "compressor": "medium"}` | saves it in config.json (`input`) and (re)starts the input; `device` null = no input, "" = the default input |
+| `POST /api/input` | `{"device": "Microphone", "gain_db": 0, "duck_db": -12, "gate_db": -45, "compressor": "medium", "low_cut_hz": 80, "presence_db": 3}` | the equalizer: `low_cut_hz` 40-300 (null = off), `presence_db` 0-9 (around 3 kHz). Saves it in config.json (`input`) and (re)starts the input; `device` null = no input, "" = the default input |
 | `POST /api/input/open` | `{"value": true}` | opens or closes the mic (409 when there is no input) |
 | `GET /api/voicetracks` | | `{recording: file or null, files: [{file, name, seconds}]}` (newest first) |
 | `POST /api/voicetracks/record` | `{"name": "Into the news"}` | starts recording the input to `voicetracks\<date time> <name>.wav` in the data folder (409 if there is no input or it records already) |
