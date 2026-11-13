@@ -241,6 +241,9 @@ class OptionsDialog(QDialog):
         self.device_box = QComboBox()
         self.device_box.setMinimumWidth(320)
         self.device_box.addItem("Loading…", "")
+        self.headphones_box = QComboBox()
+        self.headphones_box.setMinimumWidth(320)
+        self.headphones_box.addItem("Loading…", "")
         self.delay = QSpinBox()
         self.delay.setRange(0, 1000)
         self.delay.setSuffix(" ms")
@@ -259,7 +262,11 @@ class OptionsDialog(QDialog):
                        "hard events match the sound (tools/latency_test.py measures it). Usually 0."),
                   hint("The output and the delay change when the engine starts again."),
                   self.restart_note),
-            group("Between songs", ("Crossfade", self.crossfade), hint("0 s = gapless.")))
+            group("Between songs", ("Crossfade", self.crossfade), hint("0 s = gapless.")),
+            group("Headphones", ("Output", self.headphones_box),
+                  hint("For hearing the songs around a voice track while you record it (Voice tracks…). "
+                       "Nothing played there goes on air; choose another output than the station's, "
+                       "e.g. a USB headset. It changes at once.")))
 
     def build_files(self):
         self.trim = QCheckBox("Trim the silence at the start and end of every file")
@@ -304,7 +311,7 @@ class OptionsDialog(QDialog):
         self.show_splash.setChecked(bool(settings["show_splash"]))
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
-        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.trim_level,
+        for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.trim_level,
                        self.normalize, self.target, self.limiter, self.auto_mix, self.auto_mix_db):
             widget.setEnabled(False)
 
@@ -313,7 +320,7 @@ class OptionsDialog(QDialog):
             self.note.setText(f"⚠ The engine's settings couldn't be read: {error or 'no answer'}")
             return
         self.engine = settings
-        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.auto_mix):
+        for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.auto_mix):
             widget.setEnabled(True)
         self.resume.setChecked(bool(settings.get("resume_on_start")))
         self.delay.setValue(int(round(settings.get("output_delay_ms") or 0)))
@@ -354,6 +361,20 @@ class OptionsDialog(QDialog):
                 self.device_box.addItem(f"{current} (not found now)", current)
                 index = self.device_box.count() - 1
             self.device_box.setCurrentIndex(index)
+        current = self.engine.get("preview_device")
+        self.headphones_box.clear()
+        self.headphones_box.addItem("None (recording without hearing the songs)", None)
+        for name in self.devices:
+            self.headphones_box.addItem(name, name)
+        if current:
+            index = self.headphones_box.findData(current)
+            if index < 0:
+                index = next((n for n in range(1, self.headphones_box.count())
+                              if current.lower() in (self.headphones_box.itemText(n) or "").lower()), -1)
+            if index < 0:
+                self.headphones_box.addItem(f"{current} (not found now)", current)
+                index = self.headphones_box.count() - 1
+            self.headphones_box.setCurrentIndex(index)
 
     def show_restart(self, needed):
         self.restart_note.setText("Saved, not in use yet: restart the engine (File › Restart the engine) "
@@ -389,6 +410,7 @@ class OptionsDialog(QDialog):
 
         if self.engine is not None:
             body = {"resume_on_start": self.resume.isChecked(), "device": self.device_box.currentData(),
+                    "preview_device": self.headphones_box.currentData(),
                     "output_delay_ms": self.delay.value(), "crossfade_seconds": self.crossfade.value(),
                     "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
                     "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),

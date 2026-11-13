@@ -113,7 +113,7 @@ air, or with headphones, before a station uses it.
   air: it starts over the song's end (the song dips under it) and the next song starts as it ends,
   to the frame.
 - Not done then: editing a recording (trim, level) and voice tracking hours ahead from a planned log
-  (both done after 0.16.0), hearing the songs around it while recording.
+  (both done after 0.16.0), hearing the songs around it while recording (done after 0.16.0).
 
 ## Streaming (0.10.0, 2026-11-11)
 
@@ -296,6 +296,21 @@ air, or with headphones, before a station uses it.
 - Tests: `tools/plan_test.py` (18 checks).
 - Not done: hearing the songs around a link while recording, re-picking one song of a plan, plans
   for several hours at once.
+
+## Hearing the songs while recording (after 0.16.0, not released yet)
+
+- A second output for headphones (Options › Sound card › Headphones, config `preview_device`):
+  nothing played there goes on air. In both voice-track windows, *Hear the songs on the headphones*:
+  Record plays the last seconds of the song before (10 s by default) and starts recording as the
+  voice track will start on air (its "Starts before the song ends"), with a countdown. *Song after ▶*
+  starts the next song under your voice; where you press it becomes "Next song starts before it ends".
+- The headphones player (`preview.rs`) is a small mixer of its own (two decks, lock-free), on any
+  output at that output's rate; it jumps into a file near the point instead of decoding up to it.
+- Tests: `tools/voicetrack_test.py` (29 checks; new: no headphones set, a song heard and not on air,
+  a long song started near its end at once, the recording starting on the talk point, the song after
+  and its overlap, calling it off).
+- Not done: hearing your own voice through the headphones (use the mixing desk), the song before
+  carrying on under the voice in the headphones at the dipped level.
 
 ## Next
 

@@ -20,6 +20,7 @@ use crate::library::{self, Library};
 use crate::loudness::{self, Loudness};
 use crate::music::{self, Candidate, Recent, Setup};
 use crate::plans;
+use crate::preview::Preview;
 use crate::schedule::{self, expand, sounds, Event};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -102,6 +103,30 @@ struct InputSide {
     /// The recording ring's reading end (taken by the recorder while it records).
     record: Option<rtrb::Consumer<f32>>,
     recorder: Option<Recorder>,
+}
+
+/// The headphones output and a voice track recorded with the songs around it.
+#[derive(Default)]
+struct PreviewSide {
+    out: Option<Preview>,
+    /// The device setting it was opened for.
+    opened_for: Option<String>,
+    error: Option<String>,
+    /// The song before plays; the recording starts when it gets to `Talk::at`.
+    talk: Option<Talk>,
+    /// The song after, played on POST /api/voicetracks/next.
+    after: Option<String>,
+    /// When the recording and the song after started.
+    rec_started: Option<Instant>,
+    next_started: Option<Instant>,
+}
+
+struct Talk {
+    /// Seconds into the song before's preview.
+    at: f64,
+    name: String,
+    /// It starts by then even if the song didn't play.
+    deadline: Instant,
 }
 
 /// A voice track being recorded.
@@ -279,6 +304,7 @@ pub struct Engine {
     pub songs: crate::songs::Songs,
     /// Lengths of files outside the library (read once), in seconds.
     lengths: Mutex<HashMap<String, f64>>,
+    preview: Mutex<PreviewSide>,
     state: Mutex<State>,
 }
 
@@ -378,6 +404,7 @@ impl Engine {
             cues,
             songs,
             lengths: Mutex::new(HashMap::new()),
+            preview: Mutex::new(PreviewSide::default()),
             state: Mutex::new(State {
                 play: PlayState::Stopped,
                 queue,
@@ -540,7 +567,7 @@ impl Engine {
             (at > start + 1.0 && cue.cue_out.is_none_or(|out| at < out)).then_some(at)
         });
         let gain_db = gain_db + cue.gain_db.unwrap_or(0.0);
-        let how = deck::Open { silence, gain: 10f32.powf(gain_db as f32 / 20.0), limit, cue_in: start, cue_out: cue.cue_out };
+        let how = deck::Open { silence, gain: 10f32.powf(gain_db as f32 / 20.0), limit, cue_in: start, cue_out: cue.cue_out, seek: false };
         (how, mix)
     }
 
@@ -613,6 +640,7 @@ impl Engine {
 
     pub fn tick(&self) {
         self.wall.lock().unwrap().sample(Instant::now(), Local::now());
+        self.watch_preview();
         let mut st = self.lock();
         self.drain_notes(&mut st);
         self.run_schedule(&mut st);
@@ -1559,6 +1587,7 @@ impl Engine {
             "level_db": self.clock.level_db(),
             "silence": self.silence_state(&st),
             "mic": mic,
+            "preview": self.preview_json(),
             "stream": stream,
             "streams": streams,
             "carts_playing": st.carts_playing.iter().map(|c| c.button).collect::<Vec<_>>(),
@@ -2083,7 +2112,174 @@ impl Engine {
 
     /// Starts recording a voice track from the input (heard on air or not: the mic doesn't have to
     /// be open) into the data folder's voicetracks folder.
-    pub fn record_voice(&self, name: &str) -> ApiResult {
+    // --- the preview output (headphones): hearing the songs around a voice track ---
+
+    /// The preview output, opened (again) for the device set; 409 when none is.
+    fn preview_out<'a>(&self, side: &'a mut PreviewSide) -> Result<&'a mut Preview, (u16, String)> {
+        let wanted = self.config.lock().unwrap().preview_device.clone();
+        let Some(wanted) = wanted else {
+            side.out = None;
+            return Err((409, "no headphones output is set (Options › Devices)".into()));
+        };
+        let stale = side.out.as_ref().is_none_or(|p| p.shared.lost.load(Ordering::Acquire)) || side.opened_for.as_deref() != Some(wanted.as_str());
+        if stale {
+            side.out = None;
+            match Preview::open(&wanted, self.clock.rate) {
+                Ok(preview) => {
+                    self.log(&format!("headphones output: {} ({} Hz)", preview.name, preview.rate));
+                    side.out = Some(preview);
+                    side.opened_for = Some(wanted);
+                    side.error = None;
+                }
+                Err(e) => {
+                    side.error = Some(e.clone());
+                    return Err((409, format!("headphones output: {e}")));
+                }
+            }
+        }
+        side.out.as_mut().ok_or((500, "no headphones output".into()))
+    }
+
+    /// Plays `file` from `from` seconds in the file (at least its cue in) in a slot of the preview
+    /// output, with its cue points and loudness as on air.
+    fn preview_file(&self, side: &mut PreviewSide, slot: usize, file: &str, from: f64) -> Result<(), (u16, String)> {
+        let (mut how, _) = self.how_to_open(file);
+        how.cue_in = how.cue_in.max(from);
+        how.seek = true;
+        let preview = self.preview_out(side)?;
+        let (deck, ring) = deck::open(0, file, preview.rate, how).map_err(|e| (404, e))?;
+        preview.play(slot, deck, ring).map_err(|e| (500, e))
+    }
+
+    /// Where a file's sound ends (its cue out, else its length), in seconds in the file.
+    fn end_of(&self, file: &str) -> f64 {
+        let length = self.length_of(file);
+        self.cues.get(file).cue_out.unwrap_or(length).min(length)
+    }
+
+    /// POST /api/preview: plays a file on the headphones (`from` seconds; negative: before its end).
+    pub fn preview(&self, body: &Value) -> ApiResult {
+        let file = body["file"].as_str().filter(|f| !f.is_empty()).ok_or_else(|| bad("file is missing"))?.to_string();
+        let from = body["from"].as_f64().unwrap_or(0.0);
+        let start = if from < 0.0 { (self.end_of(&file) + from).max(0.0) } else { from };
+        let mut side = self.preview.lock().unwrap();
+        self.preview_file(&mut side, crate::preview::BEFORE, &file, start)?;
+        Ok(json!({"file": file, "from": (start * 1000.0).round() / 1000.0}))
+    }
+
+    pub fn preview_stop(&self) -> ApiResult {
+        let mut side = self.preview.lock().unwrap();
+        if let Some(out) = side.out.as_mut() {
+            out.stop(crate::preview::BEFORE);
+            out.stop(crate::preview::AFTER);
+        }
+        side.talk = None;
+        Ok(json!({"stopped": true}))
+    }
+
+    fn preview_json(&self) -> Value {
+        let side = self.preview.lock().unwrap();
+        let seconds = |slot| side.out.as_ref().and_then(|p| p.seconds(slot)).map(|s| (s * 100.0).round() / 100.0);
+        let talk_in = side.talk.as_ref().map(|t| {
+            let played = side.out.as_ref().and_then(|p| p.seconds(crate::preview::BEFORE)).unwrap_or(0.0);
+            ((t.at - played).max(0.0) * 10.0).round() / 10.0
+        });
+        json!({
+            "device": side.out.as_ref().map(|p| p.name.clone()),
+            "error": side.error,
+            "before": seconds(crate::preview::BEFORE),
+            "after": seconds(crate::preview::AFTER),
+            "talk_in": talk_in,
+        })
+    }
+
+    /// Each tick: starts the recording waiting for the song before to reach its talk point.
+    fn watch_preview(&self) {
+        let name = {
+            let mut side = self.preview.lock().unwrap();
+            let Some(talk) = side.talk.as_ref() else { return };
+            let played = side.out.as_ref().and_then(|p| p.seconds(crate::preview::BEFORE));
+            // there, or the song stopped (or never started) for longer than it should have taken
+            let due = played.is_some_and(|s| s >= talk.at) || (played.is_none() && Instant::now() >= talk.deadline);
+            if !due {
+                return;
+            }
+            side.talk.take().map(|t| t.name)
+        };
+        if let Some(name) = name {
+            let started = self.start_recording(&name);
+            let mut side = self.preview.lock().unwrap();
+            match started {
+                Ok(_) => side.rec_started = Some(Instant::now()),
+                Err((_, e)) => {
+                    side.error = Some(format!("recording: {e}"));
+                    if let Some(out) = side.out.as_mut() {
+                        out.stop(crate::preview::BEFORE);
+                    }
+                }
+            }
+        }
+    }
+
+    /// POST /api/voicetracks/next: the song after starts on the headphones (as it will on air,
+    /// that far into the voice track).
+    pub fn preview_next(&self) -> ApiResult {
+        let mut side = self.preview.lock().unwrap();
+        let file = side.after.clone().ok_or_else(|| (409, "no song after was given when recording started".to_string()))?;
+        if side.rec_started.is_none() {
+            return Err((409, "not recording yet".into()));
+        }
+        let (how, _) = self.how_to_open(&file);
+        self.preview_file(&mut side, crate::preview::AFTER, &file, how.cue_in)?;
+        side.next_started = Some(Instant::now());
+        Ok(json!({"playing": file}))
+    }
+
+    /// POST /api/voicetracks/record: records at once, or with `before` (a file) plays its last `lead`
+    /// seconds on the headphones and starts recording `overlap_before` before it ends (as the voice
+    /// track will start on air); `after`, the song after, plays on POST /api/voicetracks/next.
+    pub fn record_voice(&self, body: &Value) -> ApiResult {
+        let name = body["name"].as_str().unwrap_or("").to_string();
+        let after = body["after"].as_str().filter(|f| !f.is_empty()).map(String::from);
+        let Some(before) = body["before"].as_str().filter(|f| !f.is_empty()).map(String::from) else {
+            let answer = self.start_recording(&name)?;
+            let mut side = self.preview.lock().unwrap();
+            side.rec_started = Some(Instant::now());
+            side.next_started = None;
+            side.after = after;
+            return Ok(answer);
+        };
+        let lead = body["lead"].as_f64().unwrap_or(8.0);
+        let overlap = body["overlap_before"].as_f64().unwrap_or(2.0);
+        if !(1.0..=30.0).contains(&lead) || !(0.0..=30.0).contains(&overlap) {
+            return Err(bad("lead is 1 to 30 s, overlap_before 0 to 30 s"));
+        }
+        {
+            let input = self.input.lock().unwrap();
+            if input.recorder.is_some() {
+                return Err((409, "already recording".into()));
+            }
+            if input.running.is_none() {
+                return Err((409, input.error.clone().unwrap_or_else(|| "no input is set (POST /api/input)".into())));
+            }
+        }
+        let end = self.end_of(&before);
+        let from = (end - lead).max(self.cues.get(&before).cue_in.unwrap_or(0.0));
+        let at = (end - overlap - from).max(0.0);
+        let mut side = self.preview.lock().unwrap();
+        if side.talk.is_some() {
+            return Err((409, "already waiting to record".into()));
+        }
+        self.preview_file(&mut side, crate::preview::BEFORE, &before, from)?;
+        side.talk = Some(Talk { at, name, deadline: Instant::now() + StdDuration::from_secs_f64(at + 3.0) });
+        side.after = after;
+        side.rec_started = None;
+        side.next_started = None;
+        self.log(&format!("voice track: hearing the end of {before}, recording in {at:.1} s"));
+        Ok(json!({"waiting": true, "talk_in": (at * 10.0).round() / 10.0}))
+    }
+
+    fn start_recording(&self, name: &str) -> ApiResult {
         let mut input = self.input.lock().unwrap();
         if input.recorder.is_some() {
             return Err((409, "already recording".into()));
@@ -2116,6 +2312,18 @@ impl Engine {
 
     /// Ends the recording: the file and its length.
     pub fn stop_recording(&self) -> ApiResult {
+        {
+            // still waiting to start: called off
+            let mut side = self.preview.lock().unwrap();
+            if side.talk.take().is_some() {
+                if let Some(out) = side.out.as_mut() {
+                    out.stop(crate::preview::BEFORE);
+                    out.stop(crate::preview::AFTER);
+                }
+                side.after = None;
+                return Ok(json!({"cancelled": true}));
+            }
+        }
         let recorder = {
             let mut input = self.input.lock().unwrap();
             input.shared.recording.store(false, Ordering::Release);
@@ -2132,7 +2340,18 @@ impl Engine {
         let frames = result.map_err(|e| (500, e))?;
         let seconds = frames as f64 / self.clock.rate as f64;
         self.log(&format!("voice track recorded: {} ({seconds:.1} s)", recorder.path.display()));
-        Ok(json!({"file": recorder.path.to_string_lossy(), "seconds": (seconds * 100.0).round() / 100.0}))
+        // the song after started this long before the recording ended: the voice track's overlap_after
+        let overlap_after = {
+            let mut side = self.preview.lock().unwrap();
+            let overlap = side.rec_started.zip(side.next_started).map(|(r, n)| (seconds - n.duration_since(r).as_secs_f64()).clamp(0.0, 30.0));
+            if let Some(out) = side.out.as_mut() {
+                out.stop(crate::preview::BEFORE);
+                out.stop(crate::preview::AFTER);
+            }
+            (side.rec_started, side.next_started, side.after) = (None, None, None);
+            overlap.map(|o| (o * 10.0).round() / 10.0)
+        };
+        Ok(json!({"file": recorder.path.to_string_lossy(), "seconds": (seconds * 100.0).round() / 100.0, "overlap_after": overlap_after}))
     }
 
     /// The voice tracks recorded (newest first), and the recording under way.
@@ -2562,6 +2781,7 @@ impl Engine {
             "auto_mix_db": c.auto_mix_db,
             "loudness_target": c.loudness_target,
             "crossfade_seconds": c.crossfade_seconds,
+            "preview_device": c.preview_device,
             "restart_needed": restart,
         })
     }
@@ -2593,6 +2813,13 @@ impl Engine {
             Some(Value::String(name)) => Some(Some(name.trim().to_string())),
             Some(_) => return Err(bad("device is a name, or null for the default output")),
         };
+        let preview_device = match fields.get("preview_device") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(name)) if name.trim().is_empty() => Some(None),
+            Some(Value::String(name)) => Some(Some(name.trim().to_string())),
+            Some(_) => return Err(bad("preview_device is a name, or null for none")),
+        };
         let delay = number("output_delay_ms", 0.0, 1000.0)?;
         let silence_db = number("silence_db", -90.0, -20.0)?;
         let target = number("loudness_target", -30.0, -6.0)?;
@@ -2606,6 +2833,9 @@ impl Engine {
             let mut c = self.config.lock().unwrap();
             if let Some(d) = device {
                 c.device = d;
+            }
+            if let Some(d) = preview_device {
+                c.preview_device = d;
             }
             if let Some(v) = delay {
                 c.output_delay_ms = v;

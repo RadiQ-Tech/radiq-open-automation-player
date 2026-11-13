@@ -5,6 +5,7 @@ starting over its end and the next song starting over the voice's end, to the mi
     python tools/voicetrack_test.py [--log]
 """
 import json
+import math
 import shutil
 import struct
 import subprocess
@@ -123,6 +124,68 @@ def main():
         call("POST", "/cues", {"file": track["file"]})
         code, answer = call("POST", "/queue", {"files": [str(work / "a.wav")], "after": 999999})
         results.append(check("after an item that isn't there: 404", code == 404, answer.get("error")))
+
+        # hearing the songs while recording, on the headphones output ("null": timed, no sound)
+        call("POST", "/stop")
+        call("POST", "/queue/clear", {})
+        time.sleep(2.0)  # the level meter falls back
+        a, b = str(work / "a.wav"), str(work / "b.wav")
+        code, answer = call("POST", "/preview", {"file": a})
+        results.append(check("no headphones output set: the preview is refused", code == 409 and "headphones" in answer.get("error", ""), answer.get("error")))
+        code, answer = call("POST", "/settings", {"preview_device": "null"})
+        results.append(check("the headphones output is set", code == 200 and answer.get("preview_device") == "null", answer.get("preview_device")))
+        quiet = max(call("GET", "/status")[1]["level_db"])
+        code, answer = call("POST", "/preview", {"file": a, "from": -2})
+        time.sleep(0.6)
+        status = call("GET", "/status")[1]
+        heard = (status.get("preview") or {}).get("before")
+        results.append(check("a song plays on the headphones (from 2 s before its end), not on air",
+                             code == 200 and answer.get("from") == 3.0 and heard is not None and 0.4 < heard < 0.9 and max(status["level_db"]) <= quiet,
+                             f"from {answer.get('from')}, {heard} s in, on air {max(status['level_db'])} dBFS (before {quiet})"))
+        time.sleep(1.8)
+        results.append(check("...and stops at its end", (call("GET", "/status")[1].get("preview") or {}).get("before") is None))
+        # a long song (10 minutes at 8 kHz): it starts near its end at once (the decoder jumps there)
+        period = b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * k / 16))) for k in range(16))
+        with wave.open(str(work / "long.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(period * (600 * 8000 // 16))
+        call("POST", "/preview", {"file": str(work / "long.wav"), "from": -5})
+        time.sleep(0.4)
+        heard = (call("GET", "/status")[1].get("preview") or {}).get("before")
+        results.append(check("a 10-minute song starts near its end at once", heard is not None and heard > 0.25, heard))
+        call("POST", "/preview/stop")
+
+        code, answer = call("POST", "/voicetracks/next")
+        results.append(check("the song after can't start when not recording", code == 409, answer.get("error")))
+        asked = time.time()
+        code, answer = call("POST", "/voicetracks/record", {"name": "With songs", "before": a, "after": b, "lead": 3, "overlap_before": 1})
+        results.append(check("recording with the songs waits for the song before (talk in 3 - 1 = 2 s)", code == 200 and answer.get("waiting") and answer.get("talk_in") == 2.0, answer))
+        started = None
+        while time.time() - asked < 4:
+            if call("GET", "/status")[1]["mic"]["recording"]:
+                started = time.time() - asked
+                break
+            time.sleep(0.02)
+        results.append(check("the recording starts 1 s before the song before ends", started is not None and 1.95 < started < 2.2, started and f"{started:.2f} s"))
+        time.sleep(1.0)
+        code, answer = call("POST", "/voicetracks/next")
+        time.sleep(0.6)
+        after = (call("GET", "/status")[1].get("preview") or {}).get("after")
+        results.append(check("the song after starts on the headphones when asked", code == 200 and after is not None and after > 0.3, after))
+        code, done = call("POST", "/voicetracks/stop")
+        time.sleep(0.1)
+        overlap = done.get("overlap_after")
+        results.append(check("stopping gives the overlap after: how long the song after played under the voice", code == 200 and overlap is not None and 0.5 <= overlap <= 0.9,
+                             f"{overlap} s of {done.get('seconds')} s"))
+        status = call("GET", "/status")[1].get("preview") or {}
+        results.append(check("...and the headphones stop", status.get("before") is None and status.get("after") is None, status))
+        call("POST", "/voicetracks/record", {"name": "Called off", "before": a, "lead": 5})
+        time.sleep(0.3)
+        code, answer = call("POST", "/voicetracks/stop")
+        mic = call("GET", "/status")[1]["mic"]
+        results.append(check("stopped while waiting: called off, nothing recorded", code == 200 and answer.get("cancelled") and not mic["recording"], answer))
 
         call("POST", "/input", {"device": None})
         code, answer = call("POST", "/voicetracks/record", {"name": "x"})

@@ -13,7 +13,8 @@ use rubato::{Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo, TrackType};
+use symphonia::core::units::Time;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
@@ -49,6 +50,9 @@ pub struct Open {
     /// Cue points (seconds in the file): it starts at `cue_in` and ends at `cue_out`.
     pub cue_in: f64,
     pub cue_out: Option<f64>,
+    /// Jump to near the cue in instead of decoding up to it (quick to start far into a file; the
+    /// headphones use it: on air, positions are counted from the file's start to the frame).
+    pub seek: bool,
 }
 
 /// Fade in after a cue in and out before a cue out (a cut in the middle of the music clicks).
@@ -163,9 +167,9 @@ fn decode(
         Ok(format) => format,
         Err(error) => return fail(deck, &opened, error),
     };
-    let (track_id, params, frames) = match format.default_track(TrackType::Audio) {
+    let (track_id, params, frames, time_base) = match format.default_track(TrackType::Audio) {
         Some(track) => match track.codec_params.as_ref().and_then(|p| p.audio()) {
-            Some(params) => (track.id, params.clone(), track.num_frames),
+            Some(params) => (track.id, params.clone(), track.num_frames, track.time_base),
             None => return fail(deck, &opened, format!("{path}: no audio in the file")),
         },
         None => return fail(deck, &opened, format!("{path}: no audio in the file")),
@@ -187,6 +191,16 @@ fn decode(
     out.cue_in = at(how.cue_in);
     out.cue_out = how.cue_out.map(at).filter(|end| *end > at(how.cue_in));
     out.ramp = at(CUE_RAMP_SECONDS).max(1);
+    if how.seek && how.cue_in > 2.0 {
+        // to a second before it (where the seek lands is then counted from), the rest decoded
+        let to = Time::try_from_secs_f64(how.cue_in - 1.0).and_then(|time| format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(track_id) }).ok());
+        if let Some(to) = to {
+            let landed = time_base.and_then(|tb| tb.calc_time(to.actual_ts)).map(|t| t.as_secs_f64()).unwrap_or(to.actual_ts.get() as f64 / in_rate.max(1) as f64);
+            decoder.reset();
+            out.cue_in = at(how.cue_in - landed);
+            out.cue_out = how.cue_out.map(|o| at(o - landed)).filter(|end| *end > out.cue_in);
+        }
+    }
     let mut samples: Vec<f32> = Vec::new();
     loop {
         if deck.stop.load(Ordering::Acquire) {

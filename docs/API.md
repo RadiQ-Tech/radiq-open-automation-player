@@ -30,7 +30,11 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/input/open` | `{"value": true}` | opens or closes the mic (409 when there is no input) |
 | `GET /api/voicetracks` | | `{recording: file or null, files: [{file, name, seconds}]}` (newest first) |
 | `POST /api/voicetracks/record` | `{"name": "Into the news"}` | starts recording the input to `voicetracks\<date time> <name>.wav` in the data folder (409 if there is no input or it records already) |
-| `POST /api/voicetracks/stop` | `{}` | `{file, seconds}` |
+| `POST /api/voicetracks/record` | `{"name": "Into the news", "before": "D:\\a.mp3", "after": "D:\\b.mp3", "lead": 10, "overlap_before": 2}` | with `before`: hearing the songs on the headphones (`preview_device`). The last `lead` seconds of `before` play there and recording starts `overlap_before` before it ends: `{waiting: true, talk_in}` (the status' `mic.recording` turns true then); 409 when no headphones output is set |
+| `POST /api/voicetracks/next` | `{}` | the song `after` starts on the headphones, under the voice; 409 when not recording or no `after` was given |
+| `POST /api/voicetracks/stop` | `{}` | `{file, seconds, overlap_after}` (`overlap_after`: how long the song after played under the voice, null if it wasn't started); `{cancelled: true}` when still waiting to start |
+| `POST /api/preview` | `{"file": "D:\\a.mp3", "from": -10}` | plays a file on the headphones (`from` seconds in; negative: before its end) |
+| `POST /api/preview/stop` | `{}` | stops the headphones |
 | `GET /api/plans` | | the hours planned ahead: `[{hour, made, items, voice_tracks, taken, on_air}]` |
 | `GET /api/plan?hour=2026-11-13T18:00` | | `{hour, made, taken, on_air, ends_at, over_by, items: [{index, file, title, artist, category, voice, starts_at, length, taken}]}` (`starts_at` allows for voice-track overlaps and RadiQ's events; `over_by`: seconds past the end of the hour, negative = short); 404 when there is none |
 | `POST /api/plan` | `{"hour": "2026-11-13T18:00", "make": true, "replace": false}` | makes the hour's plan: the songs the music scheduler picks for it (its clock, the rules, timing); 409 if there is one (unless `replace`) or it is on air; 400 for an hour that has begun |
