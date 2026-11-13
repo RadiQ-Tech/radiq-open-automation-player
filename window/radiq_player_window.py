@@ -1099,8 +1099,14 @@ class Waveform(QWidget):
 
     clicked = pyqtSignal(float)
     listen = pyqtSignal(float)
+    # cutting (drag a part) and drawing the level (click a point); Ctrl+click takes one away
+    cut = pyqtSignal(float, float)
+    level_point = pyqtSignal(float, float)
+    remove_at = pyqtSignal(float)
     COLORS = {"cue_in": theme.GREEN, "mix": theme.AMBER, "cue_out": theme.RED}
     LABELS = {"cue_in": "in", "mix": "mix", "cue_out": "out"}
+    # the drawn level's scale: the top is +12 dB, the bottom -60 dB
+    DB_TOP, DB_BOTTOM = 12.0, -60.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1113,6 +1119,9 @@ class Waveform(QWidget):
         self.hover = None
         self.playhead = None
         self.note = "Reading the waveform…"
+        self.mode = "point"  # or "cut", "level"
+        self.cuts, self.envelope = [], []
+        self.drag_from, self.selection = None, None
 
     def set_wave(self, seconds, peaks):
         self.seconds, self.peaks = max(seconds, 0.001), peaks
@@ -1123,6 +1132,18 @@ class Waveform(QWidget):
     def set_points(self, points, auto_mix=None):
         self.points, self.auto_mix = dict(points), auto_mix
         self.update()
+
+    def set_edits(self, cuts, envelope):
+        self.cuts, self.envelope = [list(c) for c in cuts], [list(p) for p in envelope]
+        self.update()
+
+    def y_of(self, db, height):
+        return (self.DB_TOP - db) / (self.DB_TOP - self.DB_BOTTOM) * height
+
+    def db_of(self, y):
+        height = max(self.height() - 16, 1)
+        db = self.DB_TOP - y / height * (self.DB_TOP - self.DB_BOTTOM)
+        return round(min(max(db, self.DB_BOTTOM), self.DB_TOP) * 2) / 2
 
     def x_of(self, t):
         start, end = self.view
@@ -1163,6 +1184,40 @@ class Waveform(QWidget):
         if self.points.get("cue_out") is not None:
             x = self.x_of(self.points["cue_out"])
             p.fillRect(QRectF(x, 0, w - x, h - ruler), shade)
+        # the parts cut out, and the part being chosen
+        cut_shade = QColor(theme.RED)
+        cut_shade.setAlpha(80)
+        for a, b in self.cuts + ([list(self.selection)] if self.selection else []):
+            x0, x1 = self.x_of(min(a, b)), self.x_of(max(a, b))
+            p.fillRect(QRectF(x0, 0, max(x1 - x0, 1), h - ruler), shade if [a, b] in self.cuts else cut_shade)
+            if [a, b] in self.cuts:
+                p.setPen(QPen(QColor(theme.RED), 1))
+                p.drawLine(int(x0), 0, int(x1), h - ruler)
+                p.drawLine(int(x0), h - ruler, int(x1), 0)
+                p.drawText(QPointF(x0 + 3, h - ruler - 4), "cut")
+        # the level drawn by hand (and 0 dB while drawing)
+        if self.envelope or self.mode == "level":
+            height = h - ruler
+            if self.mode == "level":
+                pen = QPen(QColor(theme.TEXT_DIM))
+                pen.setStyle(Qt.PenStyle.DotLine)
+                p.setPen(pen)
+                y0 = self.y_of(0.0, height)
+                p.drawLine(0, int(y0), w, int(y0))
+                p.drawText(QPointF(4, y0 - 3), "0 dB")
+            if self.envelope:
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                p.setPen(QPen(QColor(theme.AMBER), 2))
+                pts = [QPointF(self.x_of(t), self.y_of(db, height)) for t, db in self.envelope]
+                first, last = pts[0], pts[-1]
+                line = [QPointF(0, first.y())] + pts + [QPointF(w, last.y())]
+                for a, b in zip(line, line[1:]):
+                    p.drawLine(a, b)
+                p.setBrush(QColor(theme.AMBER))
+                for point in pts:
+                    p.drawEllipse(point, 3, 3)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         # the time ruler
         span = end - start
         step = next((s for s in (0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300) if span / s <= 10), 600)
@@ -1201,10 +1256,26 @@ class Waveform(QWidget):
             p.drawText(QPointF(min(x + 4, w - 60), h - ruler - 4), text)
 
     def mousePressEvent(self, event):
+        t = round(self.t_of(event.position().x()), 2)
         if event.button() == Qt.MouseButton.LeftButton and self.peaks:
-            self.clicked.emit(round(self.t_of(event.position().x()), 2))
+            if self.mode != "point" and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.remove_at.emit(t)
+            elif self.mode == "cut":
+                self.drag_from, self.selection = t, (t, t)
+            elif self.mode == "level":
+                self.level_point.emit(t, self.db_of(event.position().y()))
+            else:
+                self.clicked.emit(t)
         elif event.button() == Qt.MouseButton.RightButton and self.peaks:
-            self.listen.emit(round(self.t_of(event.position().x()), 2))
+            self.listen.emit(t)
+
+    def mouseReleaseEvent(self, event):
+        if self.drag_from is not None and event.button() == Qt.MouseButton.LeftButton:
+            a, b = sorted((self.drag_from, round(self.t_of(event.position().x()), 2)))
+            self.drag_from, self.selection = None, None
+            if b - a >= 0.05:
+                self.cut.emit(a, b)
+            self.update()
 
     def set_playhead(self, seconds):
         if seconds != self.playhead:
@@ -1216,7 +1287,10 @@ class Waveform(QWidget):
             return
         self.hover = self.t_of(event.position().x())
         if event.buttons() & Qt.MouseButton.LeftButton:
-            self.clicked.emit(round(self.hover, 2))
+            if self.mode == "cut" and self.drag_from is not None:
+                self.selection = (self.drag_from, round(self.hover, 2))
+            elif self.mode == "point":
+                self.clicked.emit(round(self.hover, 2))
         self.update()
 
     def leaveEvent(self, event):
@@ -1262,6 +1336,10 @@ class CueDialog(QDialog):
         self.wave = Waveform()
         self.wave.clicked.connect(self.wave_clicked)
         self.wave.listen.connect(lambda at: self.listen(at, 8.0))
+        self.wave.cut.connect(self.add_cut)
+        self.wave.level_point.connect(self.add_level_point)
+        self.wave.remove_at.connect(self.remove_at)
+        self.cuts, self.envelope = [], []
         layout.addWidget(self.wave, 1)
         row = QHBoxLayout()
         row.addWidget(QLabel("Listen (headphones)"))
@@ -1285,11 +1363,29 @@ class CueDialog(QDialog):
         self.click_sets = QComboBox()
         for key, label, _ in self.POINTS:
             self.click_sets.addItem(label, key)
+        self.click_sets.addItem("A part to cut out (drag over it)", "cut")
+        self.click_sets.addItem("The level (click to add a point)", "level")
         self.click_sets.setCurrentIndex(1)
+        self.click_sets.currentIndexChanged.connect(lambda _: self.set_mode())
         row.addWidget(self.click_sets)
-        zoom = QLabel("(the mouse wheel zooms in and out)")
-        zoom.setObjectName("hint")
-        row.addWidget(zoom)
+        self.click_hint = QLabel("(the mouse wheel zooms in and out)")
+        self.click_hint.setObjectName("hint")
+        row.addWidget(self.click_hint)
+        row.addStretch()
+        layout.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Edit"))
+        for text, slot, tip in (("Fade in", self.fade_in, "The level rises from silence over the first second (from the cue in)"),
+                                ("Fade out", self.fade_out, "The level falls to silence over the last 2 seconds (before the cue out)"),
+                                ("Clear cuts", self.clear_cuts, "Puts back every part cut out"),
+                                ("Clear level", self.clear_level, "Takes away the level drawn by hand")):
+            button = make_button(text, slot)
+            button.setToolTip(tip)
+            button.setAutoDefault(False)
+            row.addWidget(button)
+        self.edits_label = QLabel("")
+        self.edits_label.setObjectName("hint")
+        row.addWidget(self.edits_label)
         row.addStretch()
         layout.addLayout(row)
         self.auto_mix = None
@@ -1330,7 +1426,7 @@ class CueDialog(QDialog):
                               "(e.g. a voice track recorded too quietly)")
         form.addRow("Level", self.level)
         layout.addLayout(form)
-        hint = QLabel("Cue in and cue out are cut with a 5 ms fade, so nothing clicks. Without a mix point set here, "
+        hint = QLabel("Cue in, cue out and the cuts are made with a 5 ms fade, so nothing clicks. Without a mix point set here, "
                       "a song in the music folders gets one where its fade-out begins (Options › Files).")
         hint.setWordWrap(True)
         hint.setObjectName("hint")
@@ -1416,6 +1512,77 @@ class CueDialog(QDialog):
         use.setChecked(True)
         box.setValue(seconds)
 
+    # --- cuts and the level drawn by hand ---
+
+    def set_mode(self):
+        mode = self.click_sets.currentData()
+        self.wave.mode = mode if mode in ("cut", "level") else "point"
+        self.click_hint.setText({"cut": "(drag over it; Ctrl+click a cut puts it back)",
+                                 "level": "(top +12 dB, bottom silent; Ctrl+click removes a point)"}
+                                .get(mode, "(the mouse wheel zooms in and out)"))
+        self.wave.update()
+
+    def show_edits(self):
+        self.wave.set_edits(self.cuts, self.envelope)
+        cut = sum(b - a for a, b in self.cuts)
+        parts = []
+        if self.cuts:
+            parts.append(f"{len(self.cuts)} cut{'s' if len(self.cuts) > 1 else ''} ({seconds_text(cut)} left out)")
+        if self.envelope:
+            parts.append(f"level drawn ({len(self.envelope)} points)")
+        self.edits_label.setText(", ".join(parts))
+
+    def add_cut(self, a, b):
+        cuts = sorted(self.cuts + [[a, b]])
+        merged = []
+        for cut in cuts:
+            if merged and cut[0] <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], cut[1])
+            else:
+                merged.append(list(cut))
+        self.cuts = merged
+        self.show_edits()
+
+    def add_level_point(self, t, db):
+        near = (self.wave.view[1] - self.wave.view[0]) * 0.01
+        self.envelope = sorted([p for p in self.envelope if abs(p[0] - t) > near] + [[t, db]])
+        self.show_edits()
+
+    def remove_at(self, t):
+        if self.wave.mode == "cut":
+            self.cuts = [c for c in self.cuts if not c[0] <= t <= c[1]]
+        elif self.envelope:
+            nearest = min(self.envelope, key=lambda p: abs(p[0] - t))
+            self.envelope.remove(nearest)
+        self.show_edits()
+
+    def ends(self):
+        start = self.point("cue_in") or 0.0
+        end = self.point("cue_out") if self.point("cue_out") is not None else self.wave.seconds
+        return start, end
+
+    def fade_in(self):
+        start, end = self.ends()
+        top = min(start + 1.0, end)
+        self.envelope = sorted([p for p in self.envelope if not start <= p[0] <= top] + [[round(start, 2), -60.0], [round(top, 2), 0.0]])
+        self.show_edits()
+
+    def fade_out(self):
+        start, end = self.ends()
+        if not end:
+            return
+        low = max(end - 2.0, start)
+        self.envelope = sorted([p for p in self.envelope if not low <= p[0] <= end] + [[round(low, 2), 0.0], [round(end, 2), -60.0]])
+        self.show_edits()
+
+    def clear_cuts(self):
+        self.cuts = []
+        self.show_edits()
+
+    def clear_level(self):
+        self.envelope = []
+        self.show_edits()
+
     def loaded(self, answer, error):
         if error or not isinstance(answer, dict):
             self.about.setText(f"⚠ The cue points couldn't be read: {error or 'no answer'}")
@@ -1430,6 +1597,9 @@ class CueDialog(QDialog):
             shown.setText(seconds_text(box.value()))
             use.setChecked(value is not None)
         self.level.setValue(answer.get("gain_db") or 0.0)
+        self.cuts = [list(c) for c in answer.get("cuts") or []]
+        self.envelope = [list(p) for p in answer.get("envelope") or []]
+        self.show_edits()
         parts = [f"Length {seconds_text(length)}." if length else "Length not known until it plays."]
         self.auto_mix = answer.get("plays_with_mix") if answer.get("auto_mix") else None
         self.show_points()
@@ -1444,12 +1614,16 @@ class CueDialog(QDialog):
         for use, _, _ in self.fields.values():
             use.setChecked(False)
         self.level.setValue(0.0)
+        self.cuts, self.envelope = [], []
+        self.show_edits()
 
     def save(self):
         body = {"file": self.file}
         for key, (use, box, _) in self.fields.items():
             body[key] = round(box.value(), 3) if use.isChecked() else None
         body["gain_db"] = round(self.level.value(), 1) or None
+        body["cuts"] = [[round(a, 3), round(b, 3)] for a, b in self.cuts]
+        body["envelope"] = [[round(t, 3), round(db, 1)] for t, db in self.envelope]
 
         def done(answer, error):
             if error:

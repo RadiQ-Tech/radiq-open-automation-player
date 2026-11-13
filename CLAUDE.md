@@ -66,7 +66,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   the stream), a Shoutcast 2 stream ID: 27 checks.
 - `python tools/cue_test.py` - cue and mix points (port 9384): refused points, cue in/out to the ms,
   a mix point by hand, the automatic one at a library song's fade-out, the waveform, listening on
-  the headphones ("null"): 22 checks.
+  the headphones ("null"), parts cut out and a level drawn by hand: 29 checks.
 - `python tools/timing_test.py` - timing the music to events (port 9379): the music before a hard
   event ends on time (fillers), the event on the ms, a soft event on time, the queue's expected
   starts vs the play log, re-fitting after a song is added by hand: 12 checks.
@@ -107,7 +107,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Cue points (`cues.rs`, `cues.json`): cue in/out are cut in `Pusher::emit` (file positions at the
   engine's rate); `DeckShared::first_frame` is where in the file the deck began (cue in + trimmed
   silence), so `Engine::advance` turns a mix point into an engine frame. The automatic mix point is
-  `loudness::Entry::fades` (measured in `deck::measure`), for library songs only.
+  `loudness::Entry::fades` (measured in `deck::measure`), for library songs only. Cuts and the drawn
+  level (`Cue::cuts`, `Cue::envelope`) are applied in `Pusher::emit` too (`Open::cuts`, `envelope_db`);
+  `how_to_open` moves a later mix point back by the seconds cut before it.
 - Wall clock vs frames: `Engine::frame_of`/`time_of` allow for the wall clock's measured rate
   (`WallRate`, sampled each tick), so events stay on time while the system slews its clock.
 - Music scheduling (`music.rs` the rules, `Engine::fill` in player.rs): each tick while playing, the

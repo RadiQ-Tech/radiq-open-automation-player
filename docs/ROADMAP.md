@@ -418,6 +418,21 @@ air, or with headphones, before a station uses it.
   the guest's mic opened alone with its own dip, mic 1's dip when the guest closes, mic 3 refused, a mic
   taken away closed and saved, put back closed).
 
+## Voice tracks: cuts and fades drawn by hand (after 0.16.0, not released yet)
+
+- Cue points… (also *Edit…* for a voice track): *Clicking the waveform sets* can be **A part to cut
+  out** (drag over it; a stumble in the middle of a link) or **The level** (click points: higher is
+  louder); **Fade in**, **Fade out**, **Clear cuts**, **Clear level**; Ctrl+click takes a cut or a point
+  away. The waveform shows the cuts and the drawn level.
+- Engine: `cues.json` keeps `cuts` and `envelope`; the decoder (`Pusher::emit`) leaves the cut parts
+  out with a 5 ms ramp each side and applies the drawn level, so the play log, crossfades and the
+  queue's times stay exact (the length hint and a later mix point allow for the cuts). Any file can
+  have them, not only voice tracks.
+- Tests: `cargo test` (cuts put in order and joined, refused when backwards, past the end, over the mix
+  point or leaving nothing; the level's range), `tools/cue_test.py` (29 checks; new: cuts saved in
+  order, 1.5 s cut out plays 3.500 s, refused cuts, kept when not sent, a level 12 dB down heard 12 dB
+  down, a drawn fade-in silent then full, a level past +12 dB refused and null clearing it).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).

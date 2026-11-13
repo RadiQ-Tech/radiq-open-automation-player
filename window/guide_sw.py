@@ -87,7 +87,8 @@ lake, gain na usafishaji wake. Kila kimoja kina kitufe chake karibu na <b>Mic</b
 kikubwa zaidi cha vile vilivyo wazi. Voice tracks zinarekodiwa kutoka cha kwanza.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) inarekodi kiunganishi (link) kutoka kwenye mic na kukiweka baada ya
 wimbo: kinaanza juu ya mwisho wa wimbo na wimbo unaofuata unaanza kinapoisha. <b>Edit…</b> inakata
-rekodi na kuweka sauti yake. Ukiweka alama <i>Hear the songs on the headphones</i>, mwisho wa wimbo uliotangulia
+rekodi na kuweka sauti yake; hapo unaweza pia kuondoa kipande katikati (kosa la kutamka) na kuchora fade kwa
+mkono kwenye waveform. Ukiweka alama <i>Hear the songs on the headphones</i>, mwisho wa wimbo uliotangulia
 unapigwa kwenye headphones zako na kurekodi kunaanza wakati sahihi; <b>Song after ▶</b> inaanzisha wimbo
 unaofuata chini ya sauti yako.</p>"""),
     ("plans", "Kurekodi viunganishi mapema", """

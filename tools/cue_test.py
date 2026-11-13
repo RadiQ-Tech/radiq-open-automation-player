@@ -188,6 +188,41 @@ def main():
         code, answer = call("POST", "/cues", {"file": str(c)})
         saved = json.loads((data / "cues.json").read_text(encoding="utf-8"))
         results.append(check("...and cleared", code == 200 and answer.get("mix") is None and [Path(s["file"]).name for s in saved] == ["a.wav"], saved))
+
+        # 6. a part cut out of the middle, and a level drawn by hand (a.wav: 6 s, cue in 1 s)
+        call("POST", "/settings", {"crossfade_seconds": 0})
+        code, answer = call("POST", "/cues", {"file": str(a), "cue_in": 1.0, "cuts": [[3.0, 3.5], [2.0, 3.2]]})
+        results.append(check("cuts are saved in order, those that touch made one", code == 200 and answer.get("cuts") == [[2.0, 3.5]], answer.get("cuts")))
+        g = gap(a, media / "b.wav", 4.5)
+        results.append(check("1.5 s cut out of the middle: it plays 3.500 s (5 - 1.5)", g is not None and abs(g - 3.5) < 0.002, shown(g)))
+        code, answer = call("POST", "/cues", {"file": str(a), "cue_in": 1.0, "mix": 2.5})
+        code2, answer2 = call("POST", "/cues", {"file": str(a), "cue_in": 1.0, "cuts": [[0.5, 5.98]]})
+        results.append(check("a mix point in a cut, or cuts leaving nothing, are refused", code == 400 and code2 == 400, (answer.get("error"), answer2.get("error"))))
+        code, answer = call("POST", "/cues", {"file": str(a), "cue_in": 1.0, "gain_db": 3})
+        results.append(check("points set without cuts keep them", code == 200 and answer.get("cuts") == [[2.0, 3.5]], answer.get("cuts")))
+
+        def level_of(path, wait=1.5):
+            call("POST", "/stop")
+            call("POST", "/queue/clear", {})
+            time.sleep(3.0)  # the level meter falls 20 dB a second
+            call("POST", "/queue", {"files": [str(path)]})
+            call("POST", "/play")
+            time.sleep(wait)
+            value = max(call("GET", "/status")[1]["level_db"])
+            call("POST", "/stop")
+            return value
+        call("POST", "/cues", {"file": str(c)})
+        plain = level_of(c)
+        code, answer = call("POST", "/cues", {"file": str(c), "envelope": [[0.0, -12.0], [10.0, -12.0]]})
+        lower = level_of(c)
+        results.append(check("a drawn level 12 dB down is heard 12 dB down", code == 200 and abs(plain - lower - 12) < 0.5, f"{plain} -> {lower} dBFS"))
+        call("POST", "/cues", {"file": str(c), "envelope": [[0.0, -60.0], [0.8, -60.0], [1.8, 0.0]]})
+        early, late = level_of(c, 0.6), level_of(c, 2.4)
+        results.append(check("a fade-in drawn by hand: silent at first, then at full level", early < -50 and abs(late - plain) < 0.5, f"{early} then {late} dBFS"))
+        code, answer = call("POST", "/cues", {"file": str(c), "envelope": [[0.0, 30.0]]})
+        code2, answer2 = call("POST", "/cues", {"file": str(c), "envelope": None})
+        results.append(check("a level past +12 dB is refused; null clears it", code == 400 and code2 == 200 and answer2.get("envelope") == [], (answer.get("error"), answer2.get("envelope"))))
+        call("POST", "/cues", {"file": str(c)})
         # the waveform for the cue points window: 1 s of silence, 4 s at -6.3 dBFS, then a 60 dB fade
         # (at 9 s it is 4 s into the fade: 30 dB down, 0.015)
         late = music / "late.wav"
