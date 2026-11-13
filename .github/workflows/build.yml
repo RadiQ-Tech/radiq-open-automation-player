@@ -81,6 +81,9 @@ jobs:
       - name: Streaming
         if: success() || failure()
         run: python tools/stream_test.py
+      - name: Cue and mix points
+        if: success() || failure()
+        run: python tools/cue_test.py
 
       - name: The window opens
         if: success() || failure()

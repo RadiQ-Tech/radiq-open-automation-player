@@ -175,6 +175,11 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             let (target, limit) = engine.config.lock().map(|c| (c.loudness_target, c.limiter)).unwrap_or((-16.0, true));
             Ok(json!({"file": file, "loudness": engine.loudness.to_json(&file, target, limit), "pending": engine.loudness.pending()}))
         }
+        (Method::Get, ["api", "cues"]) => {
+            let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
+            engine.cue_points(&file)
+        }
+        (Method::Post, ["api", "cues"]) => engine.set_cue_points(&parse::<Value>(body)?),
         (Method::Get, ["api", "library", "folders"]) => Ok(engine.library_folders()),
         (Method::Post, ["api", "library", "folders"]) => engine.set_library_folders(parse::<Folders>(body)?.folders),
         _ => Err((404, format!("no {} {}", method, path))),

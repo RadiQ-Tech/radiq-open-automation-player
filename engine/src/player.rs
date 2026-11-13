@@ -28,6 +28,8 @@ const LEAD_SECONDS: f64 = 0.15;
 const HARD_FADE_SECONDS: f64 = 0.5;
 /// Stop and Next fade out over this long.
 const QUICK_FADE_SECONDS: f64 = 0.3;
+/// The next deck is opened this long before a mix point (its decoder fills ahead meanwhile).
+const MIX_PREPARE_SECONDS: f64 = 3.0;
 /// A jingle button starts this long after it is pressed (time to decode its first audio).
 const CART_LEAD_SECONDS: f64 = 0.1;
 /// Jingles that can play at once.
@@ -194,6 +196,9 @@ struct Active {
     outgoing: bool,
     /// The next item has been scheduled after it.
     followed: bool,
+    /// Where the next item starts over it (frames in the file at the engine's rate): its mix point,
+    /// set by hand or found at the start of its fade-out.
+    mix: Option<u64>,
 }
 
 struct State {
@@ -239,6 +244,8 @@ pub struct Engine {
     streamer: Mutex<Option<crate::stream::Streamer>>,
     /// How fast the wall clock runs against the steady clock the sound card is timed by.
     wall: Mutex<WallRate>,
+    /// Cue points set by hand.
+    pub cues: crate::cues::Cues,
     state: Mutex<State>,
 }
 
@@ -306,6 +313,7 @@ impl Engine {
             .and_then(|v| v["playing"].as_bool())
             .unwrap_or(false);
         let library = Library::load(&data_dir);
+        let cues = crate::cues::Cues::load(&data_dir);
         let log_dir = data_dir.clone();
         let loudness = Loudness::start(&data_dir, move |message| log_line(&log_dir, message));
         let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -330,6 +338,7 @@ impl Engine {
             was_playing,
             config: Mutex::new(config),
             wall: Mutex::new(WallRate::new()),
+            cues,
             state: Mutex::new(State {
                 play: PlayState::Stopped,
                 queue,
@@ -466,6 +475,28 @@ impl Engine {
             return (0.0, limit);
         }
         (self.loudness.get(file).map(|e| loudness::gain_db(e.lufs, e.peak, target, limit)).unwrap_or(0.0), limit)
+    }
+
+    /// How `file` is played: silence trimming, loudness, limiter and its cue points; and its mix point
+    /// (seconds in the file): set by hand, or (`auto_mix`, a library song only) where its fade-out
+    /// begins.
+    fn how_to_open(&self, file: &str) -> (deck::Open, Option<f64>) {
+        let (silence, auto_mix) = self
+            .config
+            .lock()
+            .map(|c| (c.trim_silence.then(|| 10f32.powf(c.silence_db as f32 / 20.0)), c.auto_mix.then_some(c.auto_mix_db)))
+            .unwrap_or((None, None));
+        let (gain_db, limit) = self.gain_for(file);
+        let cue = self.cues.get(file);
+        let start = cue.cue_in.unwrap_or(0.0);
+        let mix = cue.mix.or_else(|| {
+            let db = auto_mix?;
+            self.library.track(file)?;
+            let at = self.loudness.get(file)?.fade_at(db)?;
+            (at > start + 1.0 && cue.cue_out.is_none_or(|out| at < out)).then_some(at)
+        });
+        let how = deck::Open { silence, gain: 10f32.powf(gain_db as f32 / 20.0), limit, cue_in: start, cue_out: cue.cue_out };
+        (how, mix)
     }
 
     /// Measures the files of the events and the queue (at start), first.
@@ -678,7 +709,28 @@ impl Engine {
             return;
         }
         let deck = st.active[i].deck.clone();
-        let (Some(start), Some(length)) = (deck.started_at(), deck.final_length()) else { return };
+        let Some(start) = deck.started_at() else { return };
+        // its mix point, as an engine frame (once the decoder knows where in the file it began)
+        let mix_at = st.active[i].mix.zip(deck.first_frame()).map(|(mix, first)| start + mix.saturating_sub(first));
+        let next_is_voice = st.queue.front().is_some_and(|q| q.voice.is_some()) || st.active[i].item.voice.is_some();
+        if let Some(mix_at) = mix_at.filter(|_| !next_is_voice) {
+            let fade = self.crossfade_frames().max(self.clock.frames(QUICK_FADE_SECONDS));
+            // before the end (with its usual crossfade), and near enough to prepare the next deck
+            let before_end = deck.final_length().is_none_or(|length| mix_at + self.crossfade_frames().min(length / 2) < start + length);
+            if before_end {
+                if mix_at > now + self.clock.frames(MIX_PREPARE_SECONDS) {
+                    return;
+                }
+                let at = mix_at.max(now + lead);
+                self.send(st, Cmd::Fade { id: deck.id, at, frames: fade as u32, to: 0.0, stop: true });
+                st.active[i].followed = true;
+                if !self.start_next(st, at, 0) {
+                    st.active[i].followed = false;
+                }
+                return;
+            }
+        }
+        let Some(length) = deck.final_length() else { return };
         let end = start + length;
         // a voice track starts over the song's end (not faded: it dips under it), and the song after
         // a voice track starts over its end; otherwise the crossfade
@@ -916,15 +968,15 @@ impl Engine {
 
     fn start_item(&self, st: &mut State, item: QueueItem, at: u64, fade_in: u32) -> bool {
         let id = Self::new_id(st);
-        let silence = self.config.lock().ok().filter(|c| c.trim_silence).map(|c| 10f32.powf(c.silence_db as f32 / 20.0));
-        let (gain_db, limit) = self.gain_for(&item.file);
-        match deck::open(id, &item.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0), limit) {
+        let (how, mix) = self.how_to_open(&item.file);
+        match deck::open(id, &item.file, self.clock.rate, how) {
             Ok((shared, ring)) => {
-                shared.gain_millibels.store((gain_db * 100.0).round() as i64, Ordering::Relaxed);
+                shared.gain_millibels.store((20.0 * how.gain.log10() as f64 * 100.0).round() as i64, Ordering::Relaxed);
                 let mut voice = Voice::new(shared.clone(), ring, at, fade_in);
                 voice.talk = item.voice.is_some();
                 self.send(st, Cmd::Start { voice });
-                st.active.push(Active { deck: shared, item, at, outgoing: false, followed: false });
+                let mix = mix.map(|m| (m * self.clock.rate as f64).round() as u64);
+                st.active.push(Active { deck: shared, item, at, outgoing: false, followed: false, mix });
                 true
             }
             Err(error) => {
@@ -1681,13 +1733,12 @@ impl Engine {
             return Err((409, format!("{MAX_CARTS_PLAYING} jingles are playing already")));
         }
         let id = Self::new_id(&mut st);
-        let silence = self.config.lock().ok().filter(|c| c.trim_silence).map(|c| 10f32.powf(c.silence_db as f32 / 20.0));
-        let (gain_db, limit) = self.gain_for(&cart.file);
-        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0), limit).map_err(|e| {
+        let (how, _) = self.how_to_open(&cart.file);
+        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, how).map_err(|e| {
             self.log(&format!("jingle button {button}: {e}"));
             (422, e)
         })?;
-        shared.gain_millibels.store((gain_db * 100.0).round() as i64, Ordering::Relaxed);
+        shared.gain_millibels.store((20.0 * how.gain.log10() as f64 * 100.0).round() as i64, Ordering::Relaxed);
         let at = self.clock.now_frame() + self.clock.frames(CART_LEAD_SECONDS);
         let mut voice = Voice::new(shared.clone(), ring, at, 0);
         voice.cart = true;
@@ -1773,6 +1824,47 @@ impl Engine {
         Ok(json!({"crossfade_seconds": seconds}))
     }
 
+    /// A file's cue points: those set by hand, the mix point it would play with (also the automatic
+    /// one), its length (when known) and where its fade-out begins.
+    pub fn cue_points(&self, file: &str) -> ApiResult {
+        if file.trim().is_empty() {
+            return Err(bad("file is missing"));
+        }
+        self.loudness.request(&[file.to_string()], true);
+        let cue = self.cues.get(file);
+        let (_, mix) = self.how_to_open(file);
+        let length = deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64));
+        let db = self.config.lock().map(|c| c.auto_mix_db).unwrap_or(15.0);
+        let fade = self.loudness.get(file).and_then(|e| e.fade_at(db));
+        let round = |v: Option<f64>| v.map(|s| (s * 1000.0).round() / 1000.0);
+        Ok(json!({
+            "file": file,
+            "cue_in": cue.cue_in, "mix": cue.mix, "cue_out": cue.cue_out,
+            "plays_with_mix": round(mix),
+            "auto_mix": cue.mix.is_none() && mix.is_some(),
+            "fade_at": round(fade),
+            "in_library": self.library.track(file).is_some(),
+            "length": round(length),
+        }))
+    }
+
+    /// Sets a file's cue points (all three: one left out or null is cleared).
+    pub fn set_cue_points(&self, body: &Value) -> ApiResult {
+        let file = body["file"].as_str().map(str::trim).filter(|f| !f.is_empty()).ok_or_else(|| bad("file is missing"))?;
+        let point = |key: &str| -> Result<Option<f64>, (u16, String)> {
+            match &body[key] {
+                Value::Null => Ok(None),
+                v => v.as_f64().map(Some).ok_or_else(|| bad(format!("{key} is seconds, or null"))),
+            }
+        };
+        let cue = crate::cues::Cue { cue_in: point("cue_in")?, mix: point("mix")?, cue_out: point("cue_out")? };
+        let length = deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64));
+        cue.check(length).map_err(bad)?;
+        self.cues.set(file, cue);
+        self.log(&format!("cue points of {file}: in {:?}, mix {:?}, out {:?}", cue.cue_in, cue.mix, cue.cue_out));
+        self.cue_points(file)
+    }
+
     /// The sound settings (Options in the window): the output, its delay, playing on after a restart,
     /// silence trimming and loudness.
     pub fn settings(&self) -> Value {
@@ -1786,6 +1878,8 @@ impl Engine {
             "silence_db": c.silence_db,
             "normalize_loudness": c.normalize_loudness,
             "limiter": c.limiter,
+            "auto_mix": c.auto_mix,
+            "auto_mix_db": c.auto_mix_db,
             "loudness_target": c.loudness_target,
             "crossfade_seconds": c.crossfade_seconds,
             "restart_needed": restart,
@@ -1826,6 +1920,8 @@ impl Engine {
         let crossfade = number("crossfade_seconds", 0.0, limit)?;
         let (resume, trim, normalize) = (flag("resume_on_start")?, flag("trim_silence")?, flag("normalize_loudness")?);
         let limiter = flag("limiter")?;
+        let auto_mix = flag("auto_mix")?;
+        let auto_mix_db = number("auto_mix_db", 6.0, 30.0)?;
         {
             let mut c = self.config.lock().unwrap();
             if let Some(d) = device {
@@ -1854,6 +1950,12 @@ impl Engine {
             }
             if let Some(v) = limiter {
                 c.limiter = v;
+            }
+            if let Some(v) = auto_mix {
+                c.auto_mix = v;
+            }
+            if let Some(v) = auto_mix_db {
+                c.auto_mix_db = v;
             }
             c.save(&self.data_dir);
         }

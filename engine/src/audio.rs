@@ -47,6 +47,9 @@ pub struct DeckShared {
     pub end_frames: AtomicU64,
     /// The loudness correction it plays with, in hundredths of a dB (for the status).
     pub gain_millibels: AtomicI64,
+    /// Where in the file (frames at the engine's rate) its first frame played comes from: the cue in
+    /// plus the silence trimmed after it; u64::MAX until the decoder has found it.
+    pub first_frame: AtomicU64,
 }
 
 impl DeckShared {
@@ -66,11 +69,18 @@ impl DeckShared {
             underruns: AtomicU64::new(0),
             end_frames: AtomicU64::new(u64::MAX),
             gain_millibels: AtomicI64::new(0),
+            first_frame: AtomicU64::new(u64::MAX),
         }
     }
 
     pub fn started_at(&self) -> Option<u64> {
         let frame = self.start_frame.load(Ordering::Acquire);
+        (frame != u64::MAX).then_some(frame)
+    }
+
+    /// Where in the file its first frame played comes from (see `first_frame`).
+    pub fn first_frame(&self) -> Option<u64> {
+        let frame = self.first_frame.load(Ordering::Acquire);
         (frame != u64::MAX).then_some(frame)
     }
 

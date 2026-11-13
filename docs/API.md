@@ -20,8 +20,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?, category?}]` |
 | `POST /api/volume` | `{"value": 0-100}` | |
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
-| `GET /api/settings` | | `{device, output_delay_ms, resume_on_start, trim_silence, silence_db, normalize_loudness, limiter, loudness_target, crossfade_seconds, restart_needed}`; `restart_needed`: the output or its delay was changed and is used from the next start |
-| `POST /api/settings` | any of those fields, e.g. `{"device": null, "output_delay_ms": 31, "loudness_target": -16}` | saves them in config.json (the others stay; 400 if one is out of range: delay 0-1000 ms, silence_db -90 to -20, loudness_target -30 to -6, crossfade 0-6); `device` null or "" = the default output, "null" = none |
+| `GET /api/settings` | | `{device, output_delay_ms, resume_on_start, trim_silence, silence_db, normalize_loudness, limiter, auto_mix, auto_mix_db, loudness_target, crossfade_seconds, restart_needed}`; `restart_needed`: the output or its delay was changed and is used from the next start |
+| `POST /api/settings` | any of those fields, e.g. `{"device": null, "output_delay_ms": 31, "loudness_target": -16}` | saves them in config.json (the others stay; 400 if one is out of range: delay 0-1000 ms, silence_db -90 to -20, loudness_target -30 to -6, crossfade 0-6, auto_mix_db 6-30); `device` null or "" = the default output, "null" = none |
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
@@ -42,6 +42,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/music` | | the music setup (below), each category with `tracks` (songs in it), and `clock_now` |
 | `POST /api/music` | the music setup | saves it in music.json (400 if a clock names an unknown category, etc.) |
 | `POST /api/music/enabled` | `{"value": true}` | turns the automatic queue on or off |
+| `GET /api/cues?file=D:\a.mp3` | | `{file, cue_in, mix, cue_out, plays_with_mix, auto_mix, fade_at, in_library, length}` (seconds in the file; null = not set): the points set by hand, the mix point it plays with (`auto_mix`: the automatic one), where its fade-out begins, and its length |
+| `POST /api/cues` | `{"file": "D:\\a.mp3", "cue_in": 1.5, "mix": 182.0, "cue_out": null}` | sets the file's points (one left out or null is cleared; only `file` clears them all); 400 unless cue in < mix <= cue out, within the file |
 | `GET /api/loudness?file=D:\a.mp3` | | `{file, loudness: {lufs, peak, gain_db} or null, pending}`; a file not measured yet is measured next |
 | `GET /api/devices` | | sound outputs on this PC |
 | `GET /api/probe?file=...` | | `{sample_rate, channels, seconds}` of a file |
@@ -101,6 +103,20 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   the others; the mic is not limited.
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
+
+## Cue and mix points
+
+- Per file, set by hand (`cues.json`; `/api/cues`; the window's *Cue points…*): **cue in** (it starts
+  there), **mix** (the next item starts there and this one fades out over the crossfade, at least
+  0.3 s) and **cue out** (it ends there). In seconds in the file. Cue in and out are cut in the decoder
+  with a 5 ms fade; lengths and starts stay exact to the frame. Silence after the cue in is still trimmed.
+- **Automatic mix point** (`auto_mix`, default true): a song in the music folders without a mix point of
+  its own mixes where its fade-out begins: the last moment its momentary loudness (400 ms) was within
+  `auto_mix_db` (default 15 dB; 9, 12, 15, 18 or 24) of its integrated loudness. Measured with its
+  loudness (`loudness.json`); files outside the music folders (RadiQ's ads and programmes) never get one.
+- A mix point inside the last crossfade (or after a cue out) changes nothing: the crossfade is used. A
+  voice track before or after a song uses its own overlap, not the mix point. Hard events cut in as
+  before. Jingle buttons use cue in and out.
 
 ## Mic / line input
 
