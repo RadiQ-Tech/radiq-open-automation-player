@@ -146,8 +146,22 @@ air, or with headphones, before a station uses it.
   and webhooks left out), Release notes.
 - Not done: Check for updates (there is no update server for the player yet), a Kiswahili guide.
 
+## Builds on all three systems pass (2026-11-13)
+
+- GitHub Actions builds, packages and tests the player on Windows, Linux and macOS; all pass, and each
+  run keeps the three zips (the macOS one with `RadiQ Player.app`).
+- macOS package: PyInstaller needs Pillow there to make the Mac icon from radiq.ico.
+- Streaming: the streamer read at most 80 ms of the program each time it woke; when the system stretched
+  its sleeps (macOS does, to save power) the stream fell behind real time and would have dropped audio.
+  It now takes all that is waiting, up to 1 s.
+- Events on time while the system corrects its clock: the wall clock can run a little fast or slow
+  against the steady clock the sound card is timed by (CI's Macs: ~0.06%), and a hard event aimed 3 s
+  ahead started 2 ms late. The engine now measures the wall clock's rate over the last ~10 s and allows
+  for it; a jump (the time set by hand) starts the measure again. The end-to-end test compares song
+  gaps with the wall clock's measured rate (a song plays at the card's clock).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
-2. Check the first macOS/Linux builds on GitHub Actions (`.github/workflows/build.yml`) once pushed,
-   then try them on a real Mac and Linux PC (sound card, mic, start at login).
+2. Try the macOS and Linux builds (from GitHub Actions) on a real Mac and Linux PC (sound card, mic,
+   start at login).
