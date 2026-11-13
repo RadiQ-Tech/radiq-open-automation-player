@@ -458,13 +458,14 @@ impl Engine {
         log_line(&self.data_dir, message);
     }
 
-    /// The loudness correction for `file` (dB): 0 when it isn't measured yet or normalizing is off.
-    fn gain_for(&self, file: &str) -> f64 {
-        let (on, target) = self.config.lock().map(|c| (c.normalize_loudness, c.loudness_target)).unwrap_or((false, 0.0));
+    /// The loudness correction for `file` (dB; 0 when it isn't measured yet or normalizing is off),
+    /// and whether the limiter is on.
+    fn gain_for(&self, file: &str) -> (f64, bool) {
+        let (on, target, limit) = self.config.lock().map(|c| (c.normalize_loudness, c.loudness_target, c.limiter)).unwrap_or((false, 0.0, true));
         if !on {
-            return 0.0;
+            return (0.0, limit);
         }
-        self.loudness.get(file).map(|e| loudness::gain_db(e.lufs, e.peak, target)).unwrap_or(0.0)
+        (self.loudness.get(file).map(|e| loudness::gain_db(e.lufs, e.peak, target, limit)).unwrap_or(0.0), limit)
     }
 
     /// Measures the files of the events and the queue (at start), first.
@@ -916,8 +917,8 @@ impl Engine {
     fn start_item(&self, st: &mut State, item: QueueItem, at: u64, fade_in: u32) -> bool {
         let id = Self::new_id(st);
         let silence = self.config.lock().ok().filter(|c| c.trim_silence).map(|c| 10f32.powf(c.silence_db as f32 / 20.0));
-        let gain_db = self.gain_for(&item.file);
-        match deck::open(id, &item.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0)) {
+        let (gain_db, limit) = self.gain_for(&item.file);
+        match deck::open(id, &item.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0), limit) {
             Ok((shared, ring)) => {
                 shared.gain_millibels.store((gain_db * 100.0).round() as i64, Ordering::Relaxed);
                 let mut voice = Voice::new(shared.clone(), ring, at, fade_in);
@@ -1681,8 +1682,8 @@ impl Engine {
         }
         let id = Self::new_id(&mut st);
         let silence = self.config.lock().ok().filter(|c| c.trim_silence).map(|c| 10f32.powf(c.silence_db as f32 / 20.0));
-        let gain_db = self.gain_for(&cart.file);
-        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0)).map_err(|e| {
+        let (gain_db, limit) = self.gain_for(&cart.file);
+        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, silence, 10f32.powf(gain_db as f32 / 20.0), limit).map_err(|e| {
             self.log(&format!("jingle button {button}: {e}"));
             (422, e)
         })?;
@@ -1784,6 +1785,7 @@ impl Engine {
             "trim_silence": c.trim_silence,
             "silence_db": c.silence_db,
             "normalize_loudness": c.normalize_loudness,
+            "limiter": c.limiter,
             "loudness_target": c.loudness_target,
             "crossfade_seconds": c.crossfade_seconds,
             "restart_needed": restart,
@@ -1823,6 +1825,7 @@ impl Engine {
         let limit = deck::RING_SECONDS as f64 - 2.0;
         let crossfade = number("crossfade_seconds", 0.0, limit)?;
         let (resume, trim, normalize) = (flag("resume_on_start")?, flag("trim_silence")?, flag("normalize_loudness")?);
+        let limiter = flag("limiter")?;
         {
             let mut c = self.config.lock().unwrap();
             if let Some(d) = device {
@@ -1848,6 +1851,9 @@ impl Engine {
             }
             if let Some(v) = normalize {
                 c.normalize_loudness = v;
+            }
+            if let Some(v) = limiter {
+                c.limiter = v;
             }
             c.save(&self.data_dir);
         }

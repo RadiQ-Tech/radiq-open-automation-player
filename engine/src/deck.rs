@@ -39,8 +39,8 @@ pub fn title_of(path: &str) -> String {
 /// Starts decoding `path` for an engine running at `out_rate`. Returns the deck and the ring the
 /// mixer reads, once the file has opened (or why it couldn't). With `silence` (a level, 0-1), the
 /// silence at the start is dropped and the deck ends at its last sound louder than that. `gain`
-/// (linear) is the loudness correction.
-pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>, gain: f32) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
+/// (linear) is the loudness correction; with `limit` no sample goes above -1 dBFS (crate::limiter).
+pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>, gain: f32, limit: bool) -> Result<(Arc<DeckShared>, rtrb::Consumer<f32>), String> {
     let shared = Arc::new(DeckShared::new(id, path, &title_of(path)));
     let (producer, consumer) = rtrb::RingBuffer::<f32>::new((out_rate * RING_SECONDS) as usize * CHANNELS);
     let (opened_tx, opened_rx) = mpsc::channel::<Result<FileInfo, String>>();
@@ -49,7 +49,7 @@ pub fn open(id: u64, path: &str, out_rate: u32, silence: Option<f32>, gain: f32)
     std::thread::Builder::new()
         .name(format!("radiq-deck-{id}"))
         .spawn(move || {
-            decode(&file, out_rate, silence, gain, &deck, producer, opened_tx);
+            decode(&file, out_rate, silence, gain, limit, &deck, producer, opened_tx);
             deck.done.store(true, Ordering::Release);
         })
         .map_err(|e| e.to_string())?;
@@ -132,6 +132,7 @@ fn decode(
     out_rate: u32,
     silence: Option<f32>,
     gain: f32,
+    limit: bool,
     deck: &DeckShared,
     mut ring: rtrb::Producer<f32>,
     opened: mpsc::Sender<Result<FileInfo, String>>,
@@ -161,6 +162,9 @@ fn decode(
 
     let mut out = Pusher::new(in_rate, out_rate, silence);
     out.gain = gain;
+    if limit {
+        out.limiter = Some(crate::limiter::Limiter::new(out_rate));
+    }
     let mut samples: Vec<f32> = Vec::new();
     loop {
         if deck.stop.load(Ordering::Acquire) {
@@ -190,7 +194,9 @@ fn decode(
             Err(_) => break,
         }
     }
-    out.flush(&mut ring, deck, true);
+    if !out.flush(&mut ring, deck, true) || !out.finish(&mut ring, deck) {
+        return;
+    }
     if out.silence.is_some() {
         deck.end_frames.store(out.last_loud, Ordering::Release);
     }
@@ -275,8 +281,11 @@ struct Pusher {
     /// ...frames pushed so far, and the count up to the last audible one.
     pushed: u64,
     last_loud: u64,
-    /// Loudness correction (linear), applied to what is pushed.
+    /// Loudness correction (linear), applied to what is pushed...
     gain: f32,
+    /// ...then the limiter, when it is on.
+    limiter: Option<crate::limiter::Limiter>,
+    limited: Vec<f32>,
 }
 
 impl Pusher {
@@ -291,20 +300,44 @@ impl Pusher {
             Some(r) => (vec![0.0; r.output_frames_max() * CHANNELS], r.output_delay()),
             None => (Vec::new(), 0),
         };
-        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0, gain: 1.0 }
+        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0, gain: 1.0, limiter: None, limited: Vec::new() }
     }
 
     /// Pushes stereo frames at the engine's rate, dropping the silence at the start and noting the
     /// last audible frame. False when the deck was stopped.
+    /// The loudness gain and the limiter, then `trim`.
     fn emit(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, data: &[f32]) -> bool {
-        if self.gain != 1.0 {
+        let scaled: Vec<f32>;
+        let data = if self.gain != 1.0 {
             let gain = self.gain;
-            let scaled: Vec<f32> = data.iter().map(|s| s * gain).collect();
-            self.gain = 1.0;
-            let ok = self.emit(ring, deck, &scaled);
-            self.gain = gain;
-            return ok;
+            scaled = data.iter().map(|s| s * gain).collect();
+            &scaled[..]
+        } else {
+            data
+        };
+        match self.limiter.as_mut() {
+            Some(limiter) => {
+                let mut limited = std::mem::take(&mut self.limited);
+                limited.clear();
+                limiter.process(data, &mut limited);
+                let ok = self.trim(ring, deck, &limited);
+                self.limited = limited;
+                ok
+            }
+            None => self.trim(ring, deck, data),
         }
+    }
+
+    /// The end of the file: what the limiter still holds back.
+    fn finish(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared) -> bool {
+        let Some(limiter) = self.limiter.as_mut() else { return true };
+        let mut tail = Vec::new();
+        limiter.finish(&mut tail);
+        self.trim(ring, deck, &tail)
+    }
+
+    /// Silence trimming, then into the ring.
+    fn trim(&mut self, ring: &mut rtrb::Producer<f32>, deck: &DeckShared, data: &[f32]) -> bool {
         let Some(level) = self.silence else { return push(ring, deck, data) };
         let loud = |frame: &[f32]| frame[0].abs() > level || frame[1].abs() > level;
         let mut data = data;

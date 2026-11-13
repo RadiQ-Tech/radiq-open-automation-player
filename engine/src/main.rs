@@ -17,6 +17,7 @@ mod audio;
 mod config;
 mod deck;
 mod library;
+mod limiter;
 mod loudness;
 mod music;
 mod input;

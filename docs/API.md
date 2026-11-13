@@ -20,7 +20,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?, category?}]` |
 | `POST /api/volume` | `{"value": 0-100}` | |
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
-| `GET /api/settings` | | `{device, output_delay_ms, resume_on_start, trim_silence, silence_db, normalize_loudness, loudness_target, crossfade_seconds, restart_needed}`; `restart_needed`: the output or its delay was changed and is used from the next start |
+| `GET /api/settings` | | `{device, output_delay_ms, resume_on_start, trim_silence, silence_db, normalize_loudness, limiter, loudness_target, crossfade_seconds, restart_needed}`; `restart_needed`: the output or its delay was changed and is used from the next start |
 | `POST /api/settings` | any of those fields, e.g. `{"device": null, "output_delay_ms": 31, "loudness_target": -16}` | saves them in config.json (the others stay; 400 if one is out of range: delay 0-1000 ms, silence_db -90 to -20, loudness_target -30 to -6, crossfade 0-6); `device` null or "" = the default output, "null" = none |
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
@@ -90,8 +90,15 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   peak) in the background and kept in `loudness.json`; it is measured again only when it changes.
 - The files of RadiQ's events and the queue are measured first (when added, and at start), the
   library after (153 songs take about a minute on this PC). A file not measured yet plays as it is.
-- A file is turned up at most 10 dB, and never so far that its peak goes above -1 dBFS; it is turned
-  down at most 24 dB. The correction is in the status (`now_playing.gain_db`).
+- A file is turned up at most 10 dB, and never so far that its peak goes above -1 dBFS (with the
+  limiter: 6 dB above it); it is turned down at most 24 dB. The correction is in the status
+  (`now_playing.gain_db`).
+- `limiter` (config.json, default true): a look-ahead limiter on every file (in its decoder, after the
+  loudness gain) keeps every sample under -1 dBFS. It looks 5 ms ahead and turns the gain down
+  smoothly before a peak, back up over ~150 ms after it. It holds no audio back overall: a file's
+  length and every start stay exact to the frame. It works with loudness off too (loud MP3s that
+  decode above full scale are limited, not clipped). Jingle buttons and voice tracks are files like
+  the others; the mic is not limited.
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
 

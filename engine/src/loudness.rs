@@ -20,6 +20,9 @@ const MAX_BOOST_DB: f64 = 10.0;
 /// ...nor so far that its loudest sample goes above this (a file is never cut more than its loudness
 /// needs because of its peak: loud MP3s often decode above full scale).
 const PEAK_CEILING_DB: f64 = -1.0;
+/// With the limiter on, a quiet file may go this far past the ceiling: the limiter turns those
+/// peaks down (more would be heard as pumping).
+const MAX_LIMITING_DB: f64 = 6.0;
 /// Nor down more than this.
 const MAX_CUT_DB: f64 = 24.0;
 
@@ -44,12 +47,14 @@ fn stamp(path: &str) -> Option<(u64, u64)> {
     Some((meta.len(), modified))
 }
 
-/// The gain (dB) that brings a file measured at `lufs` with `peak` to `target`.
-pub fn gain_db(lufs: Option<f64>, peak: f64, target: f64) -> f64 {
+/// The gain (dB) that brings a file measured at `lufs` with `peak` to `target` (`limit`: the
+/// limiter is on).
+pub fn gain_db(lufs: Option<f64>, peak: f64, target: f64, limit: bool) -> f64 {
     let Some(lufs) = lufs else { return 0.0 };
     let mut gain = (target - lufs).clamp(-MAX_CUT_DB, MAX_BOOST_DB);
     if gain > 0.0 && peak > 0.0 {
-        gain = gain.min((PEAK_CEILING_DB - 20.0 * peak.log10()).max(0.0));
+        let past = if limit { MAX_LIMITING_DB } else { 0.0 };
+        gain = gain.min((PEAK_CEILING_DB + past - 20.0 * peak.log10()).max(0.0));
     }
     gain
 }
@@ -112,10 +117,10 @@ impl Loudness {
         self.todo.lock().map(|t| t.0.len()).unwrap_or(0) + self.busy.load(Ordering::Relaxed) as usize
     }
 
-    pub fn to_json(&self, path: &str, target: f64) -> Value {
+    pub fn to_json(&self, path: &str, target: f64, limit: bool) -> Value {
         match self.get(path) {
             Some(e) => json!({"lufs": e.lufs.map(|l| (l * 10.0).round() / 10.0), "peak": e.peak,
-                              "gain_db": (gain_db(e.lufs, e.peak, target) * 10.0).round() / 10.0}),
+                              "gain_db": (gain_db(e.lufs, e.peak, target, limit) * 10.0).round() / 10.0}),
             None => Value::Null,
         }
     }
@@ -174,7 +179,13 @@ fn deck_like(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::gain_db;
+    fn gain_db(lufs: Option<f64>, peak: f64, target: f64) -> f64 {
+        super::gain_db(lufs, peak, target, false)
+    }
+
+    fn gain_db_limited(lufs: Option<f64>, peak: f64, target: f64) -> f64 {
+        super::gain_db(lufs, peak, target, true)
+    }
 
     #[test]
     fn gains() {
@@ -186,5 +197,10 @@ mod tests {
         assert_eq!(gain_db(Some(10.0), 1.0, -16.0), -24.0); // at most -24 dB
         assert_eq!(gain_db(Some(-10.0), 3.5, -16.0), -6.0); // a peak above full scale doesn't cut more
         assert_eq!(gain_db(Some(-20.0), 1.2, -16.0), 0.0); // ...nor make a boost a cut
+        // with the limiter: up to 6 dB past the peak
+        assert!((gain_db_limited(Some(-26.0), 0.9, -16.0) - (5.0 - 20.0 * 0.9f64.log10())).abs() < 1e-9);
+        assert_eq!(gain_db_limited(Some(-20.0), 0.5, -16.0), 4.0); // within it: what the loudness needs
+        assert_eq!(gain_db_limited(Some(-40.0), 0.01, -16.0), 10.0); // still at most +10 dB
+        assert_eq!(gain_db_limited(Some(-10.0), 1.0, -16.0), -6.0); // a cut is the same
     }
 }
