@@ -110,6 +110,22 @@ def main():
                              f"{max(status['level_db'])} dBFS"))
         info = call("GET", "/input")[1]
         results.append(check("the processing is saved", info.get("gate_db") == -30 and info.get("compressor") == "off", {k: info.get(k) for k in ("gate_db", "compressor")}))
+
+        # the equalizer: a bass cut and a presence lift (around 3 kHz); the test tone is at 1 kHz
+        base = {"device": "test-tone", "gain_db": 0, "duck_db": -12}
+        code, answer = call("POST", "/input", {**base, "low_cut_hz": 500})
+        code2, answer2 = call("POST", "/input", {**base, "presence_db": 12})
+        results.append(check("a bass cut past 300 Hz and a lift past 9 dB are refused", code == 400 and code2 == 400, (answer.get("error"), answer2.get("error"))))
+        call("POST", "/input", {**base, "low_cut_hz": 200})
+        time.sleep(1.0)
+        cut = max(call("GET", "/status")[1]["level_db"])
+        results.append(check("a bass cut at 200 Hz leaves the voice (1 kHz) as it is", abs(cut + 20) < 0.3, f"{cut} dBFS"))
+        call("POST", "/input", {**base, "low_cut_hz": 200, "presence_db": 6})
+        time.sleep(1.0)
+        lifted = max(call("GET", "/status")[1]["level_db"])
+        results.append(check("a 6 dB presence lift (3 kHz) lifts 1 kHz by 0.8 dB", abs(lifted - (-20 + 0.76)) < 0.3, f"{lifted} dBFS"))
+        info = call("GET", "/input")[1]
+        results.append(check("the equalizer is saved", info.get("low_cut_hz") == 200 and info.get("presence_db") == 6, {k: info.get(k) for k in ("low_cut_hz", "presence_db")}))
         call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12})
         call("POST", "/input/open", {"value": False})
         time.sleep(4.0)

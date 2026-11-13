@@ -34,6 +34,9 @@ pub struct LiveShared {
     /// `micfx::COMPRESSORS`; 0 = off).
     pub gate: AtomicU32,
     pub compressor: AtomicU32,
+    /// The equalizer: the bass cut (Hz, f32 bits; 0 = off) and the presence lift (dB, f32 bits).
+    pub low_cut: AtomicU32,
+    pub presence: AtomicU32,
     /// What the processing is doing: the compressor's most recent reduction (dB, f32 bits) and
     /// whether the gate is open.
     pub reduction: AtomicU32,
@@ -51,6 +54,8 @@ impl LiveShared {
             recording: AtomicBool::new(false),
             gate: AtomicU32::new(0),
             compressor: AtomicU32::new(0),
+            low_cut: AtomicU32::new(0),
+            presence: AtomicU32::new(0),
             reduction: AtomicU32::new(0),
             gate_open: AtomicBool::new(true),
         };
@@ -63,19 +68,27 @@ impl LiveShared {
         self.duck.store(db(duck_db).to_bits(), Ordering::Relaxed);
     }
 
-    /// The mic processing: the gate's threshold (dBFS after the gain; None = no gate) and the
-    /// compressor's name ("off", "light", "medium", "strong").
-    pub fn set_processing(&self, gate_db: Option<f64>, compressor: &str) {
-        self.gate.store(gate_db.map(db).unwrap_or(0.0).to_bits(), Ordering::Relaxed);
-        let index = crate::micfx::COMPRESSORS.iter().position(|c| *c == compressor).unwrap_or(0);
+    /// The mic processing (Config::input): the gate's threshold (dBFS after the gain; None = no
+    /// gate), the compressor's name ("off", "light", "medium", "strong") and the equalizer.
+    pub fn set_processing(&self, c: &crate::config::InputConfig) {
+        self.gate.store(c.gate_db.map(db).unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+        let index = crate::micfx::COMPRESSORS.iter().position(|n| *n == c.compressor).unwrap_or(0);
         self.compressor.store(index as u32, Ordering::Relaxed);
+        self.low_cut.store((c.low_cut_hz.unwrap_or(0.0) as f32).to_bits(), Ordering::Relaxed);
+        self.presence.store((c.presence_db as f32).to_bits(), Ordering::Relaxed);
     }
 
     /// The processing settings and the gain (linear), read once per block of input.
     fn processing(&self) -> (crate::micfx::Settings, f32) {
         let gate = f32::from_bits(self.gate.load(Ordering::Relaxed));
         let name = crate::micfx::COMPRESSORS.get(self.compressor.load(Ordering::Relaxed) as usize).copied().unwrap_or("off");
-        let settings = crate::micfx::Settings { gate: (gate > 0.0).then_some(gate), compressor: crate::micfx::compressor(name) };
+        let low_cut = f32::from_bits(self.low_cut.load(Ordering::Relaxed));
+        let settings = crate::micfx::Settings {
+            gate: (gate > 0.0).then_some(gate),
+            compressor: crate::micfx::compressor(name),
+            low_cut: (low_cut > 0.0).then_some(low_cut),
+            presence_db: f32::from_bits(self.presence.load(Ordering::Relaxed)).max(0.0),
+        };
         (settings, f32::from_bits(self.gain.load(Ordering::Relaxed)))
     }
 

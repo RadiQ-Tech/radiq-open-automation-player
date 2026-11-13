@@ -261,7 +261,7 @@ air, or with headphones, before a station uses it.
   compressor's level under and over its threshold) and `tools/input_test.py` (20 checks; new: wrong
   values refused, "strong" took the -20 dBFS test tone to -14.0 dBFS turning down 4.4 dB, the gate
   took it to -50 dBFS under its threshold and let it through over it).
-- Not done: an equalizer (bass cut for the mic), a de-esser, several inputs.
+- Not done then: an equalizer (bass cut for the mic: done after 0.16.0), a de-esser, several inputs.
 
 ## A waveform for cue points (after 0.16.0, not released yet)
 
@@ -319,6 +319,15 @@ air, or with headphones, before a station uses it.
   (amber, red past 6 dB, with the dB shown from 0.5 dB; its peak falls 20 dB a second), "LIM off"
   when it is off. The status has `limiter` (on or off) next to `limiting_db`.
 - Tests: `tools/program_limiter_test.py` (8 checks; new: the status says whether it is on).
+
+## A mic equalizer (after 0.16.0, not released yet)
+
+- Mic / line input… → **Bass cut** (off, below 60-200 Hz: a 12 dB/octave high-pass against rumble,
+  hum and pops) and **Presence** (0-9 dB around 3 kHz, for clarity). They run first, before the
+  gate and the compressor, in the input's thread (`micfx.rs`, two biquads); voice tracks get them too.
+- Tests: a unit test (40 Hz cut ~23 dB, -3 dB at the cut, 1 kHz untouched, +6 dB at 3 kHz) and
+  `tools/input_test.py` (24 checks; new: refused values, the voice untouched by the cut, the lift, saved).
+- Not done: a de-esser, a full parametric equalizer.
 
 ## Next
 

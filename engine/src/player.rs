@@ -381,7 +381,7 @@ impl Engine {
         let carts: Carts = std::fs::read_to_string(data_dir.join("carts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let duck = carts.duck_level();
         let input = InputSide { shared: crate::input::LiveShared::new(config.input.gain_db, config.input.duck_db), running: None, error: None, record: None, recorder: None };
-        input.shared.set_processing(config.input.gate_db, &config.input.compressor);
+        input.shared.set_processing(&config.input);
         let started_output = (config.device.clone(), config.output_delay_ms);
         let engine = Arc::new(Engine {
             started_output,
@@ -1909,7 +1909,7 @@ impl Engine {
                 running.stop();
             }
             input.shared.set(config.gain_db, config.duck_db);
-            input.shared.set_processing(config.gate_db, &config.compressor);
+            input.shared.set_processing(&config);
             input.shared.lost.store(false, Ordering::Release);
             input.shared.clone()
         };
@@ -2536,7 +2536,7 @@ impl Engine {
             let c = self.config.lock().unwrap().input.clone();
             let input = self.input.lock().unwrap();
             input.shared.set(c.gain_db, c.duck_db);
-            input.shared.set_processing(c.gate_db, &c.compressor);
+            input.shared.set_processing(&c);
         }
         Ok(self.input())
     }

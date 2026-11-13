@@ -287,7 +287,7 @@ class InputDialog(QDialog):
     def __init__(self, info, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Mic / line input")
-        self.resize(520, 220)
+        self.resize(520, 280)
         form = QFormLayout(self)
         self.device = QComboBox()
         self.device.addItem("No input", None)
@@ -329,6 +329,27 @@ class InputDialog(QDialog):
         self.compressor.setCurrentIndex(max(0, self.compressor.findData(info.get("compressor", "off"))))
         self.compressor.setToolTip("Evens the voice out: loud words are turned down and the voice as a whole a little up")
         form.addRow("Compressor", self.compressor)
+        self.low_cut = QComboBox()
+        for hz in (None, 60, 80, 100, 120, 150, 200):
+            self.low_cut.addItem("Off" if hz is None else f"Below {hz} Hz", hz)
+        current = info.get("low_cut_hz")
+        index = self.low_cut.findData(int(current)) if current else 0
+        if current and index < 0:
+            self.low_cut.addItem(f"Below {current:g} Hz", current)
+            index = self.low_cut.count() - 1
+        self.low_cut.setCurrentIndex(max(index, 0))
+        self.low_cut.setToolTip("Cuts the rumble, the hum and the pops under the voice (12 dB an octave). "
+                                "80 Hz suits most voices; 100-120 Hz for a boomy room or a close mic.")
+        form.addRow("Bass cut", self.low_cut)
+        self.presence = QSpinBox()
+        self.presence.setRange(0, 9)
+        self.presence.setSuffix(" dB")
+        self.presence.setSpecialValueText("off")
+        self.presence.setMinimumWidth(100)
+        self.presence.setValue(int(round(info.get("presence_db") or 0)))
+        self.presence.setToolTip("Lifts the voice around 3 kHz so it is clearer over the music and on small radios. "
+                                 "2-4 dB is usually enough.")
+        form.addRow("Presence", self.presence)
         error = (info.get("state") or {}).get("error")
         if error:
             note = QLabel(f"⚠ {error}")
@@ -341,7 +362,8 @@ class InputDialog(QDialog):
 
     def config(self):
         return {"device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value(),
-                "gate_db": None if self.gate.value() < -80 else self.gate.value(), "compressor": self.compressor.currentData()}
+                "gate_db": None if self.gate.value() < -80 else self.gate.value(), "compressor": self.compressor.currentData(),
+                "low_cut_hz": self.low_cut.currentData(), "presence_db": self.presence.value()}
 
 
 class RecordsLinks:
