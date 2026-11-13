@@ -209,8 +209,14 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "plan"]) => {
             let body: Value = parse(body)?;
             let hour = crate::plans::parse_hour(body["hour"].as_str().unwrap_or_default()).map_err(|e| (400, e))?;
-            if body["make"].as_bool().unwrap_or(false) {
-                engine.make_plan(hour, body["replace"].as_bool().unwrap_or(false))
+            if let Some(index) = body.get("repick").filter(|v| !v.is_null()) {
+                engine.repick_plan(hour, index.as_u64().ok_or((400, "repick is an item's index".to_string()))? as usize)
+            } else if body["make"].as_bool().unwrap_or(false) {
+                let replace = body["replace"].as_bool().unwrap_or(false);
+                match body["hours"].as_u64() {
+                    Some(count) => engine.make_plans(hour, count as u32, replace),
+                    None => engine.make_plan(hour, replace),
+                }
             } else {
                 let items = serde_json::from_value(body["items"].clone()).map_err(|e| (400, format!("items: {e}")))?;
                 engine.save_plan(hour, items)

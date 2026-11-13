@@ -74,7 +74,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/song_rules_test.py` - per-song rules (port 9376): rested never picked, power more
   often, slow/fast take turns with "1 in a row", the /api/songs errors, smooth tempo changes: 12 checks.
 - `python tools/plan_test.py` - voice tracking ahead (port 9372): a plan made from the clock, refused
-  hours, a voice track's times, the hour queued from the plan with what's over passed: 18 checks.
+  hours, a voice track's times, another song, several hours at once, the hour queued from the plan
+  with what's over passed: 24 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
