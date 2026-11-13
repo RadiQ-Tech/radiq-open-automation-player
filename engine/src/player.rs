@@ -1908,6 +1908,7 @@ impl Engine {
             .enumerate()
             .map(|(i, q)| {
                 let mut item = json!(q);
+                item["seconds"] = json!((self.length_of(&q.file) * 10.0).round() / 10.0);
                 if let Some(at) = starts.as_ref().and_then(|s| s.get(i)) {
                     item["starts_at"] = json!(at.format("%Y-%m-%dT%H:%M:%S%.3f").to_string());
                 }

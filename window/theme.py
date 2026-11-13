@@ -325,6 +325,26 @@ QLabel#faint {{ color: {TEXT_FAINT}; }}
 QLabel#section {{ color: {TEXT_FAINT}; font-size: 8pt; font-weight: 700; }}
 QLabel#time {{ color: {TEXT_DIM}; font-size: 9pt; }}
 QLabel#badge {{ border-radius: 10px; padding: 3px 12px; font-weight: 700; font-size: 8pt; }}
+
+/* the studio window */
+QWidget#studio {{ background: {BACKGROUND}; }}
+QFrame#topbar {{ background: {BAR}; border-bottom: 1px solid {LINE}; }}
+QFrame#topbar QLabel#clock {{ font-size: 22pt; font-weight: 300; color: {TEXT_STRONG}; }}
+QLabel#brand {{ font-size: 12pt; font-weight: 600; color: {TEXT_STRONG}; }}
+QLabel#readout {{ font-size: 15pt; font-weight: 500; color: {TEXT_STRONG}; }}
+QFrame#deck {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {CARD}, stop:1 {PANEL}); border: 1px solid {LINE};
+    border-radius: 12px; }}
+QLabel#onair {{ border-radius: 4px; padding: 2px 8px; font-weight: 800; font-size: 8pt; }}
+QLabel#chip {{ font-weight: 700; font-size: 8pt; }}
+QLabel#deck_title {{ font-size: 20pt; font-weight: 600; color: {TEXT_STRONG}; }}
+QLabel#countdown {{ font-size: 32pt; font-weight: 300; color: {TEXT_STRONG}; }}
+QLabel#next {{ font-size: 11pt; font-weight: 600; color: {TEXT_SOFT}; }}
+QFrame#hline {{ background: {LINE}; max-height: 1px; min-height: 1px; border: none; }}
+QFrame#transport {{ background: {BAR}; border-top: 1px solid {LINE}; }}
+QSplitter::handle {{ background: transparent; }}
+QSplitter::handle:hover {{ background: {LINE}; }}
+QTableWidget#log::item {{ padding: 4px 8px; }}
+QTabWidget#side QTabBar::tab {{ padding: 9px 10px 9px 8px; margin-right: 2px; }}
 """
 
 
