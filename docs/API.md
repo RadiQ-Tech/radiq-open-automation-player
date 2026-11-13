@@ -219,6 +219,7 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   "artist_separation_minutes": 30,
   "keep_queued": 2,
   "max_same_tempo": 2,
+  "smooth_tempo": true,
   "timing": {"to_events": true, "to_hour": false, "filler": "Jingles", "max_overrun_seconds": 10}
 }
 ```
@@ -242,7 +243,9 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   rested song is never picked (it can still be queued by hand).
 - `max_same_tempo` (0-10, default 0 = no rule): at most this many songs of one tempo in a row (what
   played and is queued counts; RadiQ's events and jingle buttons don't, a song without a tempo ends a
-  run). The rules give way in this order: tempo first, then artist, then song.
+  run). `smooth_tempo` (default false): no slow song straight after a fast one or fast after slow (a
+  medium one, or one without a tempo, comes between); it counts as the tempo rule. The rules give way
+  in this order: tempo first, then artist, then song.
 - **Timing** (`timing`): the engine keeps a timeline of what is queued (each item until the next starts:
   its mix point, or its end less the crossfade) and of RadiQ's events with the length of their files.
   Near a target (`to_events`, default true: RadiQ's next event, hard or soft; `to_hour`, default false:

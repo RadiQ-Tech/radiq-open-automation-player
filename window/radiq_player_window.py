@@ -2154,6 +2154,10 @@ class StudioWindow(QMainWindow):
         self.same_tempo.setToolTip("At most this many songs of one tempo in a row (set a song's tempo with "
                                    "Song rules… in the Library)")
         form.addRow("Same tempo in a row at most", self.same_tempo)
+        self.smooth_tempo = QCheckBox("No slow song straight to a fast one")
+        self.smooth_tempo.setToolTip("Slow to fast (or fast to slow) only through a medium song, so the tempo "
+                                     "changes smoothly. Songs without a tempo don't count.")
+        form.addRow("Tempo changes", self.smooth_tempo)
         row.addLayout(form)
         row.addStretch()
         layout.addLayout(row)
@@ -2759,6 +2763,7 @@ class StudioWindow(QMainWindow):
         self.music_on.setChecked(music.get("enabled", False))
         self.song_gap.setValue(music.get("song_separation_minutes", 180))
         self.same_tempo.setValue(music.get("max_same_tempo", 0))
+        self.smooth_tempo.setChecked(bool(music.get("smooth_tempo")))
         self.artist_gap.setValue(music.get("artist_separation_minutes", 30))
         self.keep_queued.setValue(music.get("keep_queued", 2))
         timing = music.get("timing") or {}
@@ -2925,6 +2930,7 @@ class StudioWindow(QMainWindow):
             "artist_separation_minutes": self.artist_gap.value(),
             "keep_queued": self.keep_queued.value(),
             "max_same_tempo": self.same_tempo.value(),
+            "smooth_tempo": self.smooth_tempo.isChecked(),
             "timing": {"to_events": self.time_events.isChecked(), "to_hour": self.time_hour.isChecked(),
                        "filler": None if self.timing_filler.currentIndex() <= 0 else self.timing_filler.currentText(),
                        "max_overrun_seconds": self.timing_overrun.value()},

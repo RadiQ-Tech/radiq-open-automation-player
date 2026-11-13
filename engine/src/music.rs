@@ -10,7 +10,8 @@
 //!   one played longest ago is taken.
 //! - **Per song** (`songs.rs`): a rotation (rested songs are never picked; heavy ones come round
 //!   sooner, light ones later) and a tempo; `max_same_tempo` keeps more than that many songs of one
-//!   tempo from playing in a row. The rules count in this order: song, artist, tempo.
+//!   tempo from playing in a row, and `smooth_tempo` a slow song from going straight to a fast one
+//!   (or back): a medium one comes between. The rules count in this order: song, artist, tempo.
 //!
 //! - **Timing** (`timing`): near RadiQ's next event (and, if asked, the top of the hour) the songs are
 //!   picked so the music reaches it on time: the song, or the two songs, of the clock's next slots
@@ -118,6 +119,9 @@ pub struct Setup {
     /// At most this many songs of one tempo in a row (0: no rule).
     #[serde(default)]
     pub max_same_tempo: u32,
+    /// No slow song straight after a fast one, or fast after slow.
+    #[serde(default)]
+    pub smooth_tempo: bool,
 }
 
 impl Default for Setup {
@@ -195,6 +199,7 @@ impl Setup {
             artist_minutes: category.and_then(|c| c.artist_separation_minutes).unwrap_or(self.artist_separation_minutes),
             max_same_tempo: self.max_same_tempo,
             tempo_run: run,
+            smooth_tempo: self.smooth_tempo,
         }
     }
 
@@ -235,6 +240,8 @@ pub struct Rules {
     pub max_same_tempo: u32,
     /// ...and the tempo of the last songs, how many in a row.
     pub tempo_run: Option<(Tempo, u32)>,
+    /// No jump from slow to fast or back.
+    pub smooth_tempo: bool,
 }
 
 /// What played (or is queued) recently: a file's key, its artist and when.
@@ -294,7 +301,10 @@ pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime,
             let song_ok = minutes_since(song).is_none_or(|m| m >= song_minutes as i64);
             let artist_ok = c.artist.map(artist_key).filter(|a| !a.is_empty()).and_then(|a| last_artist.get(&a).copied()).is_none_or(|t| (at - t).num_minutes().abs() >= artist_minutes as i64);
             let tempo_ok = match (c.tempo, rules.tempo_run) {
-                (Some(t), Some((run, count))) if rules.max_same_tempo > 0 => t != run || count < rules.max_same_tempo,
+                (Some(t), Some((run, count))) => {
+                    let jump = matches!((run, t), (Tempo::Slow, Tempo::Fast) | (Tempo::Fast, Tempo::Slow));
+                    (rules.max_same_tempo == 0 || t != run || count < rules.max_same_tempo) && !(rules.smooth_tempo && jump)
+                }
                 _ => true,
             };
             let broken = 4 * u8::from(!song_ok) + 2 * u8::from(!artist_ok) + u8::from(!tempo_ok);
@@ -447,7 +457,7 @@ mod tests {
     }
 
     fn rules(song_minutes: u32, artist_minutes: u32) -> Rules {
-        Rules { song_minutes, artist_minutes, max_same_tempo: 0, tempo_run: None }
+        Rules { song_minutes, artist_minutes, max_same_tempo: 0, tempo_run: None, smooth_tempo: false }
     }
 
     #[test]
@@ -499,6 +509,27 @@ mod tests {
         let slow = Some(Tempo::Slow);
         assert_eq!(setup.rules(None, &[Some(Tempo::Fast), slow, slow]).tempo_run, Some((Tempo::Slow, 2)));
         assert_eq!(setup.rules(None, &[slow, None]).tempo_run, None);
+    }
+
+    #[test]
+    fn smooth_tempo_changes() {
+        // a slow, a medium, a fast song and one without a tempo, none played
+        let keys = ["s", "m", "f", "n"];
+        let mut c: Vec<Candidate> = keys.iter().map(|k| Candidate { key: k, artist: None, weight: 1.0, tempo: None }).collect();
+        (c[0].tempo, c[1].tempo, c[2].tempo) = (Some(Tempo::Slow), Some(Tempo::Medium), Some(Tempo::Fast));
+        let smooth = Rules { smooth_tempo: true, tempo_run: Some((Tempo::Slow, 1)), ..rules(0, 0) };
+        // after a slow song: not the fast one
+        assert_eq!(best_tier(&c, &[], at(9, 0), &smooth), vec![0, 1, 3]);
+        // after a fast one: not the slow one; after a medium one (or a song without a tempo) any
+        assert_eq!(best_tier(&c, &[], at(9, 0), &Rules { tempo_run: Some((Tempo::Fast, 1)), ..smooth }), vec![1, 2, 3]);
+        assert_eq!(best_tier(&c, &[], at(9, 0), &Rules { tempo_run: Some((Tempo::Medium, 1)), ..smooth }), vec![0, 1, 2, 3]);
+        assert_eq!(best_tier(&c, &[], at(9, 0), &Rules { tempo_run: None, ..smooth }), vec![0, 1, 2, 3]);
+        // off: any
+        assert_eq!(best_tier(&c, &[], at(9, 0), &Rules { smooth_tempo: false, ..smooth }), vec![0, 1, 2, 3]);
+        // with both tempo rules: after two slow ones (at most 2), only medium and none
+        let both = Rules { max_same_tempo: 2, tempo_run: Some((Tempo::Slow, 2)), ..smooth };
+        assert_eq!(best_tier(&c, &[], at(9, 0), &both), vec![1, 3]);
+        assert!(Setup { smooth_tempo: true, ..Setup::default() }.rules(None, &[]).smooth_tempo);
     }
 
     #[test]
