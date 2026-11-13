@@ -54,6 +54,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   the play log, stop, while paused, errors: 15 checks.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
+- `python tools/alerts_test.py` - alerts (port 9369; a fake SMTP server on 9368, a fake Africa's
+  Talking gateway and webhook on 9367, a stream relay on 9366): the test alert by e-mail/SMS/webhook,
+  secrets kept, errors told, listening to the engine's own stream through the relay (silent, back,
+  down): 19 checks.
 - `python tools/input_test.py` - mic/line input (port 9387) with the built-in "test-tone" input:
   talk-over dip, gain, dead air, errors, the compressor and noise gate, the equalizer, the
   de-esser, several mics (each its own dip), this PC's default input opened (not played): 33 checks.
@@ -136,6 +140,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Silence alarm: the mixer stores `Clock::last_loud` (the last frame above the threshold, before the
   volume); `Engine::watch_silence` (each tick) counts from it only while playing with the card there.
   Webhooks go through curl in a thread. Don't point a test's webhook at a real service.
+  `alerts.rs`: e-mail (SMTP through curl) and SMS (Africa's Talking through curl), sent by
+  `Engine::send_alerts`; the stream listener (`alerts::listen`, a thread: curl into Symphonia) keeps
+  when the stream was last loud, and `Engine::watch_stream` (each tick, while playing) raises its own
+  alarm (`State::stream_watch`). The password and API key never leave config.json through the API.
 - Mic/line input (`input.rs`): a thread holds the cpal input stream; its callback resamples into a
   ring the mixer reads (`audio::Live`, swapped with `Cmd::Live(index, ..)`; up to `MAX_INPUTS`: mic 1 is
   `Engine::input`, the others `more_inputs`, `Engine::side(i)`; voice tracks only from mic 1). Settings are atomics in

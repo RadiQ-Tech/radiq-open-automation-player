@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `limiting_db` (the program limiter, dB), `limiter` (it is on), `processor` (`preset`, `reduction_db`: how far the low, mid and high bands turn down lately, dB), `preview` (the headphones: `device`, `error`, `before`, `after` seconds played, `talk_in`), `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `limiting_db` (the program limiter, dB), `limiter` (it is on), `processor` (`preset`, `reduction_db`: how far the low, mid and high bands turn down lately, dB), `preview` (the headphones: `device`, `error`, `before`, `after` seconds played, `talk_in`), `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`, `stream`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?, auto?, starts_at?}]` (`category`: the music category; `auto: true`: picked by music scheduling; `starts_at`: while playing, when it is expected on air, local time to the ms, from the timeline below) |
@@ -48,8 +48,9 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/streams` | | `{"servers": [...]}`: every streaming server's setup (as `GET /api/stream`, no passwords) with its `state` |
 | `POST /api/streams` | `{"servers": [{"enabled": true, "kind": "icecast", "host": "...", ...}, {"enabled": true, "kind": "shoutcast", ...}]}` | saves 1 to 4 servers (the first is config.json's `stream`, the others `more_streams`) and reconnects them; a server without `password` keeps the one saved for the same server (kind, host, port, mount), else for its place in the list; 400 says which server is wrong |
 | `POST /api/stream` | `{"enabled": true, "kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live", "user": "source", "password": "...", "bitrate": 128, "name": "RadiQ FM", "genre": "", "description": "", "url": "", "public": false, "format": "mp3", "stream_id": 1}` | saves it in config.json (`stream`) and reconnects; without `password` the saved one is kept; 400 on a bad setup |
-| `GET /api/silence` | | the silence alarm setup (below) and `state` (`alarm`, `silent_seconds`) |
-| `POST /api/silence` | `{"enabled": true, "seconds": 10, "threshold_db": -50, "skip": true, "fallback": "D:\\Fallback", "webhook": null}` | saves it in config.json (`silence_alert`) |
+| `GET /api/silence` | | the silence alarm setup (below; without the e-mail password and the SMS key: `email.has_password`, `sms.has_api_key`) and `state` (`alarm`, `silent_seconds`, `stream`: `{listening, connected, level_db, error, alarm, silent_seconds}`, or `{listening: false}`) |
+| `POST /api/silence` | `{"enabled": true, "seconds": 10, "threshold_db": -50, "skip": true, "fallback": "D:\\Fallback", "webhook": null, "listen_url": "http://stream.example.com:8000/live", "email": {"server": "smtp.gmail.com", "port": 587, "security": "starttls", "user": "station@gmail.com", "password": "app password", "from": "", "to": ["studio@example.com"]}, "sms": {"username": "radiq", "api_key": "...", "to": ["+255712345678"], "sender_id": null}}` | saves it in config.json (`silence_alert`); a password or key left out (or empty) stays as it was. 400: a bad e-mail address, a number not like +255712345678, security not starttls/ssl/none, more than 10 recipients, `listen_url` not http(s) |
+| `POST /api/silence/test` | | sends a test alert everywhere it is set up and waits (up to ~30 s): `{"webhook": "sent", "email": "sent", "sms": "...what went wrong"}` (null: not set up) |
 | `GET /api/carts` | | `{duck_db, carts: [{button, name, file, color?, playing, position?, remaining?}]}` |
 | `POST /api/carts` | `{"duck_db": -8, "carts": [{"button": 1, "name": "Station ID", "file": "D:\\Jingles\\id.mp3", "color": "#2563eb"}]}` | saves the jingle buttons (1-48) in carts.json |
 | `POST /api/carts/{button}/play` | `{}` | plays it now over the music (again from the top if it is playing); 404 for an empty button, 422 if the file can't be played |
@@ -221,6 +222,17 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   `{message}` in it, a GET with the message put there (e.g. a Telegram bot:
   `https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>&text={message}`). It uses curl
   (part of Windows 10 and 11).
+- The same message goes by e-mail (`email`: an SMTP server; `security` "starttls" on port 587, "ssl"
+  on 465, or "none"; sent by curl, the subject is the message) and by SMS (`sms`: Africa's Talking,
+  `username` and `api_key` of the app, "sandbox" for its sandbox; `to` in the +255... form;
+  `sender_id` when the account has one; `url` for another gateway taking the same request). Each is
+  sent in its own thread; a failure is logged.
+- `listen_url`: the station's public stream, listened to like a listener does (curl into the
+  decoder: MP3, AAC, Ogg; reconnecting after 1 s, then every 5 s). While playing, the stream quieter
+  than `threshold_db`, or not heard at all (down, refused), for `seconds` raises a second alarm
+  (`silence.stream.alarm`; the window shows STREAM SILENT): only alerts are sent ("stream_silence",
+  then "stream_back"), nothing is skipped. The stream lags the output by its buffers (a few seconds),
+  so that much later.
 
 ## Jingle buttons
 

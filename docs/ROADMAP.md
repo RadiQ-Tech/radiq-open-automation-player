@@ -446,6 +446,21 @@ air, or with headphones, before a station uses it.
   -30 dBFS song up 4 dB and a -2 dBFS one down 7 dB with Standard, only the mid band turning down,
   off again as it was).
 
+## Alerts: e-mail, SMS, listening to the stream (after 0.16.0, not released yet)
+
+- Tools › Silence alarm… has three tabs: **Dead air** (new: *Listen to the stream*: the station's
+  public stream address), **E-mail** (SMTP: Gmail with an app password, or the station's server) and
+  **SMS** (Africa's Talking: username, API key, numbers, sender name); **Send a test alert** saves
+  and sends a test everywhere, showing what worked.
+- The engine listens to the public stream like a listener (curl into Symphonia): silence there or
+  the stream down while playing raises STREAM SILENT and alerts (webhook, e-mail, SMS), and again
+  when the sound is back. The e-mail password and the SMS key stay in config.json; the API never
+  gives them back.
+- Needs (for the user): an e-mail account that allows SMTP (Gmail: an app password), and an Africa's
+  Talking account with credit for SMS.
+- Tests: `cargo test` (the e-mail and SMS checks), `tools/alerts_test.py` (19 checks, a fake SMTP
+  server, a fake SMS gateway and a relay the engine streams through and listens back to).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).

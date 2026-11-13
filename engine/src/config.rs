@@ -187,6 +187,15 @@ pub struct SilenceAlert {
     /// address has {message} in it (e.g. a Telegram bot's sendMessage?chat_id=...&text={message}).
     #[serde(default)]
     pub webhook: Option<String>,
+    /// The station's public stream, listened to like a listener does: silence there (or the stream
+    /// down) while playing raises the alarm too.
+    #[serde(default)]
+    pub listen_url: Option<String>,
+    /// Alerts sent directly (the webhook's message by e-mail and SMS).
+    #[serde(default)]
+    pub email: crate::alerts::Email,
+    #[serde(default)]
+    pub sms: crate::alerts::Sms,
 }
 
 fn default_alert_seconds() -> f64 {
@@ -216,6 +225,13 @@ impl SilenceAlert {
                 return Err("the webhook must start with http:// or https://".into());
             }
         }
+        if let Some(url) = self.listen_url.as_deref().filter(|u| !u.trim().is_empty()) {
+            if !(url.starts_with("http://") || url.starts_with("https://")) || url.trim().contains(' ') {
+                return Err("the stream to listen to must start with http:// or https://".into());
+            }
+        }
+        self.email.validate()?;
+        self.sms.validate()?;
         Ok(())
     }
 }

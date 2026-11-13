@@ -181,6 +181,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "inputs"]) => engine.set_inputs(parse(body)?),
         (Method::Get, ["api", "silence"]) => Ok(engine.silence()),
         (Method::Post, ["api", "silence"]) => engine.set_silence(parse(body)?),
+        (Method::Post, ["api", "silence", "test"]) => Ok(engine.test_alerts()),
         (Method::Get, ["api", "carts"]) => Ok(engine.carts()),
         (Method::Post, ["api", "carts"]) => engine.set_carts(parse(body)?),
         (Method::Post, ["api", "carts", "stop"]) => engine.stop_cart(None),

@@ -110,7 +110,14 @@ mstari wa chini unaonyesha ● Streaming au ● Stream down.</p>"""),
     ("silence", "Kengele ya ukimya", """
 <p><i>Tools › Silence alarm…</i> inaangalia ukimya hewani wakati redio inapiga (sekunde 10 chini ya -50 dBFS
 kwa kawaida). Inaweza kuruka wimbo ulio kimya, kupiga faili, playlist au folda ya akiba kukiwa hakuna
-kingine, na kuita webhook (kwa mfano kutuma ujumbe wa Telegram au SMS) ukimya unapoanza na unapoisha.</p>"""),
+kingine, na kuita webhook (kwa mfano kutuma ujumbe wa Telegram) ukimya unapoanza na unapoisha.</p>
+<p><b>Listen to the stream</b>: weka anwani ya stream ya redio hapo na player itaisikiliza kama msikilizaji. Kama
+wasikilizaji wanasikia ukimya, au stream imezimika, wakati inapiga, dirisha linaonyesha <b>STREAM SILENT</b> na
+taarifa zinatumwa.</p>
+<p>Kichupo cha <b>E-mail</b> kinatuma taarifa kwa barua pepe (kwa Gmail: smtp.gmail.com, port 587, na app password
+kutoka Google Account › Security › App passwords). Kichupo cha <b>SMS</b> kinazituma kwa SMS kupitia Africa's
+Talking (akaunti yenye salio; username na API key yake). <b>Send a test alert</b> inahifadhi na kuzijaribu
+zote.</p>"""),
     ("options", "Mipangilio", """
 <p><i>Settings › Options…</i> (Ctrl+,) ina:</p>
 <ul>

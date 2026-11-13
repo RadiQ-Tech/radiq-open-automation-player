@@ -136,7 +136,7 @@ def main():
         count = len(HOOKS)
         time.sleep(4.0)
         status = call("GET", "/status")[1]
-        results.append(check("no alarm while paused", status["silence"] == {"alarm": False, "silent_seconds": 0.0} and len(HOOKS) == count, status["silence"]))
+        results.append(check("no alarm while paused", status["silence"]["alarm"] is False and status["silence"]["silent_seconds"] == 0.0 and len(HOOKS) == count, status["silence"]))
 
         # D. nothing to play and no fallback: the alarm stays; a GET webhook with {message}
         call("POST", "/silence", {**alert, "fallback": None, "webhook": f"http://127.0.0.1:{HOOK_PORT}/get?text={{message}}"})
