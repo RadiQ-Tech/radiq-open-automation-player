@@ -10,9 +10,10 @@ from pathlib import Path
 
 from PyQt6.QtCore import QUrl, Qt
 from PyQt6.QtGui import QDesktopServices, QGuiApplication
-from PyQt6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                              QListWidgetItem, QPlainTextEdit, QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget)
 
+import guide_sw
 import theme
 
 CONTACTS = [
@@ -21,7 +22,7 @@ CONTACTS = [
     ("Website", "www.radiq.io", "https://radiq.io"),
 ]
 
-# (id, title, HTML). Links between pages are "page:<id>".
+# (id, title, HTML). Links between pages are "page:<id>". guide_sw.py has the same pages in Kiswahili.
 GUIDE = [
     ("start", "Getting started", """
 <p>RadiQ Player is two programs: the <b>engine</b>, which plays the station, and this <b>window</b>, which
@@ -40,30 +41,43 @@ next timed event. The badge says PLAYING, PAUSED or STOPPED; it turns red with D
 engine.</p>
 <p><b>Play</b>, <b>Pause</b>, <b>Stop</b> (it asks first) and <b>Next</b> control the queue. The crossfade
 box sets how much songs overlap (0 = gapless). The volume is this PC's output only, not the stream.</p>
-<p>The status bar shows the stream, the mic, the sound card, the engine and the version.</p>"""),
+<p>Next to the level meter, <b>LIM</b> shows how much the limiter is turning the station down so nothing is
+louder than -1 dBFS: amber is normal now and then; red (more than 6 dB) means the music is too loud: lower
+the loudness target in <a href="page:options">Options › Sound › Files</a>.</p>
+<p>The status bar shows the streams, the mic, the sound card, the engine and the version.</p>"""),
     ("queue", "Queue", """
-<p>The queue is what plays next, top first. <i>File › Add files…</i> (Ctrl+O) adds to the end,
-<i>Play next…</i> (Ctrl+Shift+O) puts files first. Playlists (.m3u, .m3u8, .pls) are opened into their
-songs. Select rows and press Delete to remove them.</p>
+<p>The queue is what plays next, top first, with the time each item is expected on air (<i>Starts</i>).
+<i>File › Add files…</i> (Ctrl+O) adds to the end, <i>Play next…</i> (Ctrl+Shift+O) puts files first.
+Playlists (.m3u, .m3u8, .pls) are opened into their songs. Select rows and press Delete to remove them.</p>
 <p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness, with a
 limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>).</p>
-<p><b>Cue points…</b> sets where the selected song starts (cue in), where the next song starts over it
-(mix) and where it ends (cue out). A song in the music folders without a mix point of its own mixes where
-its fade-out begins.</p>"""),
+<p><b>Cue points…</b> shows the song's waveform: click it to set where the song starts (cue in), where the
+next song starts over it (mix) and where it ends (cue out); the mouse wheel zooms. <b>Level</b> turns one
+file up or down. With headphones set (<a href="page:options">Options › Sound › Output</a>), the
+<i>Listen</i> buttons play the song around each point, and a right-click on the waveform plays from there. A
+song in the music folders without a mix point of its own mixes where its fade-out begins.</p>"""),
     ("library", "Library", """
 <p>The Library tab lists every audio file in the music folders and their subfolders, with the tags. Type
 words in the search to find songs by artist, title, album or folder; then <i>Add to queue</i> or
-<i>Play next</i>. <i>Library › Rescan</i> reads the folders again (unchanged files are skipped).</p>"""),
+<i>Play next</i>. <i>Library › Rescan</i> reads the folders again (unchanged files are skipped).</p>
+<p><b>Song rules…</b> sets the selected songs' <b>rotation</b> (rested: never picked; light, normal, heavy,
+power: how often they come round) and <b>tempo</b> (slow, medium, fast) for
+<a href="page:music">music scheduling</a>.</p>"""),
     ("music", "Music scheduling", """
 <p>With music scheduling on, the engine keeps the queue topped up by itself, so there is no dead air.</p>
 <ul>
 <li><b>Categories</b> are folders of songs (Bongo, Gospel, Jingles…).</li>
 <li>A <b>clock</b> is the order of categories in an hour.</li>
 <li>The <b>week</b> grid says which clock each hour uses.</li>
-<li><b>Rules</b> keep the same song and the same artist apart.</li>
+<li><b>Rules</b> keep the same song and the same artist apart (a category can have its own). The tempo
+rules keep too many songs of one tempo from playing in a row, and can stop a slow song going straight to a
+fast one.</li>
+<li><b>Timing</b>: near RadiQ's next ad break or program, and if you ask at the top of the hour, the songs
+are chosen so the music gets there on time (with short fillers if needed).</li>
 </ul>
 <p>RadiQ's ads and programs (timed events) cut in as before and the music goes on after them.
-Open it with <i>Tools › Music scheduling</i>.</p>"""),
+Open it with <i>Tools › Music scheduling</i>. To prepare an hour before it is on air, see
+<a href="page:plans">Voice tracking ahead</a>.</p>"""),
     ("jingles", "Jingle buttons", """
 <p>24 buttons on the Jingles tab; F1 to F12 play the first twelve. A jingle plays at once over the music,
 which dips while it plays. Click it again to stop it. Right-click a button to choose its file, rename it
@@ -76,12 +90,26 @@ or give it a colour. <i>Playback › Stop all jingles</i> stops them all.</p>"""
 they aired. <i>Run now</i> plays an event at once.</p>"""),
     ("mic", "Mic and voice tracks", """
 <p><i>Tools › Mic / line input…</i> picks the input (a mic or a desk's line out), its gain and how much the
-music dips under it. The <b>Mic</b> button (Ctrl+M) opens and closes it.</p>
+music dips under it. The <b>Mic</b> button (Ctrl+M) opens and closes it. The voice can be cleaned up there:
+a <b>bass cut</b> against rumble and pops, <b>presence</b> for a clearer voice, a <b>noise gate</b> that
+turns the room down between words and a <b>compressor</b> that evens the voice out.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) records a link from the input and puts it after a song: it starts
-over the song's end and the next song starts as it finishes.</p>"""),
+over the song's end and the next song starts as it finishes. <b>Edit…</b> trims a recording and sets its
+level. With <i>Hear the songs on the headphones</i>, the end of the song before plays in your headphones
+and recording starts at the right moment; <b>Song after ▶</b> starts the next song under your voice.</p>"""),
+    ("plans", "Voice tracking ahead", """
+<p><i>Tools › Voice tracking ahead…</i> prepares a coming hour: choose the day and the hour and press
+<b>Make plan</b> (or plan several hours at once). The songs are picked now, as music scheduling would,
+each with the time it is expected on air.</p>
+<p>Select a song and record a link after it, the same way as in <a href="page:mic">Voice tracks</a>; the next
+song is then selected, ready for the next link. <b>Another song</b> picks a different one, and songs can be
+removed or moved.</p>
+<p>When the hour comes (with music scheduling on) the station plays the plan with your links. If the music
+reaches the hour late, what was planned to be over is passed.</p>"""),
     ("stream", "Streaming", """
-<p><i>Tools › Streaming…</i> sends the station to an Icecast or Shoutcast server as MP3, with the song
-titles. It reconnects by itself; the status bar shows ● Streaming or ● Stream down.</p>"""),
+<p><i>Tools › Streaming…</i> sends the station to up to four Icecast or Shoutcast servers at once, each at
+its own bitrate, as MP3 with the song titles. Each reconnects by itself; the status bar shows ● Streaming or
+● Stream down.</p>"""),
     ("silence", "Silence alarm", """
 <p><i>Tools › Silence alarm…</i> watches for dead air while playing (10 s under -50 dBFS by default). It can
 skip the silent song, play a fallback file, playlist or folder when nothing is left, and call a webhook
@@ -91,9 +119,10 @@ skip the silent song, play a fallback file, playlist or folder when nothing is l
 <ul>
 <li><b>General</b>: start with Windows, play on after a restart, the splash, asking before closing.</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
-<li><b>Output</b>: the sound card, its extra delay, the crossfade. A new card or delay is used once the
-engine starts again (<i>File › Restart the engine</i>).</li>
-<li><b>Files</b>: silence trimming and loudness.</li>
+<li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for
+hearing songs while you prepare (it never goes on air). A new card or delay is used once the engine starts
+again (<i>File › Restart the engine</i>).</li>
+<li><b>Files</b>: silence trimming, loudness, the limiter and the automatic mix points.</li>
 </ul>"""),
     ("radiq", "With RadiQ Desktop", """
 <p>RadiQ Desktop drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
@@ -108,6 +137,12 @@ RadiQ Player in RadiQ's <i>Settings › Options › Radio player</i>. RadiQ adds
 </ul>"""),
 ]
 
+# the guide's languages: (name, window title, search hint, pages)
+GUIDES = {
+    "en": ("English", "RadiQ Player User Guide", "Search, e.g. jingle, stream, mic", GUIDE),
+    "sw": ("Kiswahili", guide_sw.TITLE, guide_sw.SEARCH, guide_sw.GUIDE),
+}
+
 
 def page_html(title, body):
     return (f"<html><body style='font-family:\"{theme.FONT}\"; font-size:10.5pt; color:{theme.TEXT};'>"
@@ -115,11 +150,14 @@ def page_html(title, body):
 
 
 class UserGuide(QDialog):
-    """Help › User Guide: the contents and a search on the left, the page on the right."""
+    """Help › User Guide: the language, the contents and a search on the left, the page on the right."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("RadiQ Player User Guide")
+        self.window = parent
+        settings = getattr(parent, "window_settings", None) or {}
+        self.language = settings.get("guide_language") if settings.get("guide_language") in GUIDES else "en"
+        self.page = "start"
         self.resize(900, 600)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
@@ -128,16 +166,17 @@ class UserGuide(QDialog):
         side = QWidget()
         side.setLayout(left)
         left.setContentsMargins(0, 0, 0, 0)
+        self.languages = QComboBox()
+        for key, (name, *_rest) in GUIDES.items():
+            self.languages.addItem(name, key)
+        self.languages.setCurrentIndex(self.languages.findData(self.language))
+        self.languages.currentIndexChanged.connect(lambda _: self.set_language(self.languages.currentData()))
+        left.addWidget(self.languages)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search, e.g. jingle, stream, mic")
         self.search.addAction(theme.icon("search", theme.TEXT_DIM), QLineEdit.ActionPosition.LeadingPosition)
         self.search.textChanged.connect(self.filter)
         self.contents = QListWidget()
         self.contents.setObjectName("bordered")
-        for page_id, title, _body in GUIDE:
-            item = QListWidgetItem(title)
-            item.setData(Qt.ItemDataRole.UserRole, page_id)
-            self.contents.addItem(item)
         self.contents.currentItemChanged.connect(lambda item, _: item and self.open(item.data(Qt.ItemDataRole.UserRole)))
         left.addWidget(self.search)
         left.addWidget(self.contents, 1)
@@ -150,11 +189,38 @@ class UserGuide(QDialog):
         split.addWidget(self.view)
         split.setSizes([240, 660])
         layout.addWidget(split, 1)
-        self.contents.setCurrentRow(0)
+        self.set_language(self.language)
+
+    @property
+    def pages(self):
+        return GUIDES[self.language][3]
+
+    def set_language(self, language):
+        """Shows the guide in `language` ("en", "sw"), at the same page, and remembers it."""
+        self.language = language if language in GUIDES else "en"
+        _name, title, hint, pages = GUIDES[self.language]
+        self.languages.blockSignals(True)
+        self.languages.setCurrentIndex(self.languages.findData(self.language))
+        self.languages.blockSignals(False)
+        self.setWindowTitle(title)
+        self.search.setPlaceholderText(hint)
+        self.contents.blockSignals(True)
+        self.contents.clear()
+        for page_id, page_title, _body in pages:
+            item = QListWidgetItem(page_title)
+            item.setData(Qt.ItemDataRole.UserRole, page_id)
+            self.contents.addItem(item)
+        self.contents.blockSignals(False)
+        self.filter(self.search.text())
+        self.open(self.page)
+        window = self.window
+        if window is not None and hasattr(window, "save_window_settings") and window.window_settings.get("guide_language") != self.language:
+            window.save_window_settings({**window.window_settings, "guide_language": self.language})
 
     def open(self, page_id):
-        for n, (pid, title, body) in enumerate(GUIDE):
+        for n, (pid, title, body) in enumerate(self.pages):
             if pid == page_id:
+                self.page = pid
                 self.view.setHtml(page_html(title, body))
                 for row in range(self.contents.count()):
                     if self.contents.item(row).data(Qt.ItemDataRole.UserRole) == pid:
@@ -173,7 +239,7 @@ class UserGuide(QDialog):
         words = text.lower().split()
         for row in range(self.contents.count()):
             item = self.contents.item(row)
-            page = next(p for p in GUIDE if p[0] == item.data(Qt.ItemDataRole.UserRole))
+            page = next(p for p in self.pages if p[0] == item.data(Qt.ItemDataRole.UserRole))
             haystack = (page[1] + " " + page[2]).lower()
             item.setHidden(not all(word in haystack for word in words))
 

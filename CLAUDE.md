@@ -76,6 +76,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/plan_test.py` - voice tracking ahead (port 9372): a plan made from the clock, refused
   hours, a voice track's times, another song, several hours at once, the hour queued from the plan
   with what's over passed: 24 checks.
+- `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
+  HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
+  and `guide_sw.GUIDE`.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.

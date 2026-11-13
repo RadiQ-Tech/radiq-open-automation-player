@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QScrollArea, QDialog, QDouble
 
 import theme
 
-WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False}
+WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en"}
 
 
 def load_window_settings(path):

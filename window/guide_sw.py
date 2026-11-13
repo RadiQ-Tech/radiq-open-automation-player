@@ -1,0 +1,129 @@
+"""The User Guide in Kiswahili: the same pages as help_windows.GUIDE (same ids, same links). The menus and
+buttons keep their English names, as the window shows them."""
+
+TITLE = "Mwongozo wa RadiQ Player"
+SEARCH = "Tafuta, mfano jingle, stream, mic"
+LANGUAGE = "Lugha"
+
+GUIDE = [
+    ("start", "Kuanza", """
+<p>RadiQ Player ni programu mbili: <b>engine</b> (injini), inayopiga redio, na <b>dirisha</b> hili, linaloiongoza.
+Muziki hautegemei dirisha: ukilifunga, au likikwama, kilicho hewani hakisimami.</p>
+<p>Ukifungua dirisha, linawasha engine kama haijawashwa. Ili redio ianze kupiga mara tu kompyuta inapowashwa,
+washa <i>Start with Windows</i> katika <a href="page:options">Settings › Options › General</a>.</p>
+<ol>
+<li>Ongeza folda za muziki: <i>Library › Music folders…</i> Maktaba husomwa chinichini.</li>
+<li>Weka nyimbo kwenye <a href="page:queue">foleni</a>, au acha <a href="page:music">ratiba ya muziki</a> iijaze.</li>
+<li>Bonyeza <b>Play</b>.</li>
+</ol>"""),
+    ("onair", "Hewani", """
+<p>Juu ya dirisha kuna wimbo ulio hewani, umefika wapi, kinachofuata, saa na tukio lijalo la muda. Kibao
+kinaonyesha PLAYING, PAUSED au STOPPED; kinakuwa chekundu na DEAD AIR <a href="page:silence">kengele ya
+ukimya</a> inapolia, na ENGINE OFFLINE dirisha lisipoifikia engine.</p>
+<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> (inauliza kwanza) na <b>Next</b> zinaongoza foleni. Kisanduku cha
+crossfade kinaweka nyimbo zipishane kwa sekunde ngapi (0 = bila pengo). Sauti (volume) ni ya kompyuta hii
+tu, si ya stream.</p>
+<p>Kando ya mita ya sauti, <b>LIM</b> inaonyesha limiter inapunguza redio kiasi gani ili chochote kisizidi
+-1 dBFS: rangi ya machungwa mara kwa mara ni kawaida; nyekundu (zaidi ya dB 6) maana yake muziki uko juu
+mno: punguza loudness target katika <a href="page:options">Options › Sound › Files</a>.</p>
+<p>Mstari wa chini unaonyesha stream, mic, kadi ya sauti, engine na toleo.</p>"""),
+    ("queue", "Foleni", """
+<p>Foleni ni kinachopigwa baadaye, cha juu kwanza, na saa kila kimoja kinatarajiwa hewani (<i>Starts</i>).
+<i>File › Add files…</i> (Ctrl+O) inaongeza mwishoni, <i>Play next…</i> (Ctrl+Shift+O) inaweka faili mbele.
+Playlist (.m3u, .m3u8, .pls) zinafunguliwa kuwa nyimbo zake. Chagua mistari na ubonyeze Delete kuiondoa.</p>
+<p>Ukimya mwanzoni na mwishoni mwa kila faili unaondolewa, na kila faili linapigwa kwa ukubwa sawa wa sauti,
+pamoja na limiter ili chochote kisizidi -1 dBFS (<a href="page:options">Options › Sound › Files</a>).</p>
+<p><b>Cue points…</b> inaonyesha umbo la sauti (waveform) la wimbo: bofya juu yake kuweka wimbo unaanzia
+wapi (cue in), wimbo unaofuata unaingia wapi (mix) na unaishia wapi (cue out); gurudumu la kipanya
+linakuza. <b>Level</b> inaongeza au kupunguza sauti ya faili moja. Ukiweka headphones
+(<a href="page:options">Options › Sound › Output</a>), vitufe vya <i>Listen</i> vinapiga wimbo kuzunguka kila
+alama, na kubofya kulia juu ya waveform kunapiga kuanzia hapo. Wimbo ulio kwenye folda za muziki usio na
+alama ya mix yake unachanganywa pale sauti yake inapoanza kufifia.</p>"""),
+    ("library", "Maktaba", """
+<p>Kichupo cha Library kinaorodhesha kila faili la sauti kwenye folda za muziki na folda zake ndogo, pamoja
+na taarifa zake (tags). Andika maneno kwenye utafutaji kupata nyimbo kwa msanii, jina, albamu au folda;
+kisha <i>Add to queue</i> au <i>Play next</i>. <i>Library › Rescan</i> inasoma folda tena (faili
+zisizobadilika zinarukwa).</p>
+<p><b>Song rules…</b> inaweka kwa nyimbo zilizochaguliwa <b>mzunguko</b> wake (rested: hauchaguliwi kamwe;
+light, normal, heavy, power: unarudi mara ngapi) na <b>kasi</b> yake (slow, medium, fast) kwa ajili ya
+<a href="page:music">ratiba ya muziki</a>.</p>"""),
+    ("music", "Ratiba ya muziki", """
+<p>Ratiba ya muziki ikiwashwa, engine inajaza foleni yenyewe, kwa hiyo hakuna ukimya hewani.</p>
+<ul>
+<li><b>Categories</b> (makundi) ni folda za nyimbo (Bongo, Injili, Jingles…).</li>
+<li><b>Clock</b> (saa ya muziki) ni mpangilio wa makundi ndani ya saa moja.</li>
+<li>Jedwali la <b>wiki</b> linasema kila saa inatumia clock ipi.</li>
+<li><b>Kanuni</b> zinatenganisha wimbo uleule na msanii yuleyule (kundi linaweza kuwa na zake). Kanuni za
+kasi zinazuia nyimbo nyingi za kasi moja kufuatana, na zinaweza kuzuia wimbo wa taratibu kufuatwa moja kwa
+moja na wa kasi.</li>
+<li><b>Timing</b> (muda): karibu na tangazo au kipindi kijacho cha RadiQ, na ukitaka mwanzoni mwa saa,
+nyimbo zinachaguliwa ili muziki ufike kwa wakati (kwa vipande vifupi vya kujaza kama inahitajika).</li>
+</ul>
+<p>Matangazo na vipindi vya RadiQ (matukio ya muda) vinaingia kama kawaida na muziki unaendelea baada yake.
+Ifungue kwa <i>Tools › Music scheduling</i>. Kuandaa saa kabla haijawa hewani, ona
+<a href="page:plans">Kurekodi viunganishi mapema</a>.</p>"""),
+    ("jingles", "Vitufe vya jingle", """
+<p>Vitufe 24 kwenye kichupo cha Jingles; F1 hadi F12 vinapiga vile kumi na viwili vya kwanza. Jingle
+inapigwa papo hapo juu ya muziki, ambao unashuka wakati inapigwa. Ibofye tena kuisimamisha. Bofya kitufe
+kulia kuchagua faili lake, kulipa jina jipya au rangi. <i>Playback › Stop all jingles</i> inazisimamisha
+zote.</p>"""),
+    ("events", "Matukio ya muda", """
+<p>Tukio la muda linapiga faili au playlist saa iliyowekwa, siku za wiki na tarehe zilizochaguliwa.</p>
+<ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa.</li>
+<li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
+<p>RadiQ Desktop inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
+inasoma kumbukumbu ya vilivyopigwa (play log) kuthibitisha vimeenda hewani. <i>Run now</i> inapiga tukio
+papo hapo.</p>"""),
+    ("mic", "Mic na voice tracks", """
+<p><i>Tools › Mic / line input…</i> inachagua chanzo cha sauti (mic au line out ya mixer), gain yake na muziki
+ushuke kiasi gani chini yake. Kitufe cha <b>Mic</b> (Ctrl+M) kinaifungua na kuifunga. Sauti inaweza
+kusafishwa hapo: <b>bass cut</b> dhidi ya mngurumo na milipuko ya "p", <b>presence</b> kwa sauti iliyo wazi
+zaidi, <b>noise gate</b> inayopunguza kelele za chumba kati ya maneno na <b>compressor</b> inayosawazisha
+sauti.</p>
+<p><i>Tools › Voice tracks…</i> (Ctrl+R) inarekodi kiunganishi (link) kutoka kwenye mic na kukiweka baada ya
+wimbo: kinaanza juu ya mwisho wa wimbo na wimbo unaofuata unaanza kinapoisha. <b>Edit…</b> inakata
+rekodi na kuweka sauti yake. Ukiweka alama <i>Hear the songs on the headphones</i>, mwisho wa wimbo uliotangulia
+unapigwa kwenye headphones zako na kurekodi kunaanza wakati sahihi; <b>Song after ▶</b> inaanzisha wimbo
+unaofuata chini ya sauti yako.</p>"""),
+    ("plans", "Kurekodi viunganishi mapema", """
+<p><i>Tools › Voice tracking ahead…</i> inaandaa saa ijayo: chagua siku na saa kisha bonyeza <b>Make
+plan</b> (au panga saa kadhaa kwa mara moja). Nyimbo zinachaguliwa sasa, kama ratiba ya muziki
+ingechagua, kila mmoja na saa unaotarajiwa hewani.</p>
+<p>Chagua wimbo na urekodi kiunganishi baada yake, kama kwenye <a href="page:mic">Voice tracks</a>; kisha
+wimbo unaofuata unachaguliwa, tayari kwa kiunganishi kinachofuata. <b>Another song</b> inachagua wimbo
+mwingine, na nyimbo zinaweza kuondolewa au kuhamishwa.</p>
+<p>Saa hiyo ikifika (ratiba ya muziki ikiwa imewashwa) redio inapiga mpango huo pamoja na viunganishi
+vyako. Muziki ukichelewa kufika saa hiyo, vilivyopangwa kuwa vimeisha vinarukwa.</p>"""),
+    ("stream", "Kurusha mtandaoni", """
+<p><i>Tools › Streaming…</i> inapeleka redio kwenye seva hadi nne za Icecast au Shoutcast kwa wakati mmoja,
+kila moja kwa bitrate yake, kama MP3 pamoja na majina ya nyimbo. Kila moja inaunganika tena yenyewe;
+mstari wa chini unaonyesha ● Streaming au ● Stream down.</p>"""),
+    ("silence", "Kengele ya ukimya", """
+<p><i>Tools › Silence alarm…</i> inaangalia ukimya hewani wakati redio inapiga (sekunde 10 chini ya -50 dBFS
+kwa kawaida). Inaweza kuruka wimbo ulio kimya, kupiga faili, playlist au folda ya akiba kukiwa hakuna
+kingine, na kuita webhook (kwa mfano kutuma ujumbe wa Telegram au SMS) ukimya unapoanza na unapoisha.</p>"""),
+    ("options", "Mipangilio", """
+<p><i>Settings › Options…</i> (Ctrl+,) ina:</p>
+<ul>
+<li><b>General</b>: kuanza na Windows, kuendelea kupiga baada ya kuwashwa upya, picha ya mwanzo, kuuliza kabla
+ya kufunga.</li>
+<li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
+<li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo
+unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine ikiwashwa upya
+(<i>File › Restart the engine</i>).</li>
+<li><b>Files</b>: kuondoa ukimya, ukubwa wa sauti (loudness), limiter na alama za mix za moja kwa moja.</li>
+</ul>"""),
+    ("radiq", "Pamoja na RadiQ Desktop", """
+<p>RadiQ Desktop inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
+RadiQ Player katika <i>Settings › Options › Radio player</i> ya RadiQ. RadiQ inaongeza kila kipindi cha
+matangazo na kila kipindi kama <a href="page:events">tukio la muda</a> na inathibitisha vilivyopigwa kutoka
+kwenye play log ya RadiQ Player.</p>"""),
+    ("trouble", "Kitu kikienda vibaya", """
+<ul>
+<li><b>ENGINE OFFLINE</b>: engine haifanyi kazi. Funga na ufungue dirisha; linaiwasha engine.</li>
+<li><b>Output lost</b>: kadi ya sauti haipo. Engine inaisubiri na inaweka ratiba kwa wakati.</li>
+<li><b>DEAD AIR</b>: ona <a href="page:silence">kengele ya ukimya</a>.</li>
+<li>Kuitumia RadiQ kilichotokea: <i>Help › Report a problem…</i> inahifadhi kumbukumbu (log) ya engine kwenye
+faili moja.</li>
+</ul>"""),
+]

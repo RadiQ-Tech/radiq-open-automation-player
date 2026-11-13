@@ -98,6 +98,12 @@ jobs:
         if: success() || failure()
         run: python tools/plan_test.py
 
+      - name: User Guide (English, Kiswahili)
+        if: success() || failure()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/guide_test.py
+
       - name: The window opens
         if: success() || failure()
         env:
