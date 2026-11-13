@@ -38,7 +38,7 @@ pub fn title_of(path: &str) -> String {
 }
 
 /// How a file is played.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Open {
     /// Silence trimming: the silence at the start is dropped and the deck ends at its last sound
     /// louder than this (a level, 0-1).
@@ -53,6 +53,27 @@ pub struct Open {
     /// Jump to near the cue in instead of decoding up to it (quick to start far into a file; the
     /// headphones use it: on air, positions are counted from the file's start to the frame).
     pub seek: bool,
+    /// Parts left out (seconds in the file, from and to, in order) and the level drawn by hand
+    /// (points: seconds in the file, dB; in order).
+    pub cuts: Vec<(f64, f64)>,
+    pub envelope: Vec<(f64, f64)>,
+}
+
+impl Open {
+    /// The seconds cut out between `from` and `to` (seconds in the file).
+    pub fn cut_between(&self, from: f64, to: f64) -> f64 {
+        self.cuts.iter().map(|(a, b)| (b.min(to) - a.max(from)).max(0.0)).sum()
+    }
+}
+
+/// The drawn level at frame `p` (dB): straight lines between the points, flat before and after.
+fn envelope_db(points: &[(u64, f32)], p: u64) -> f32 {
+    let after = points.partition_point(|(at, _)| *at <= p);
+    match (after.checked_sub(1).map(|i| points[i]), points.get(after).copied()) {
+        (Some((a, da)), Some((b, db))) if b > a => da + (db - da) * (p - a) as f32 / (b - a) as f32,
+        (Some((_, d)), _) | (None, Some((_, d))) => d,
+        (None, None) => 0.0,
+    }
 }
 
 /// Fade in after a cue in and out before a cue out (a cut in the middle of the music clicks).
@@ -66,6 +87,10 @@ pub fn open(id: u64, path: &str, out_rate: u32, how: Open) -> Result<(Arc<DeckSh
     let (opened_tx, opened_rx) = mpsc::channel::<Result<FileInfo, String>>();
     let deck = shared.clone();
     let file = path.to_string();
+    let (cue_in, cue_out) = (how.cue_in, how.cue_out);
+    let cut = |end: f64| how.cut_between(cue_in, end);
+    let cut_whole = cue_out.map(cut);
+    let cuts = how.cuts.clone();
     std::thread::Builder::new()
         .name(format!("radiq-deck-{id}"))
         .spawn(move || {
@@ -77,10 +102,11 @@ pub fn open(id: u64, path: &str, out_rate: u32, how: Open) -> Result<(Arc<DeckSh
         Ok(Ok(info)) => {
             if let Some(frames) = info.frames {
                 let mut seconds = frames as f64 / info.rate.max(1) as f64;
-                if let Some(out) = how.cue_out {
+                if let Some(out) = cue_out {
                     seconds = seconds.min(out);
                 }
-                let hint = (seconds - how.cue_in).max(0.0) * out_rate as f64;
+                let cut = cut_whole.unwrap_or_else(|| cuts.iter().map(|(a, b)| (b.min(seconds) - a.max(cue_in)).max(0.0)).sum());
+                let hint = (seconds - cue_in - cut).max(0.0) * out_rate as f64;
                 shared.length_hint.store(hint.round() as u64, Ordering::Release);
             }
             Ok((shared, consumer))
@@ -191,6 +217,12 @@ fn decode(
     out.cue_in = at(how.cue_in);
     out.cue_out = how.cue_out.map(at).filter(|end| *end > at(how.cue_in));
     out.ramp = at(CUE_RAMP_SECONDS).max(1);
+    let edits = |landed: f64| -> (Vec<(u64, u64)>, Vec<(u64, f32)>) {
+        let cuts = how.cuts.iter().map(|(a, b)| (at(a - landed), at(b - landed))).filter(|(a, b)| b > a).collect();
+        let envelope = how.envelope.iter().map(|(t, db)| (at(t - landed), *db as f32)).collect();
+        (cuts, envelope)
+    };
+    (out.cuts, out.envelope) = edits(0.0);
     if how.seek && how.cue_in > 2.0 {
         // to a second before it (where the seek lands is then counted from), the rest decoded
         let to = Time::try_from_secs_f64(how.cue_in - 1.0).and_then(|time| format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(track_id) }).ok());
@@ -199,6 +231,7 @@ fn decode(
             decoder.reset();
             out.cue_in = at(how.cue_in - landed);
             out.cue_out = how.cue_out.map(|o| at(o - landed)).filter(|end| *end > out.cue_in);
+            (out.cuts, out.envelope) = edits(landed);
         }
     }
     let mut samples: Vec<f32> = Vec::new();
@@ -437,6 +470,9 @@ struct Pusher {
     reached_out: bool,
     /// Frames that reached the silence trimming (from the cue in on).
     trimmed_in: u64,
+    /// Parts left out (frames in the file, from and to) and the drawn level (frame, dB).
+    cuts: Vec<(u64, u64)>,
+    envelope: Vec<(u64, f32)>,
 }
 
 impl Pusher {
@@ -451,7 +487,7 @@ impl Pusher {
             Some(r) => (vec![0.0; r.output_frames_max() * CHANNELS], r.output_delay()),
             None => (Vec::new(), 0),
         };
-        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0, gain: 1.0, limiter: None, limited: Vec::new(), cue_in: 0, cue_out: None, ramp: 1, pos: 0, reached_out: false, trimmed_in: 0 }
+        Pusher { pending: Vec::new(), resampler, out_buf, skip, frames_in: 0, frames_out: 0, ratio, silence, leading: silence.is_some(), pushed: 0, last_loud: 0, gain: 1.0, limiter: None, limited: Vec::new(), cue_in: 0, cue_out: None, ramp: 1, pos: 0, reached_out: false, trimmed_in: 0, cuts: Vec::new(), envelope: Vec::new() }
     }
 
     /// Pushes stereo frames at the engine's rate (in step with the file): the cue points, the
@@ -485,16 +521,40 @@ impl Pusher {
         };
         let first = from + lo;
         let touched = (cue_in > 0 && first < cue_in + ramp) || cue_out.is_some_and(|end| from + hi + ramp > end);
+        // the parts cut out are left out (with a ramp each side), and the drawn level applied
+        let (cuts, envelope) = (&self.cuts, &self.envelope);
+        let edited = !envelope.is_empty() || cuts.iter().any(|(a, b)| *a < from + hi + ramp && *b + ramp > first);
+        let edit = |p: u64| -> Option<f32> {
+            let mut g = 1.0f32;
+            for (a, b) in cuts {
+                if p >= *a && p < *b {
+                    return None;
+                }
+                if p < *a && *a - p <= ramp {
+                    g = g.min((*a - p) as f32 / ramp as f32);
+                }
+                if p >= *b && p - *b < ramp {
+                    g = g.min((p - *b + 1) as f32 / ramp as f32);
+                }
+            }
+            if !envelope.is_empty() {
+                g *= 10f32.powf(envelope_db(envelope, p) / 20.0);
+            }
+            Some(g)
+        };
         let scaled: Vec<f32>;
-        let data = if self.gain != 1.0 || touched {
+        let data = if self.gain != 1.0 || touched || edited {
             let gain = self.gain;
             scaled = data
                 .chunks_exact(CHANNELS)
                 .enumerate()
-                .flat_map(|(k, f)| {
-                    let g = gain * if touched { ramped(first + k as u64) } else { 1.0 };
-                    [f[0] * g, f[1] * g]
+                .filter_map(|(k, f)| {
+                    let p = first + k as u64;
+                    let e = if edited { edit(p)? } else { 1.0 };
+                    let g = gain * e * if touched { ramped(p) } else { 1.0 };
+                    Some([f[0] * g, f[1] * g])
                 })
+                .flatten()
                 .collect();
             &scaled[..]
         } else {

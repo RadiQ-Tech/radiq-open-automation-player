@@ -99,7 +99,7 @@ gain and processing. Each gets its own button next to <b>Mic</b>; the music dips
 Voice tracks are recorded from the first.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) records a link from the input and puts it after a song: it starts
 over the song's end and the next song starts as it finishes. <b>Edit…</b> trims a recording and sets its
-level. With <i>Hear the songs on the headphones</i>, the end of the song before plays in your headphones
+level; there you can also cut out a part in the middle (a stumble) and draw fades by hand on the waveform. With <i>Hear the songs on the headphones</i>, the end of the song before plays in your headphones
 and recording starts at the right moment; <b>Song after ▶</b> starts the next song under your voice.</p>"""),
     ("plans", "Voice tracking ahead", """
 <p><i>Tools › Voice tracking ahead…</i> prepares a coming hour: choose the day and the hour and press

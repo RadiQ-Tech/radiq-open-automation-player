@@ -573,14 +573,25 @@ impl Engine {
         let (gain_db, limit) = self.gain_for(file);
         let cue = self.cues.get(file);
         let start = cue.cue_in.unwrap_or(0.0);
-        let mix = cue.mix.or_else(|| {
+        let found = cue.mix.or_else(|| {
             let db = auto_mix?;
             self.library.track(file)?;
             let at = self.loudness.get(file)?.fade_at(db)?;
             (at > start + 1.0 && cue.cue_out.is_none_or(|out| at < out)).then_some(at)
         });
+        // after parts cut out, the mix point comes that much sooner
+        let mix = found.map(|m| m - cue.cut_before(m));
         let gain_db = gain_db + cue.gain_db.unwrap_or(0.0);
-        let how = deck::Open { silence, gain: 10f32.powf(gain_db as f32 / 20.0), limit, cue_in: start, cue_out: cue.cue_out, seek: false };
+        let how = deck::Open {
+            silence,
+            gain: 10f32.powf(gain_db as f32 / 20.0),
+            limit,
+            cue_in: start,
+            cue_out: cue.cue_out,
+            seek: false,
+            cuts: cue.cuts.iter().map(|c| (c[0], c[1])).collect(),
+            envelope: cue.envelope.iter().map(|p| (p[0], p[1])).collect(),
+        };
         (how, mix)
     }
 
@@ -1390,7 +1401,7 @@ impl Engine {
     fn start_item(&self, st: &mut State, item: QueueItem, at: u64, fade_in: u32) -> bool {
         let id = Self::new_id(st);
         let (how, mix) = self.how_to_open(&item.file);
-        match deck::open(id, &item.file, self.clock.rate, how) {
+        match deck::open(id, &item.file, self.clock.rate, how.clone()) {
             Ok((shared, ring)) => {
                 shared.gain_millibels.store((20.0 * how.gain.log10() as f64 * 100.0).round() as i64, Ordering::Relaxed);
                 let mut voice = Voice::new(shared.clone(), ring, at, fade_in);
@@ -2198,6 +2209,8 @@ impl Engine {
             how.cue_in = from.max(0.0);
             how.cue_out = None;
             how.silence = None;
+            how.cuts.clear();
+            how.envelope.clear();
         } else {
             how.cue_in = how.cue_in.max(from);
         }
@@ -2800,7 +2813,7 @@ impl Engine {
         }
         let id = Self::new_id(&mut st);
         let (how, _) = self.how_to_open(&cart.file);
-        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, how).map_err(|e| {
+        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, how.clone()).map_err(|e| {
             self.log(&format!("jingle button {button}: {e}"));
             (422, e)
         })?;
@@ -2954,6 +2967,7 @@ impl Engine {
         Ok(json!({
             "file": file,
             "cue_in": cue.cue_in, "mix": cue.mix, "cue_out": cue.cue_out, "gain_db": cue.gain_db,
+            "cuts": cue.cuts, "envelope": cue.envelope,
             "plays_with_mix": round(mix),
             "auto_mix": cue.mix.is_none() && mix.is_some(),
             "fade_at": round(fade),
@@ -2975,11 +2989,28 @@ impl Engine {
             Value::Null => None,
             v => Some(v.as_f64().ok_or_else(|| bad("gain_db is dB, or null"))?).filter(|g| *g != 0.0),
         };
-        let cue = crate::cues::Cue { cue_in: point("cue_in")?, mix: point("mix")?, cue_out: point("cue_out")?, gain_db: gain };
+        // the cuts and the drawn level: left out, they stay as they were; null or [] clears them
+        let old = self.cues.get(file);
+        let pairs = |key: &str, old: Vec<[f64; 2]>| -> Result<Vec<[f64; 2]>, (u16, String)> {
+            match body.get(key) {
+                None => Ok(old),
+                Some(Value::Null) => Ok(Vec::new()),
+                Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(format!("{key} is a list of [seconds, seconds or dB] pairs"))),
+            }
+        };
+        let mut cue = crate::cues::Cue {
+            cue_in: point("cue_in")?,
+            mix: point("mix")?,
+            cue_out: point("cue_out")?,
+            gain_db: gain,
+            cuts: pairs("cuts", old.cuts)?,
+            envelope: pairs("envelope", old.envelope)?,
+        };
+        cue.tidy();
         let length = deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64));
         cue.check(length).map_err(bad)?;
+        self.log(&format!("cue points of {file}: in {:?}, mix {:?}, out {:?}, level {:?} dB, {} cut(s), {} level point(s)", cue.cue_in, cue.mix, cue.cue_out, cue.gain_db, cue.cuts.len(), cue.envelope.len()));
         self.cues.set(file, cue);
-        self.log(&format!("cue points of {file}: in {:?}, mix {:?}, out {:?}, level {:?} dB", cue.cue_in, cue.mix, cue.cue_out, cue.gain_db));
         self.cue_points(file)
     }
 
