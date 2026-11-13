@@ -1,5 +1,6 @@
 //! Cue points set by hand, per file (`cues.json` in the data folder): where a file starts (cue in),
-//! where the next one starts over it (mix), and where it ends (cue out), in seconds in the file.
+//! where the next one starts over it (mix), and where it ends (cue out), in seconds in the file; and
+//! its level, turned up or down by hand (e.g. a voice track recorded too quietly).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,11 +16,14 @@ pub struct Cue {
     pub mix: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cue_out: Option<f64>,
+    /// Turned up or down (dB, -20 to +20), on top of the loudness correction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_db: Option<f64>,
 }
 
 impl Cue {
     pub fn is_empty(&self) -> bool {
-        self.cue_in.is_none() && self.mix.is_none() && self.cue_out.is_none()
+        self.cue_in.is_none() && self.mix.is_none() && self.cue_out.is_none() && self.gain_db.is_none()
     }
 
     /// Checks the points against each other and the file's length (when known): in < mix <= out.
@@ -33,6 +37,9 @@ impl Cue {
                     return Err(format!("{name} ({v:.2} s) is past the end of the file ({:.2} s)", length.unwrap_or(0.0)));
                 }
             }
+        }
+        if self.gain_db.is_some_and(|g| !(-20.0..=20.0).contains(&g)) {
+            return Err("gain_db is -20 to 20".into());
         }
         let start = self.cue_in.unwrap_or(0.0);
         if self.mix.is_some_and(|m| m <= start) {
@@ -101,7 +108,7 @@ mod tests {
 
     #[test]
     fn checks() {
-        let cue = |i, m, o| Cue { cue_in: i, mix: m, cue_out: o };
+        let cue = |i, m, o| Cue { cue_in: i, mix: m, cue_out: o, gain_db: None };
         assert!(cue(Some(1.0), Some(170.0), Some(180.0)).check(Some(200.0)).is_ok());
         assert!(cue(None, Some(170.0), None).check(None).is_ok());
         assert!(cue(Some(10.0), Some(5.0), None).check(None).is_err()); // mix before the cue in
@@ -109,5 +116,8 @@ mod tests {
         assert!(cue(None, None, Some(250.0)).check(Some(200.0)).is_err()); // past the end
         assert!(cue(Some(-1.0), None, None).check(None).is_err());
         assert!(cue(None, None, None).is_empty());
+        let louder = Cue { gain_db: Some(6.0), ..cue(None, None, None) };
+        assert!(!louder.is_empty() && louder.check(None).is_ok());
+        assert!(Cue { gain_db: Some(25.0), ..louder }.check(None).is_err());
     }
 }

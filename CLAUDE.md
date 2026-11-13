@@ -58,7 +58,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   talk-over dip, gain, dead air, errors, the compressor and noise gate, this PC's default input opened
   (not played): 20 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
-  put after the song on air, overlaps to the millisecond: 13 checks.
+  put after the song on air, overlaps to the millisecond, trimmed and turned up: 17 checks.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
   login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password, two
   servers at once (each at its bitrate, one lost and the other going on): 19 checks.
