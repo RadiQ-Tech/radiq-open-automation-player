@@ -69,9 +69,12 @@ pub struct Config {
     /// What happens when the station goes silent while it should be playing.
     #[serde(default)]
     pub silence_alert: SilenceAlert,
-    /// The mic/line input.
+    /// The mic/line input (mic 1, the one voice tracks are recorded from)...
     #[serde(default)]
     pub input: InputConfig,
+    /// ...and more at once (a guest's mic, a line in: up to 3 more), each opened on its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_inputs: Vec<InputConfig>,
     /// Streaming to an Icecast/Shoutcast server...
     #[serde(default)]
     pub stream: crate::stream::StreamConfig,
@@ -82,6 +85,9 @@ pub struct Config {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct InputConfig {
+    /// What the station calls it ("Guest", "Phone"); empty: "Mic 2" and so on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// Part of the input's name, "" for the default input, "test-tone" for a test tone; None = no input.
     #[serde(default)]
     pub device: Option<String>,
@@ -125,6 +131,9 @@ impl Default for InputConfig {
 
 impl InputConfig {
     pub fn validate(&self) -> Result<(), String> {
+        if self.name.chars().count() > 30 {
+            return Err("name is at most 30 letters".into());
+        }
         if !(-20.0..=40.0).contains(&self.gain_db) {
             return Err("gain_db is -20 to 40".into());
         }
@@ -222,7 +231,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new() }
+        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new() }
     }
 }
 

@@ -172,7 +172,13 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "voicetracks", "stop"]) => engine.stop_recording(),
         (Method::Get, ["api", "input"]) => Ok(engine.input()),
         (Method::Post, ["api", "input"]) => engine.set_input(parse(body)?),
-        (Method::Post, ["api", "input", "open"]) => engine.set_mic(parse::<Toggle>(body)?.value),
+        (Method::Post, ["api", "input", "open"]) => {
+            let toggle = parse::<Value>(body)?;
+            let open = toggle["value"].as_bool().ok_or((400, "value is true or false".to_string()))?;
+            engine.set_mic(toggle["mic"].as_u64().unwrap_or(1) as usize, open)
+        }
+        (Method::Get, ["api", "inputs"]) => Ok(engine.inputs()),
+        (Method::Post, ["api", "inputs"]) => engine.set_inputs(parse(body)?),
         (Method::Get, ["api", "silence"]) => Ok(engine.silence()),
         (Method::Post, ["api", "silence"]) => engine.set_silence(parse(body)?),
         (Method::Get, ["api", "carts"]) => Ok(engine.carts()),

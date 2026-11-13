@@ -241,13 +241,16 @@ pub enum Cmd {
     Master(f32),
     /// The music's level while a jingle button plays (1 = no dip).
     Duck(f32),
-    /// The live input (mic/line) to play, or none.
-    Live(Option<Box<Live>>),
+    /// A live input (mic/line; which one, 0 = mic 1) to play, or none.
+    Live(usize, Option<Box<Live>>),
     /// Where to copy the program for streaming (before the volume): one ring per server.
     Taps(Box<Vec<rtrb::Producer<f32>>>),
     /// The program limiter on or off (it delays the program the same either way).
     Limit(bool),
 }
+
+/// The most mic/line inputs at once.
+pub const MAX_INPUTS: usize = 4;
 
 /// The live input as the mixer sees it: what the input thread captured, and its settings.
 pub struct Live {
@@ -331,9 +334,9 @@ pub struct Mixer {
     duck_to: f32,
     /// The level meter's held peaks.
     held: [f32; 2],
-    live: Option<Box<Live>>,
+    live: [Option<Box<Live>>; MAX_INPUTS],
     /// The mic fader's level now.
-    live_gain: f32,
+    live_gain: [f32; MAX_INPUTS],
     taps: Box<Vec<rtrb::Producer<f32>>>,
     /// The limiter on the whole program (the sum of decks, jingles and the mic), before the volume,
     /// the stream and the card. It delays everything by `delay`, counted in the output's latency.
@@ -351,7 +354,7 @@ impl Mixer {
     pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
         let program = crate::limiter::Limiter::primed(shared.rate);
         let delay = Duration::from_nanos(program.delay_frames() as u64 * 1_000_000_000 / shared.rate as u64);
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: None, live_gain: 0.0, taps: Box::new(Vec::new()), program, limit_on: true, delay, limiting: 1.0 }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: Default::default(), live_gain: [0.0; MAX_INPUTS], taps: Box::new(Vec::new()), program, limit_on: true, delay, limiting: 1.0 }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -384,11 +387,13 @@ impl Mixer {
                     let _ = self.notes.push(Note::ReleaseTaps(old));
                 }
             }
-            Cmd::Live(live) => {
-                if let Some(old) = std::mem::replace(&mut self.live, live) {
-                    let _ = self.notes.push(Note::ReleaseLive(old));
+            Cmd::Live(index, live) => {
+                if let Some(slot) = self.live.get_mut(index) {
+                    if let Some(old) = std::mem::replace(slot, live) {
+                        let _ = self.notes.push(Note::ReleaseLive(old));
+                    }
+                    self.live_gain[index] = 0.0;
                 }
-                self.live_gain = 0.0;
             }
         }
     }
@@ -467,11 +472,12 @@ impl Mixer {
         let frames = out.len() / out_channels.max(1);
         let duck_step = 1.0 / (DUCK_SECONDS * self.shared.rate as f32);
         let mut peak = [0.0f32; 2];
-        // the live input: keep its ring short (the input's clock drifts from the card's), and read
-        // its settings once per buffer
-        let (mut live_target, mut mic_duck) = (0.0f32, 1.0f32);
+        // the live inputs: keep their rings short (an input's clock drifts from the card's), and read
+        // their settings once per buffer; the music dips by the most of the open ones
+        let (mut live_target, mut mic_duck) = ([0.0f32; MAX_INPUTS], 1.0f32);
         let live_step = 1.0 / (MIC_FADE_SECONDS * self.shared.rate as f32);
-        if let Some(live) = self.live.as_mut() {
+        for (i, live) in self.live.iter_mut().enumerate() {
+            let Some(live) = live.as_mut() else { continue };
             let keep = (frames * 2).max(self.shared.rate as usize / 50) * CHANNELS;
             let ready = live.ring.slots();
             if ready > keep + frames * CHANNELS {
@@ -481,8 +487,8 @@ impl Mixer {
                 }
             }
             if live.shared.open.load(Ordering::Relaxed) {
-                live_target = f32::from_bits(live.shared.gain.load(Ordering::Relaxed));
-                mic_duck = f32::from_bits(live.shared.duck.load(Ordering::Relaxed));
+                live_target[i] = f32::from_bits(live.shared.gain.load(Ordering::Relaxed));
+                mic_duck = mic_duck.min(f32::from_bits(live.shared.duck.load(Ordering::Relaxed)));
             }
         }
         let mut loudest = 0.0f32; // before the master volume
@@ -551,17 +557,19 @@ impl Mixer {
                     }
                 }
             }
-            if let Some(live) = self.live.as_mut() {
-                if self.live_gain < live_target {
-                    self.live_gain = (self.live_gain + live_step).min(live_target);
-                } else if self.live_gain > live_target {
-                    self.live_gain = (self.live_gain - live_step).max(live_target);
+            for (i, live) in self.live.iter_mut().enumerate() {
+                let Some(live) = live.as_mut() else { continue };
+                let gain = &mut self.live_gain[i];
+                if *gain < live_target[i] {
+                    *gain = (*gain + live_step).min(live_target[i]);
+                } else if *gain > live_target[i] {
+                    *gain = (*gain - live_step).max(live_target[i]);
                 }
                 if live.ring.slots() >= CHANNELS {
                     let l = live.ring.pop().unwrap_or(0.0);
                     let r = live.ring.pop().unwrap_or(0.0);
-                    cart_left += l * self.live_gain;
-                    cart_right += r * self.live_gain;
+                    cart_left += l * *gain;
+                    cart_right += r * *gain;
                 }
             }
             loudest = loudest.max((left * self.duck + cart_left).abs()).max((right * self.duck + cart_right).abs());

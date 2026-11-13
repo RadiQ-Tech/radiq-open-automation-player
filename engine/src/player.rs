@@ -292,7 +292,10 @@ pub struct Engine {
     pub loudness: Arc<Loudness>,
     pub music: Mutex<Setup>,
     carts: Mutex<Carts>,
+    /// Mic 1 (voice tracks are recorded from it)...
     input: Mutex<InputSide>,
+    /// ...and mics 2 to 4.
+    more_inputs: [Mutex<InputSide>; crate::audio::MAX_INPUTS - 1],
     /// Each streaming server's state (as many as are set up) and the threads of those turned on.
     stream_shared: Mutex<Vec<Arc<crate::stream::StreamShared>>>,
     streamers: Mutex<Vec<crate::stream::Streamer>>,
@@ -382,8 +385,13 @@ impl Engine {
         let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let carts: Carts = std::fs::read_to_string(data_dir.join("carts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let duck = carts.duck_level();
-        let input = InputSide { shared: crate::input::LiveShared::new(config.input.gain_db, config.input.duck_db), running: None, error: None, record: None, recorder: None };
-        input.shared.set_processing(&config.input);
+        let side = |c: &crate::config::InputConfig| {
+            let side = InputSide { shared: crate::input::LiveShared::new(c.gain_db, c.duck_db), running: None, error: None, record: None, recorder: None };
+            side.shared.set_processing(c);
+            side
+        };
+        let input = side(&config.input);
+        let more_inputs = std::array::from_fn(|i| Mutex::new(side(&config.more_inputs.get(i).cloned().unwrap_or_default())));
         let started_output = (config.device.clone(), config.output_delay_ms);
         let engine = Arc::new(Engine {
             started_output,
@@ -391,6 +399,7 @@ impl Engine {
             streamers: Mutex::new(Vec::new()),
             on_air_title: Mutex::new(None),
             input: Mutex::new(input),
+            more_inputs,
             carts: Mutex::new(carts),
             library,
             loudness,
@@ -455,12 +464,14 @@ impl Engine {
         let watcher = self.clone();
         let _ = std::thread::Builder::new().name("radiq-input-watch".into()).spawn(move || loop {
             std::thread::sleep(StdDuration::from_secs(2));
-            let lost = {
-                let input = watcher.input.lock().unwrap();
-                input.shared.lost.load(Ordering::Acquire) || (input.running.is_none() && input.error.is_some())
-            };
-            if lost && watcher.config.lock().map(|c| c.input.device.is_some()).unwrap_or(false) {
-                watcher.start_input_if(true);
+            for i in 0..crate::audio::MAX_INPUTS {
+                let lost = {
+                    let input = watcher.side(i).lock().unwrap();
+                    input.shared.lost.load(Ordering::Acquire) || (input.running.is_none() && input.error.is_some())
+                };
+                if lost && watcher.input_config(i).is_some_and(|c| c.device.is_some()) {
+                    watcher.start_input_if(i, true);
+                }
             }
         });
         let engine = self.clone();
@@ -1545,6 +1556,7 @@ impl Engine {
 
     pub fn status(&self) -> Value {
         let mic = self.mic_json(); // before the state's lock (start_input takes them the other way)
+        let mics = self.mics_json();
         let stream = self.stream_json();
         let streams = self.streams_json();
         let st = self.lock();
@@ -1593,6 +1605,7 @@ impl Engine {
             "level_db": self.clock.level_db(),
             "silence": self.silence_state(&st),
             "mic": mic,
+            "mics": mics,
             "preview": self.preview_json(),
             "stream": stream,
             "streams": streams,
@@ -1891,61 +1904,90 @@ impl Engine {
         json!(st.played.iter().rev().take(limit).cloned().collect::<Vec<_>>())
     }
 
-    /// (Re)starts the input from the config; the mic stays as it was (open or closed).
-    pub fn start_input(&self) {
-        self.start_input_if(false);
+    /// Mic `i` (0 = mic 1).
+    fn side(&self, i: usize) -> &Mutex<InputSide> {
+        if i == 0 { &self.input } else { &self.more_inputs[i - 1] }
     }
 
-    /// `failed_only`: only if the input is still failed once it is this call's turn.
-    fn start_input_if(&self, failed_only: bool) {
+    /// Mic `i`'s setup, if it is set up (mic 1 always is).
+    fn input_config(&self, i: usize) -> Option<crate::config::InputConfig> {
+        let c = self.config.lock().unwrap();
+        if i == 0 { Some(c.input.clone()) } else { c.more_inputs.get(i - 1).cloned() }
+    }
+
+    /// What mic `i` is called: its name, or "Mic 2" and so on.
+    fn mic_name(i: usize, config: &crate::config::InputConfig) -> String {
+        if config.name.trim().is_empty() { format!("Mic {}", i + 1) } else { config.name.trim().to_string() }
+    }
+
+    /// (Re)starts every input from the config; the mics stay as they were (open or closed).
+    pub fn start_input(&self) {
+        for i in 0..crate::audio::MAX_INPUTS {
+            self.start_input_if(i, false);
+        }
+    }
+
+    /// (Re)starts mic `i`; `failed_only`: only if it is still failed once it is this call's turn. A mic
+    /// no longer set up is stopped and closed.
+    fn start_input_if(&self, i: usize, failed_only: bool) {
         // one start at a time (the retry thread and a settings change could meet)
         static STARTING: Mutex<()> = Mutex::new(());
         let _turn = STARTING.lock().unwrap_or_else(|p| p.into_inner());
+        let side = self.side(i);
         if failed_only {
-            let input = self.input.lock().unwrap();
+            let input = side.lock().unwrap();
             if !(input.shared.lost.load(Ordering::Acquire) || input.running.is_none()) {
                 return;
             }
         }
-        let config = self.config.lock().unwrap().input.clone();
+        let set_up = self.input_config(i);
+        let config = set_up.clone().unwrap_or_default();
         let shared = {
-            let mut input = self.input.lock().unwrap();
+            let mut input = side.lock().unwrap();
             if let Some(running) = input.running.take() {
                 running.stop();
             }
             input.shared.set(config.gain_db, config.duck_db);
             input.shared.set_processing(&config);
             input.shared.lost.store(false, Ordering::Release);
+            if set_up.is_none() {
+                input.shared.open.store(false, Ordering::Release);
+            }
             input.shared.clone()
         };
         let Some(device) = config.device.clone() else {
-            self.send(&mut self.lock(), Cmd::Live(None));
-            self.input.lock().unwrap().error = None;
+            self.send(&mut self.lock(), Cmd::Live(i, None));
+            side.lock().unwrap().error = None;
             return;
         };
         let (producer, consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS);
-        let (record_producer, record_consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS * 10);
+        // voice tracks are recorded from mic 1 only
+        let record_size = if i == 0 { self.clock.rate as usize * CHANNELS * 10 } else { CHANNELS };
+        let (record_producer, record_consumer) = rtrb::RingBuffer::<f32>::new(record_size);
         shared.recording.store(false, Ordering::Release);
         let rings = crate::input::Rings { live: producer, record: record_producer };
+        let label = if i == 0 { "input".to_string() } else { format!("input {}", i + 1) };
         match crate::input::start(&device, self.clock.rate, rings, shared.clone()) {
             Ok(running) => {
-                self.input.lock().unwrap().record = Some(record_consumer);
-                self.send(&mut self.lock(), Cmd::Live(Some(Live::new(consumer, shared))));
+                if i == 0 {
+                    side.lock().unwrap().record = Some(record_consumer);
+                }
+                self.send(&mut self.lock(), Cmd::Live(i, Some(Live::new(consumer, shared))));
                 let had_error = {
-                    let mut input = self.input.lock().unwrap();
+                    let mut input = side.lock().unwrap();
                     let had = input.error.take();
-                    self.log(&format!("input: {}", running.name));
+                    self.log(&format!("{label}: {}", running.name));
                     input.running = Some(running);
                     had
                 };
                 if had_error.is_some() {
-                    self.log("input back");
+                    self.log(&format!("{label} back"));
                 }
             }
             Err(error) => {
-                let mut input = self.input.lock().unwrap();
+                let mut input = side.lock().unwrap();
                 if input.error.as_deref() != Some(error.as_str()) {
-                    self.log(&format!("input: {error}"));
+                    self.log(&format!("{label}: {error}"));
                 }
                 input.error = Some(error);
             }
@@ -2592,7 +2634,24 @@ impl Engine {
     }
 
     fn mic_json(&self) -> Value {
-        let input = self.input.lock().unwrap();
+        self.mic_json_of(0)
+    }
+
+    /// Each mic set up: its number, name and state.
+    fn mics_json(&self) -> Vec<Value> {
+        (0..crate::audio::MAX_INPUTS)
+            .filter_map(|i| self.input_config(i).map(|c| (i, c)))
+            .map(|(i, c)| {
+                let mut state = self.mic_json_of(i);
+                state["mic"] = json!(i + 1);
+                state["name"] = json!(Self::mic_name(i, &c));
+                state
+            })
+            .collect()
+    }
+
+    fn mic_json_of(&self, i: usize) -> Value {
+        let input = self.side(i).lock().unwrap();
         json!({
             "open": input.shared.open.load(Ordering::Relaxed),
             "level_db": input.shared.level_db(),
@@ -2615,35 +2674,83 @@ impl Engine {
 
     pub fn set_input(&self, config: crate::config::InputConfig) -> ApiResult {
         config.validate().map_err(bad)?;
-        let changed_device = {
+        let old = self.input_config(0);
+        {
             let mut c = self.config.lock().unwrap();
-            let changed = c.input.device != config.device;
             c.input = config;
             c.save(&self.data_dir);
-            changed
-        };
-        if changed_device {
-            self.start_input();
-        } else {
-            let c = self.config.lock().unwrap().input.clone();
-            let input = self.input.lock().unwrap();
-            input.shared.set(c.gain_db, c.duck_db);
-            input.shared.set_processing(&c);
         }
+        self.apply_input(0, old);
         Ok(self.input())
     }
 
-    /// Opens or closes the mic (talk-over: the music dips while it is open).
-    pub fn set_mic(&self, open: bool) -> ApiResult {
-        let input = self.input.lock().unwrap();
+    /// Mic `i`'s setup changed from `old`: a new input is started, else its settings are used at once.
+    fn apply_input(&self, i: usize, old: Option<crate::config::InputConfig>) {
+        let new = self.input_config(i);
+        if new.as_ref().map(|c| &c.device) != old.as_ref().map(|c| &c.device) {
+            self.start_input_if(i, false);
+        } else if let Some(c) = new {
+            let input = self.side(i).lock().unwrap();
+            input.shared.set(c.gain_db, c.duck_db);
+            input.shared.set_processing(&c);
+        }
+    }
+
+    /// Every mic set up (as `GET /api/input`), and this PC's inputs.
+    pub fn inputs(&self) -> Value {
+        let list: Vec<Value> = (0..crate::audio::MAX_INPUTS)
+            .filter_map(|i| self.input_config(i).map(|c| (i, c)))
+            .map(|(i, c)| {
+                let mut answer = serde_json::to_value(&c).unwrap_or_default();
+                answer["mic"] = json!(i + 1);
+                answer["state"] = self.mic_json_of(i);
+                answer
+            })
+            .collect();
+        json!({"inputs": list, "devices": crate::input::list_inputs()})
+    }
+
+    /// Saves the mics (1 to 4: the first is mic 1) and starts what changed; a mic taken away is closed.
+    pub fn set_inputs(&self, value: Value) -> ApiResult {
+        let list = value.get("inputs").and_then(|s| s.as_array()).cloned().ok_or_else(|| bad("inputs is a list of mic/line inputs"))?;
+        if list.is_empty() || list.len() > crate::audio::MAX_INPUTS {
+            return Err(bad(format!("1 to {} inputs", crate::audio::MAX_INPUTS)));
+        }
+        let mut configs = Vec::new();
+        for (i, item) in list.into_iter().enumerate() {
+            let config: crate::config::InputConfig = serde_json::from_value(item).map_err(|e| (400, format!("mic {}: bad JSON: {e}", i + 1)))?;
+            config.validate().map_err(|e| bad(format!("mic {}: {e}", i + 1)))?;
+            configs.push(config);
+        }
+        let old: Vec<Option<crate::config::InputConfig>> = (0..crate::audio::MAX_INPUTS).map(|i| self.input_config(i)).collect();
+        {
+            let mut c = self.config.lock().unwrap();
+            c.input = configs.remove(0);
+            c.more_inputs = configs;
+            c.save(&self.data_dir);
+        }
+        for (i, old) in old.into_iter().enumerate() {
+            self.apply_input(i, old);
+        }
+        self.log("mic/line inputs changed");
+        Ok(self.inputs())
+    }
+
+    /// Opens or closes mic `mic` (1 to 4; talk-over: the music dips while it is open).
+    pub fn set_mic(&self, mic: usize, open: bool) -> ApiResult {
+        let Some(config) = mic.checked_sub(1).filter(|i| *i < crate::audio::MAX_INPUTS).and_then(|i| self.input_config(i)) else {
+            return Err((404, format!("there is no mic {mic} (POST /api/inputs)")));
+        };
+        let input = self.side(mic - 1).lock().unwrap();
         if open && input.running.is_none() {
             return Err((409, input.error.clone().unwrap_or_else(|| "no input is set (POST /api/input)".into())));
         }
         if input.shared.open.swap(open, Ordering::AcqRel) != open {
             drop(input);
-            self.log(if open { "mic open" } else { "mic closed" });
+            let name = if mic == 1 { "mic".to_string() } else { Self::mic_name(mic - 1, &config) };
+            self.log(&format!("{name} {}", if open { "open" } else { "closed" }));
         }
-        Ok(json!({"open": open}))
+        Ok(json!({"open": open, "mic": mic}))
     }
 
     /// The jingle buttons, each with `playing`, `position` and `remaining` (seconds) when it plays.

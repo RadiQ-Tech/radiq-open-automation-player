@@ -94,6 +94,9 @@ they aired. <i>Run now</i> plays an event at once.</p>"""),
 music dips under it. The <b>Mic</b> button (Ctrl+M) opens and closes it. The voice can be cleaned up there:
 a <b>bass cut</b> against rumble and pops, <b>presence</b> for a clearer voice, a <b>de-esser</b> that
 softens sharp "s" sounds, a <b>noise gate</b> that turns the room down between words and a <b>compressor</b> that evens the voice out.</p>
+<p>Up to four inputs can be set up there (<b>Add…</b>): a guest's mic or a phone line, each with its own name,
+gain and processing. Each gets its own button next to <b>Mic</b>; the music dips by the most of those open.
+Voice tracks are recorded from the first.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) records a link from the input and puts it after a song: it starts
 over the song's end and the next song starts as it finishes. <b>Edit…</b> trims a recording and sets its
 level. With <i>Hear the songs on the headphones</i>, the end of the song before plays in your headphones

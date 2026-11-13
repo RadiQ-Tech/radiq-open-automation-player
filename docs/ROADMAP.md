@@ -405,6 +405,19 @@ air, or with headphones, before a station uses it.
   "s" untouched), `tools/input_test.py` (26 checks; new: a wrong name refused, the 1 kHz test tone
   untouched with the strong one, saved).
 
+## Several mics (after 0.16.0, not released yet)
+
+- Up to 4 mic/line inputs at once (Tools › Mic / line input… is now a list: Add, Edit, Remove). Each has
+  a name, its input, gain, dip and processing; mics 2-4 get their own button next to Mic (it turns red
+  when open), and the status bar says which are open. The music dips by the most of those open. Voice
+  tracks are recorded from mic 1.
+- Engine: the mixer holds `MAX_INPUTS` live inputs (`Cmd::Live(index, ...)`), each with its fade; the
+  engine has `input` (mic 1) and `more_inputs`; config `more_inputs`; `GET/POST /api/inputs`,
+  `mic` in `/api/input/open`, `mics` in the status.
+- Tests: `tools/input_test.py` (33 checks; new: 5 mics or a wrong one refused, two mics running closed,
+  the guest's mic opened alone with its own dip, mic 1's dip when the guest closes, mic 3 refused, a mic
+  taken away closed and saved, put back closed).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).

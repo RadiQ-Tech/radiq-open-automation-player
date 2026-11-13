@@ -82,6 +82,9 @@ ushuke kiasi gani chini yake. Kitufe cha <b>Mic</b> (Ctrl+M) kinaifungua na kuif
 kusafishwa hapo: <b>bass cut</b> dhidi ya mngurumo na milipuko ya "p", <b>presence</b> kwa sauti iliyo wazi
 zaidi, <b>de-esser</b> inayolainisha sauti kali za "s", <b>noise gate</b> inayopunguza kelele za chumba kati ya maneno na <b>compressor</b> inayosawazisha
 sauti.</p>
+<p>Vyanzo hadi vinne vinaweza kuwekwa hapo (<b>Add…</b>): mic ya mgeni au laini ya simu, kila kimoja na jina
+lake, gain na usafishaji wake. Kila kimoja kina kitufe chake karibu na <b>Mic</b>; muziki unashuka kwa kiasi
+kikubwa zaidi cha vile vilivyo wazi. Voice tracks zinarekodiwa kutoka cha kwanza.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) inarekodi kiunganishi (link) kutoka kwenye mic na kukiweka baada ya
 wimbo: kinaanza juu ya mwisho wa wimbo na wimbo unaofuata unaanza kinapoisha. <b>Edit…</b> inakata
 rekodi na kuweka sauti yake. Ukiweka alama <i>Hear the songs on the headphones</i>, mwisho wa wimbo uliotangulia

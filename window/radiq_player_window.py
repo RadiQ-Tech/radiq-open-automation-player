@@ -301,13 +301,18 @@ class SongRulesDialog(QDialog):
 
 
 class InputDialog(QDialog):
-    """The mic/line input."""
+    """One mic/line input."""
 
-    def __init__(self, info, parent=None):
+    def __init__(self, info, parent=None, number=1):
         super().__init__(parent)
-        self.setWindowTitle("Mic / line input")
+        self.setWindowTitle(f"Mic {number}" if number > 1 else "Mic / line input")
         self.resize(520, 280)
         form = QFormLayout(self)
+        self.name = QLineEdit(info.get("name", ""))
+        self.name.setMaxLength(30)
+        self.name.setPlaceholderText(f"Mic {number}")
+        self.name.setToolTip("What it is called on its button, e.g. Guest or Phone")
+        form.addRow("Name", self.name)
         self.device = QComboBox()
         self.device.addItem("No input", None)
         self.device.addItem("Default input", "")
@@ -386,9 +391,88 @@ class InputDialog(QDialog):
         form.addRow(buttons)
 
     def config(self):
-        return {"device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value(),
+        return {"name": self.name.text().strip(), "device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value(),
                 "gate_db": None if self.gate.value() < -80 else self.gate.value(), "compressor": self.compressor.currentData(),
                 "low_cut_hz": self.low_cut.currentData(), "presence_db": self.presence.value(), "de_esser": self.de_esser.currentData()}
+
+
+class InputsDialog(QDialog):
+    """The mics and line inputs (up to 4): each is opened on its own; voice tracks are recorded from mic 1."""
+
+    MAX = 4
+
+    def __init__(self, info, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Mic / line inputs")
+        self.resize(600, 300)
+        self.devices = info.get("devices", [])
+        self.inputs = [dict(i) for i in info.get("inputs", [])] or [{}]
+        layout = QVBoxLayout(self)
+        note = QLabel("Each input has its own button next to Mic and its own gain, dip and processing (a guest's mic, "
+                      "a phone line…). The music dips by the most of those open. Voice tracks are recorded from mic 1.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.list = QListWidget()
+        self.list.setObjectName("bordered")
+        self.list.doubleClicked.connect(lambda _: self.edit())
+        layout.addWidget(self.list)
+        row = QHBoxLayout()
+        self.add_button = make_button("Add…", self.add)
+        row.addWidget(self.add_button)
+        row.addWidget(make_button("Edit…", self.edit))
+        self.remove_button = make_button("Remove", self.remove)
+        row.addWidget(self.remove_button)
+        row.addStretch()
+        layout.addLayout(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.list.currentRowChanged.connect(lambda row: self.remove_button.setEnabled(row > 0))
+        self.redraw()
+
+    @staticmethod
+    def text(number, item):
+        name = item.get("name") or f"Mic {number}"
+        device = item.get("device")
+        where = "no input" if device is None else "default input" if device == "" else device
+        state = item.get("state") or {}
+        how = "  ·  open" if state.get("open") else f"  ·  ⚠ {state['error']}" if state.get("error") else ""
+        return f"{name}   ·  {where}, gain {item.get('gain_db', 0):+g} dB, music -{abs(item.get('duck_db', -12)):g} dB{how}"
+
+    def redraw(self, current=0):
+        self.list.clear()
+        for number, item in enumerate(self.inputs, 1):
+            self.list.addItem(self.text(number, item))
+        self.list.setCurrentRow(min(current, len(self.inputs) - 1))
+        self.add_button.setEnabled(len(self.inputs) < self.MAX)
+        self.remove_button.setEnabled(self.list.currentRow() > 0)
+
+    def add(self):
+        if len(self.inputs) >= self.MAX:
+            return
+        dialog = InputDialog({"devices": self.devices, "device": None}, self, len(self.inputs) + 1)
+        if dialog.exec():
+            self.inputs.append(dialog.config())
+            self.redraw(len(self.inputs) - 1)
+
+    def edit(self):
+        row = self.list.currentRow()
+        if not 0 <= row < len(self.inputs):
+            return
+        dialog = InputDialog({**self.inputs[row], "devices": self.devices}, self, row + 1)
+        if dialog.exec():
+            self.inputs[row] = {**dialog.config(), "state": self.inputs[row].get("state")}
+            self.redraw(row)
+
+    def remove(self):
+        row = self.list.currentRow()
+        if row > 0:  # mic 1 stays (set it to "No input" instead)
+            self.inputs.pop(row)
+            self.redraw(row - 1)
+
+    def body(self):
+        return {"inputs": [{k: v for k, v in item.items() if k not in ("state", "mic", "devices")} for item in self.inputs]}
 
 
 class RecordsLinks:
@@ -1835,6 +1919,18 @@ class StudioWindow(QMainWindow):
         self.mic.setToolTip("Open or close the mic (Ctrl+M); the music dips while it is open")
         self.mic.clicked.connect(lambda on: self.api.call("POST", "/input/open", {"value": on}, self.mic_switched))
         controls.addWidget(self.mic)
+        # mics 2 to 4 (a guest's mic...), shown when set up
+        self.more_mics = []
+        for number in range(2, 5):
+            button = QPushButton(f"  Mic {number}")
+            button.setObjectName("mic")
+            button.setIcon(theme.icon("mic", theme.TEXT, "#FFFFFF"))
+            button.setIconSize(QSize(16, 16))
+            button.setCheckable(True)
+            button.clicked.connect(lambda on, n=number: self.api.call("POST", "/input/open", {"value": on, "mic": n}, self.mic_switched))
+            button.hide()
+            controls.addWidget(button)
+            self.more_mics.append(button)
         self.mic_meter = theme.LevelMeter(1, 70)
         self.mic_meter.setToolTip("Mic level")
         controls.addWidget(self.mic_meter)
@@ -2610,6 +2706,17 @@ class StudioWindow(QMainWindow):
             self.stream_label.setText("Not streaming")
             self.stream_label.setStyleSheet("")
             self.stream_label.setToolTip("Settings → Streaming…")
+        mics = {m.get("mic"): m for m in status.get("mics") or []}
+        for number, button in enumerate(self.more_mics, 2):
+            other = mics.get(number)
+            button.setVisible(other is not None)
+            if other:
+                button.setText(f"  {other.get('name') or f'Mic {number}'}")
+                if not button.isDown():
+                    button.setChecked(bool(other.get("open")))
+                button.setEnabled(bool(other.get("input")) or bool(other.get("open")))
+                button.setToolTip(f"Open or close {other.get('name')}: {other.get('input')}" if other.get("input")
+                                  else f"No input: {other.get('error')}" if other.get("error") else "No input set")
         mic = status.get("mic") or {}
         if not self.mic.isDown():
             self.mic.setChecked(bool(mic.get("open")))
@@ -2617,7 +2724,11 @@ class StudioWindow(QMainWindow):
         self.mic.setToolTip(f"Open or close the mic (Ctrl+M): {mic.get('input')}" if mic.get("input")
                             else f"No input: {mic.get('error')}" if mic.get("error") else "No input set: Mic/line… below")
         self.mic_meter.set_levels([mic.get("level_db")])
-        if mic.get("open"):
+        open_names = [m.get("name") or f"Mic {n}" for n, m in sorted(mics.items()) if m.get("open")]
+        if len(open_names) > 1 or (open_names and not mic.get("open")):
+            self.mic_label.setText("● " + ", ".join("Mic" if n == "Mic 1" else n for n in open_names) + " open")
+            self.mic_label.setStyleSheet(f"color: {theme.RED};")
+        elif mic.get("open"):
             self.mic_label.setText("● Mic open")
             self.mic_label.setStyleSheet(f"color: {theme.RED};")
         else:
@@ -2804,17 +2915,20 @@ class StudioWindow(QMainWindow):
             if error:
                 QMessageBox.warning(self, "Mic / line input", error)
                 return
-            dialog = InputDialog(info or {}, self)
+            dialog = InputsDialog(info or {}, self)
             if dialog.exec():
-                self.api.call("POST", "/input", dialog.config(), self.input_saved)
-        self.api.call("GET", "/input", done=got)
+                self.api.call("POST", "/inputs", dialog.body(), self.input_saved)
+        self.api.call("GET", "/inputs", done=got)
 
     def input_saved(self, answer, error):
         if error:
             QMessageBox.warning(self, "Mic / line input", error)
             return
-        state = (answer or {}).get("state") or {}
-        self.footer.setText(f"Input: {state.get('input')}" if state.get("input") else f"⚠ input: {state.get('error')}" if state.get("error") else "No input")
+        state = ((answer or {}).get("inputs") or [{}])[0].get("state") or {}
+        more = len((answer or {}).get("inputs") or []) - 1
+        text = f"Input: {state.get('input')}" if state.get("input") else f"⚠ input: {state.get('error')}" if state.get("error") else "No input"
+        self.footer.setText(text + (f" (and {more} more)" if more > 0 else ""))
+        self.refresh_status()
 
     def edit_stream(self):
         def got(info, error):
