@@ -1369,6 +1369,11 @@ class StreamDialog(QDialog):
         self.kind.setCurrentIndex(max(0, self.kind.findData(info.get("kind", "icecast"))))
         self.kind.currentIndexChanged.connect(lambda _: self.show_kind())
         form.addRow("Server", self.kind)
+        self.format = QComboBox()
+        self.format.addItem("MP3", "mp3")
+        self.format.addItem("Ogg Vorbis (Icecast only)", "ogg")
+        self.format.setCurrentIndex(max(0, self.format.findData(info.get("format", "mp3"))))
+        form.addRow("Format", self.format)
         self.host = QLineEdit(info.get("host", ""))
         self.host.setPlaceholderText("e.g. stream.example.com")
         form.addRow("Address", self.host)
@@ -1379,6 +1384,12 @@ class StreamDialog(QDialog):
         form.addRow("Port", self.port)
         self.mount = QLineEdit(info.get("mount", "/live"))
         form.addRow("Mount", self.mount)
+        self.stream_id = QSpinBox()
+        self.stream_id.setRange(1, 999)
+        self.stream_id.setMinimumWidth(100)
+        self.stream_id.setValue(int(info.get("stream_id", 1)))
+        self.stream_id.setToolTip("Shoutcast 2 servers can carry several streams: 1 is the first (Shoutcast 1 has only that one).")
+        form.addRow("Stream ID", self.stream_id)
         self.user = QLineEdit(info.get("user", "source"))
         form.addRow("User", self.user)
         self.password = QLineEdit()
@@ -1387,7 +1398,7 @@ class StreamDialog(QDialog):
         form.addRow("Password", self.password)
         self.bitrate = QComboBox()
         for kbps in (64, 96, 112, 128, 160, 192, 256, 320):
-            self.bitrate.addItem(f"{kbps} kbps MP3", kbps)
+            self.bitrate.addItem(f"{kbps} kbps", kbps)
         self.bitrate.setCurrentIndex(max(0, self.bitrate.findData(info.get("bitrate", 128))))
         form.addRow("Quality", self.bitrate)
         self.name = QLineEdit(info.get("name", ""))
@@ -1419,9 +1430,16 @@ class StreamDialog(QDialog):
         icecast = self.kind.currentData() == "icecast"
         for widget in (self.mount, self.user):
             widget.setEnabled(icecast)
+        self.stream_id.setEnabled(not icecast)
+        # Shoutcast takes MP3 only
+        ogg = self.format.model().item(self.format.findData("ogg"))
+        ogg.setEnabled(icecast)
+        if not icecast:
+            self.format.setCurrentIndex(self.format.findData("mp3"))
 
     def config(self):
-        config = {"enabled": self.enabled.isChecked(), "kind": self.kind.currentData(), "host": self.host.text().strip(), "port": self.port.value(),
+        config = {"enabled": self.enabled.isChecked(), "kind": self.kind.currentData(), "format": self.format.currentData(),
+                  "stream_id": self.stream_id.value(), "host": self.host.text().strip(), "port": self.port.value(),
                   "mount": self.mount.text().strip() or "/live", "user": self.user.text().strip() or "source", "bitrate": self.bitrate.currentData(),
                   "name": self.name.text().strip(), "genre": self.genre.text().strip(), "description": self.description.text().strip(),
                   "url": self.url.text().strip(), "public": self.public.isChecked()}
@@ -1432,7 +1450,10 @@ class StreamDialog(QDialog):
 
 def server_text(server):
     """One line for a streaming server: where, the quality, and how it is."""
-    where = f"{server.get('host') or '(no address)'}:{server.get('port', 8000)}" + (server.get("mount", "") if server.get("kind", "icecast") == "icecast" else "")
+    icecast = server.get("kind", "icecast") == "icecast"
+    where = f"{server.get('host') or '(no address)'}:{server.get('port', 8000)}" + (server.get("mount", "") if icecast else "")
+    if not icecast and server.get("stream_id", 1) > 1:
+        where += f" #{server['stream_id']}"
     state = server.get("state") or {}
     if not server.get("enabled"):
         how = "off"
@@ -1443,7 +1464,8 @@ def server_text(server):
         how = "⚠ " + (error if len(error) <= 50 else error[:48] + "…")
     else:
         how = "connecting…"
-    return f"{where}   ·  {server.get('kind', 'icecast').capitalize()}, {server.get('bitrate', 128)} kbps   ·  {how}"
+    form = "Ogg" if server.get("format") == "ogg" else "MP3"
+    return f"{where}   ·  {server.get('kind', 'icecast').capitalize()}, {form} {server.get('bitrate', 128)} kbps   ·  {how}"
 
 
 class StreamServersDialog(QDialog):
@@ -1508,7 +1530,7 @@ class StreamServersDialog(QDialog):
         if dialog.exec():
             old = self.servers[row]
             new = dialog.config()
-            new["state"] = old.get("state") if all(new.get(k) == old.get(k) for k in ("kind", "host", "port", "mount")) else {}
+            new["state"] = old.get("state") if all(new.get(k) == old.get(k) for k in ("kind", "host", "port", "mount", "format", "stream_id")) else {}
             new["password_set"] = bool(new.get("password")) or old.get("password_set", False)
             self.servers[row] = new
             self.redraw(row)
@@ -1524,7 +1546,7 @@ class StreamServersDialog(QDialog):
             self.redraw()
 
     def body(self):
-        keep = ("enabled", "kind", "host", "port", "mount", "user", "password", "bitrate", "name", "genre", "description", "url", "public")
+        keep = ("enabled", "kind", "format", "stream_id", "host", "port", "mount", "user", "password", "bitrate", "name", "genre", "description", "url", "public")
         return {"servers": [{k: s[k] for k in keep if k in s} for s in self.servers]}
 
 

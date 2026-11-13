@@ -96,7 +96,8 @@ mwingine, na nyimbo zinaweza kuondolewa au kuhamishwa.</p>
 vyako. Muziki ukichelewa kufika saa hiyo, vilivyopangwa kuwa vimeisha vinarukwa.</p>"""),
     ("stream", "Kurusha mtandaoni", """
 <p><i>Tools › Streaming…</i> inapeleka redio kwenye seva hadi nne za Icecast au Shoutcast kwa wakati mmoja,
-kila moja kwa bitrate yake, kama MP3 pamoja na majina ya nyimbo. Kila moja inaunganika tena yenyewe;
+kila moja kwa bitrate yake, kama MP3 (au Ogg Vorbis kwa Icecast) pamoja na majina ya nyimbo. Kwa seva ya
+Shoutcast 2 yenye stream kadhaa, weka <b>Stream ID</b>. Kila moja inaunganika tena yenyewe;
 mstari wa chini unaonyesha ● Streaming au ● Stream down.</p>"""),
     ("silence", "Kengele ya ukimya", """
 <p><i>Tools › Silence alarm…</i> inaangalia ukimya hewani wakati redio inapiga (sekunde 10 chini ya -50 dBFS

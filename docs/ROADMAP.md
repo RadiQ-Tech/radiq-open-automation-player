@@ -250,7 +250,8 @@ air, or with headphones, before a station uses it.
 - Tests: `tools/stream_test.py` (19 checks; new: more than 4 refused, the wrong server named, both
   connected, 128 and 64 kbps both in real time, the title sent to a server added later, one lost and
   the other going on).
-- Not done: AAC/Ogg, Shoutcast v2 stream IDs, a separate program per server.
+- Not done: AAC/Ogg, Shoutcast v2 stream IDs, a separate program per server (Ogg and stream IDs done
+  after 0.16.0).
 
 ## Mic processing (after 0.16.0, not released yet)
 
@@ -366,6 +367,20 @@ air, or with headphones, before a station uses it.
 - Tests: `tools/guide_test.py` (10 checks, no engine: same pages, links, well-formed HTML, menu paths,
   switching, searching, remembered).
 - To do: a Kiswahili speaker at a station should read it through; the window itself is in English.
+
+## Streaming: Ogg Vorbis, Shoutcast 2 stream IDs (after 0.16.0, not released yet)
+
+- Each server can be MP3 or **Ogg Vorbis** (Icecast only; libvorbis through `vorbis_rs`, built from
+  source like LAME). Ogg titles go in the stream: a new title ends the Ogg stream and starts a chained
+  one with it.
+- **Stream ID** for Shoutcast 2 servers that carry several streams (`password:#N`, `sid=N` for titles).
+- Tools › Streaming… › Edit: *Format* and *Stream ID*; the list shows MP3/Ogg and #N.
+- Tests: `tools/stream_test.py` (27 checks; new: Ogg to Shoutcast refused, Ogg's content type, 48 kHz
+  at 96 kbps in real time, the title in the stream and none to /admin, the stream decodes at the
+  program's level, a new title chains a new Ogg stream, stream ID 2's login and titles, ID 0 refused).
+- Not done: AAC (the free encoders may not be shipped in a program like this one: the patents and
+  licences of FDK AAC; a station needing AAC can relay the stream through its server), a separate
+  program per server (it needs a second player: a web stream with other ads, for example).
 
 ## Next
 

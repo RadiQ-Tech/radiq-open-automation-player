@@ -62,7 +62,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   the headphones ("null" preview output) with the talk point and the song after: 29 checks.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
   login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password, two
-  servers at once (each at its bitrate, one lost and the other going on): 19 checks.
+  servers at once (each at its bitrate, one lost and the other going on), Ogg Vorbis (titles in
+  the stream), a Shoutcast 2 stream ID: 27 checks.
 - `python tools/cue_test.py` - cue and mix points (port 9384): refused points, cue in/out to the ms,
   a mix point by hand, the automatic one at a library song's fade-out, the waveform, listening on
   the headphones ("null"): 22 checks.
@@ -141,7 +142,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   recorder thread writes the WAV. A queue item with `voice` plays as a `talk` voice (dips the music);
   `Engine::advance` starts it `overlap_before` before the song ends without fading the song.
 - Streaming (`stream.rs`): the mixer copies the program (before the volume) into one tap ring per
-  server (`Cmd::Taps`); a streamer thread per server encodes it with LAME and sends it, reconnecting
+  server (`Cmd::Taps`); a streamer thread per server encodes it (`stream::Encoder`: LAME, or
+  libvorbis for Ogg, which re-titles by chaining a new Ogg stream) and sends it, reconnecting
   every 5 s and sending silence when nothing comes. Servers: config `stream` + `more_streams` (up to
   4); `start_stream` restarts them all in a background thread.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
