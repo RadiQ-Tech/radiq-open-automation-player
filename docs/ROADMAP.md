@@ -479,3 +479,13 @@ air, or with headphones, before a station uses it.
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
 2. Try the macOS and Linux builds (from GitHub Actions) on a real Mac and Linux PC (sound card, mic,
    start at login).
+
+## A studio layout (2026-11-13)
+
+- A top bar (the logo, the state, the next timed event, time to the top of the hour, the clock); the deck
+  on air with its waveform (bright up to where it is), a big countdown (amber at 15 s, red at 5 s), its
+  category and what's next with its length.
+- Left: the log (a colour bar per category, events orange, voice tracks violet; type and length; the next
+  timed event as a line where it comes) and music scheduling. Right, beside it: library, jingles (4 across),
+  events and played. The transport, mics, crossfade, volume and wider output meters in a bottom bar.
+- The engine's `/api/queue` gives each item's length (`seconds`). Pieces in `window/studio.py`.
