@@ -1,7 +1,8 @@
 """Streaming against the engine (--device null, port 9383, a temp data folder) with fake Icecast and
 Shoutcast servers on this PC (ports 9380-9382): the source login, MP3 at the bitrate, the program's
 level whatever the PC's volume, song titles, a dropped connection taken up again, a wrong password,
-and the Shoutcast v1 protocol.
+the Shoutcast v1 protocol, and two servers at once (Shoutcast and Icecast on 9382, each at its own
+bitrate).
 
     python tools/stream_test.py [--log]
 """
@@ -26,6 +27,7 @@ PORT = 9383
 API = f"http://127.0.0.1:{PORT}/api"
 ICE_PORT = 9380      # Shoutcast v1 uses 9381 (port + 1) for the source
 ICE_PASSWORD = "hackme"
+SECOND_PORT = 9382   # a second Icecast server, streamed to at the same time
 
 
 def call(method, path, body=None):
@@ -134,21 +136,32 @@ class FakeServer:
         self.drop()
 
 
-def mp3_frames(data):
-    """(frames, kbps of the first) of an MPEG-1 layer III stream."""
-    rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
-    count, i, kbps = 0, data.find(b"\xff"), None
+def mp3_stream(data):
+    """(frames, kbps of the first, seconds) of an MP3 stream (MPEG-1, 2 or 2.5 layer III)."""
+    rates1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    rates2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    srs = {3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000]}
+    count, seconds, i, kbps = 0, 0.0, data.find(b"\xff"), None
     while 0 <= i < len(data) - 4:
         b1, b2 = data[i + 1], data[i + 2]
-        if b1 & 0xFE == 0xFA and (b2 >> 4) not in (0, 15):
-            br = rates[b2 >> 4] * 1000
-            sr = [44100, 48000, 32000][(b2 >> 2) & 3]
-            size = 144 * br // sr + ((b2 >> 1) & 1)
+        version = (b1 >> 3) & 3
+        if b1 & 0xE0 == 0xE0 and version != 1 and (b1 >> 1) & 3 == 1 and (b2 >> 4) not in (0, 15) and (b2 >> 2) & 3 != 3:
+            mpeg1 = version == 3
+            br = (rates1 if mpeg1 else rates2)[b2 >> 4] * 1000
+            sr = srs[version][(b2 >> 2) & 3]
+            size = (144 if mpeg1 else 72) * br // sr + ((b2 >> 1) & 1)
             kbps = kbps or br // 1000
             count += 1
+            seconds += (1152 if mpeg1 else 576) / sr
             i += size
         else:
             i = data.find(b"\xff", i + 1)
+    return count, kbps, seconds
+
+
+def mp3_frames(data):
+    """(frames, kbps of the first) of an MP3 stream."""
+    count, kbps, _ = mp3_stream(data)
     return count, kbps
 
 
@@ -238,10 +251,48 @@ def main():
         frames, kbps = mp3_frames(bytes(cast.data))
         results.append(check("Shoutcast v1: the password on port + 1, then MP3", state["connected"] is True and "icy-name:RadiQ Test FM" in head and frames > 20,
                              f"{frames} frames"))
-        call("POST", "/stream", {**setup, "enabled": False})
+        # two servers at once: the Shoutcast one and a second Icecast at 64 kbps
+        second = FakeServer(SECOND_PORT)
+        try:
+            first = {**setup, "kind": "shoutcast", "password": None}
+            other = {**setup, "port": SECOND_PORT, "mount": "/low", "bitrate": 64, "password": ICE_PASSWORD}
+            code, answer = call("POST", "/streams", {"servers": [first, other] * 3})
+            results.append(check("more than 4 servers are refused", code == 400, answer.get("error")))
+            code, answer = call("POST", "/streams", {"servers": [first, {**other, "bitrate": 100}]})
+            results.append(check("a wrong setup is refused, saying which server", code == 400 and "server 2" in answer.get("error", ""), answer.get("error")))
+            code, answer = call("POST", "/streams", {"servers": [first, other]})
+            servers = answer.get("servers", [])
+            results.append(check("two servers are saved (the first keeps its password, none is shown)",
+                                 code == 200 and len(servers) == 2 and all(s.get("password_set") and "password" not in s for s in servers), servers))
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                states = call("GET", "/status")[1].get("streams", [])
+                if len(states) == 2 and all(s["connected"] for s in states):
+                    break
+                time.sleep(0.2)
+            results.append(check("both are connected", len(states) == 2 and all(s["connected"] for s in states), states))
+            cast.data.clear()
+            second.data.clear()
+            time.sleep(4.0)
+            (_, k1, s1), (_, k2, s2) = mp3_stream(bytes(cast.data)), mp3_stream(bytes(second.data))
+            results.append(check("each gets the program at its own bitrate (128 and 64 kbps), at real time", k1 == 128 and k2 == 64 and abs(s1 - s2) < 0.3 and s1 > 3.5,
+                                 f"{s1:.2f} s at {k1} kbps, {s2:.2f} s at {k2} kbps"))
+            titles = [urllib.parse.unquote(t) for t in second.titles]
+            results.append(check("the server added later gets the title on air", any("mount=/low" in t and "song=music" in t for t in titles), titles))
+            second.drop()
+            time.sleep(1.0)
+            states = call("GET", "/status")[1]["streams"]
+            frames_before = len(cast.data)
+            time.sleep(1.0)
+            results.append(check("one server lost: the other goes on", states[0]["connected"] and not states[1]["connected"] and len(cast.data) > frames_before,
+                                 [(s["server"], s["connected"], s["error"]) for s in states]))
+        finally:
+            second.close()
+        call("POST", "/streams", {"servers": [{**setup, "enabled": False}]})
         time.sleep(0.5)
         state = call("GET", "/status")[1]["stream"]
-        results.append(check("turned off: disconnected", state["enabled"] is False and state["connected"] is False, state))
+        results.append(check("turned off: disconnected", state["enabled"] is False and state["connected"] is False
+                             and len(call("GET", "/streams")[1]["servers"]) == 1, state))
         results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
     finally:
         engine.terminate()

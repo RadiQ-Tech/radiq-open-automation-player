@@ -592,10 +592,10 @@ class StreamDialog(QDialog):
 
     def __init__(self, info, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Streaming")
+        self.setWindowTitle("Streaming server")
         self.resize(560, 480)
         form = QFormLayout(self)
-        self.enabled = QCheckBox("Stream the station")
+        self.enabled = QCheckBox("Stream the station to this server")
         self.enabled.setChecked(info.get("enabled", False))
         form.addRow(self.enabled)
         self.kind = QComboBox()
@@ -663,6 +663,104 @@ class StreamDialog(QDialog):
         if self.password.text():
             config["password"] = self.password.text()
         return config
+
+
+def server_text(server):
+    """One line for a streaming server: where, the quality, and how it is."""
+    where = f"{server.get('host') or '(no address)'}:{server.get('port', 8000)}" + (server.get("mount", "") if server.get("kind", "icecast") == "icecast" else "")
+    state = server.get("state") or {}
+    if not server.get("enabled"):
+        how = "off"
+    elif state.get("connected"):
+        how = "● connected"
+    elif state.get("error"):
+        error = state["error"]
+        how = "⚠ " + (error if len(error) <= 50 else error[:48] + "…")
+    else:
+        how = "connecting…"
+    return f"{where}   ·  {server.get('kind', 'icecast').capitalize()}, {server.get('bitrate', 128)} kbps   ·  {how}"
+
+
+class StreamServersDialog(QDialog):
+    """The streaming servers (up to 4): the station is sent to each one turned on, at its own quality."""
+
+    MAX = 4
+
+    def __init__(self, servers, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Streaming")
+        self.resize(640, 320)
+        self.servers = [dict(s) for s in servers] or [{}]
+        layout = QVBoxLayout(self)
+        note = QLabel("The station is sent to every server turned on, each at its own quality "
+                      "(e.g. a main server and a backup, or a low-quality stream for phones).")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.list = QListWidget()
+        self.list.setObjectName("bordered")
+        self.list.doubleClicked.connect(lambda _: self.edit())
+        layout.addWidget(self.list)
+        row = QHBoxLayout()
+        self.add_button = make_button("Add…", self.add)
+        row.addWidget(self.add_button)
+        row.addWidget(make_button("Edit…", self.edit))
+        row.addWidget(make_button("Remove", self.remove))
+        row.addStretch()
+        layout.addLayout(row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.redraw()
+
+    def redraw(self, current=0):
+        self.list.clear()
+        for server in self.servers:
+            self.list.addItem(server_text(server))
+            error = (server.get("state") or {}).get("error")
+            if error:
+                self.list.item(self.list.count() - 1).setToolTip(error)
+        self.list.setCurrentRow(min(current, len(self.servers) - 1))
+        self.add_button.setEnabled(len(self.servers) < self.MAX)
+
+    def add(self):
+        if len(self.servers) >= self.MAX:
+            return
+        first = self.servers[0] if self.servers else {}
+        # a new server starts with the station's details of the first
+        info = {k: first[k] for k in ("name", "genre", "description", "url") if k in first}
+        info["enabled"] = True
+        dialog = StreamDialog(info, self)
+        if dialog.exec():
+            self.servers.append(dialog.config())
+            self.redraw(len(self.servers) - 1)
+
+    def edit(self):
+        row = self.list.currentRow()
+        if not 0 <= row < len(self.servers):
+            return
+        dialog = StreamDialog(self.servers[row], self)
+        if dialog.exec():
+            old = self.servers[row]
+            new = dialog.config()
+            new["state"] = old.get("state") if all(new.get(k) == old.get(k) for k in ("kind", "host", "port", "mount")) else {}
+            new["password_set"] = bool(new.get("password")) or old.get("password_set", False)
+            self.servers[row] = new
+            self.redraw(row)
+
+    def remove(self):
+        row = self.list.currentRow()
+        if 0 <= row < len(self.servers) and len(self.servers) > 1:
+            self.servers.pop(row)
+            self.redraw(row)
+        elif len(self.servers) == 1:
+            # the last one: turned off instead (the engine keeps one server's setup)
+            self.servers[0]["enabled"] = False
+            self.redraw()
+
+    def body(self):
+        keep = ("enabled", "kind", "host", "port", "mount", "user", "password", "bitrate", "name", "genre", "description", "url", "public")
+        return {"servers": [{k: s[k] for k in keep if k in s} for s in self.servers]}
 
 
 class SilenceDialog(QDialog):
@@ -1629,11 +1727,18 @@ class StudioWindow(QMainWindow):
         lost = status.get("output_lost")
         self.output_label.setText(f"{'⚠ ' if lost else ''}{status.get('output') or 'No output'}" + (f"  ·  {rate / 1000:g} kHz" if rate else ""))
         self.output_label.setStyleSheet(f"color: {theme.RED};" if lost else "")
-        stream = status.get("stream") or {}
-        if stream.get("enabled"):
-            self.stream_label.setText("● Streaming" if stream.get("connected") else "● Stream down")
-            self.stream_label.setStyleSheet(f"color: {theme.GREEN};" if stream.get("connected") else f"color: {theme.RED};")
-            self.stream_label.setToolTip(stream.get("error") or f"Connected since {(stream.get('since') or '').replace('T', ' ')}")
+        streams = [s for s in (status.get("streams") or [status.get("stream") or {}]) if s.get("enabled")]
+        if streams:
+            up = sum(1 for s in streams if s.get("connected"))
+            many = len(streams) > 1
+            if up == len(streams):
+                self.stream_label.setText(f"● Streaming ({up})" if many else "● Streaming")
+            else:
+                self.stream_label.setText(f"● Stream down ({len(streams) - up} of {len(streams)})" if many else "● Stream down")
+            self.stream_label.setStyleSheet(f"color: {theme.GREEN};" if up == len(streams) else f"color: {theme.RED};")
+            self.stream_label.setToolTip("\n".join(f"{s.get('server', '')}: " + (f"connected since {(s.get('since') or '').replace('T', ' ')}"
+                                                                             if s.get("connected") else (s.get("error") or "connecting…"))
+                                                   for s in streams))
         else:
             self.stream_label.setText("Not streaming")
             self.stream_label.setStyleSheet("")
@@ -1833,11 +1938,11 @@ class StudioWindow(QMainWindow):
             if error:
                 QMessageBox.warning(self, "Streaming", error)
                 return
-            dialog = StreamDialog(info or {}, self)
+            dialog = StreamServersDialog((info or {}).get("servers", []), self)
             if dialog.exec():
-                self.footer.setText("Connecting the stream…")
-                self.api.call("POST", "/stream", dialog.config(), self.stream_saved)
-        self.api.call("GET", "/stream", done=got)
+                self.footer.setText("Connecting the streams…")
+                self.api.call("POST", "/streams", dialog.body(), self.stream_saved)
+        self.api.call("GET", "/streams", done=got)
 
     def stream_saved(self, _answer, error):
         if error:

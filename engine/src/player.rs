@@ -134,6 +134,8 @@ const PREPARE_SECONDS: i64 = 3;
 /// An event whose time passed less than this ago (e.g. the engine was busy starting) still runs.
 const LATE_GRACE_SECONDS: i64 = 5;
 const PLAYED_KEPT: usize = 2000;
+/// Streaming servers at once.
+const MAX_STREAMS: usize = 4;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueueItem {
@@ -249,8 +251,11 @@ pub struct Engine {
     pub music: Mutex<Setup>,
     carts: Mutex<Carts>,
     input: Mutex<InputSide>,
-    stream_shared: Arc<crate::stream::StreamShared>,
-    streamer: Mutex<Option<crate::stream::Streamer>>,
+    /// Each streaming server's state (as many as are set up) and the threads of those turned on.
+    stream_shared: Mutex<Vec<Arc<crate::stream::StreamShared>>>,
+    streamers: Mutex<Vec<crate::stream::Streamer>>,
+    /// The title on air, for the streams (a server that connects later gets it too).
+    on_air_title: Mutex<Option<String>>,
     /// How fast the wall clock runs against the steady clock the sound card is timed by.
     wall: Mutex<WallRate>,
     /// Cue points set by hand.
@@ -337,8 +342,9 @@ impl Engine {
         let started_output = (config.device.clone(), config.output_delay_ms);
         let engine = Arc::new(Engine {
             started_output,
-            stream_shared: Arc::new(crate::stream::StreamShared::default()),
-            streamer: Mutex::new(None),
+            stream_shared: Mutex::new(Vec::new()),
+            streamers: Mutex::new(Vec::new()),
+            on_air_title: Mutex::new(None),
             input: Mutex::new(input),
             carts: Mutex::new(carts),
             library,
@@ -697,13 +703,16 @@ impl Engine {
                 }
                 Note::Release(voice) => drop(voice), // its ring buffer is freed here, not on the audio thread
                 Note::ReleaseLive(live) => drop(live),
-                Note::ReleaseTap(tap) => drop(tap),
+                Note::ReleaseTaps(taps) => drop(taps),
             }
         }
         for play in played {
             self.log(&format!("on air: {} ({})", play.title, play.file));
             if !play.category.as_deref().is_some_and(|c| c.starts_with("Jingle button")) {
-                self.stream_shared.set_title(&play.title);
+                *self.on_air_title.lock().unwrap() = Some(play.title.clone());
+                for shared in self.stream_shared.lock().unwrap().iter() {
+                    shared.set_title(&play.title);
+                }
             }
             if let Ok(line) = serde_json::to_string(&play) {
                 if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("playlog.jsonl")) {
@@ -1393,6 +1402,7 @@ impl Engine {
     pub fn status(&self) -> Value {
         let mic = self.mic_json(); // before the state's lock (start_input takes them the other way)
         let stream = self.stream_json();
+        let streams = self.streams_json();
         let st = self.lock();
         let now_frame = self.clock.now_frame();
         let on_air = st.active.iter().filter(|a| a.deck.started_at().is_some_and(|s| s <= now_frame) && !a.deck.finished.load(Ordering::Acquire)).filter(|a| !a.outgoing).last()
@@ -1439,6 +1449,7 @@ impl Engine {
             "silence": self.silence_state(&st),
             "mic": mic,
             "stream": stream,
+            "streams": streams,
             "carts_playing": st.carts_playing.iter().map(|c| c.button).collect::<Vec<_>>(),
             "music": {
                 "enabled": music.enabled,
@@ -1794,47 +1805,146 @@ impl Engine {
         }
     }
 
-    /// (Re)starts streaming from the config (or stops it).
+    /// The streaming servers set up: the first (`stream`), then `more_streams`.
+    fn stream_configs(&self) -> Vec<crate::stream::StreamConfig> {
+        let c = self.config.lock().unwrap();
+        std::iter::once(c.stream.clone()).chain(c.more_streams.iter().cloned()).collect()
+    }
+
+    /// (Re)starts streaming to every server turned on (and stops the others): each gets its own copy
+    /// of the program, encoder and connection.
     pub fn start_stream(&self) {
         static STARTING: Mutex<()> = Mutex::new(());
         let _turn = STARTING.lock().unwrap_or_else(|p| p.into_inner());
-        let config = self.config.lock().unwrap().stream.clone();
-        let old = self.streamer.lock().unwrap().take();
-        if let Some(old) = old {
-            old.stop();
+        let configs = self.stream_configs();
+        let old = std::mem::take(&mut *self.streamers.lock().unwrap());
+        for streamer in old {
+            streamer.stop();
         }
-        if !config.enabled {
-            self.send(&mut self.lock(), Cmd::Tap(None));
-            *self.stream_shared.error.lock().unwrap() = None;
-            return;
+        let title = self.on_air_title.lock().unwrap().clone();
+        let shared: Vec<Arc<crate::stream::StreamShared>> = configs
+            .iter()
+            .map(|_| {
+                let s = Arc::new(crate::stream::StreamShared::default());
+                if let Some(t) = &title {
+                    s.set_title(t);
+                }
+                s
+            })
+            .collect();
+        let mut producers = Vec::new();
+        let mut started = Vec::new();
+        for (config, state) in configs.into_iter().zip(&shared) {
+            if !config.enabled {
+                continue;
+            }
+            let (producer, consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS * 5);
+            producers.push(producer);
+            let data_dir = self.data_dir.clone();
+            started.push(crate::stream::start(config, self.clock.rate, consumer, state.clone(), move |m| log_line(&data_dir, m)));
         }
-        let (producer, consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS * 5);
-        self.send(&mut self.lock(), Cmd::Tap(Some(Box::new(producer))));
-        let data_dir = self.data_dir.clone();
-        let streamer = crate::stream::start(config, self.clock.rate, consumer, self.stream_shared.clone(), move |m| log_line(&data_dir, m));
-        *self.streamer.lock().unwrap() = Some(streamer);
+        *self.stream_shared.lock().unwrap() = shared;
+        self.send(&mut self.lock(), Cmd::Taps(Box::new(producers)));
+        *self.streamers.lock().unwrap() = started;
     }
 
+    /// Each server's state, in the order they are set up.
+    fn streams_json(&self) -> Vec<Value> {
+        let configs = self.stream_configs();
+        let shared = self.stream_shared.lock().unwrap().clone();
+        configs
+            .iter()
+            .enumerate()
+            .map(|(i, config)| {
+                let state = shared.get(i).filter(|_| config.enabled);
+                json!({
+                    "enabled": config.enabled,
+                    "server": format!("{}:{}{}", config.host, config.port, if config.kind == "icecast" { config.mount.as_str() } else { "" }),
+                    "connected": state.is_some_and(|s| s.connected.load(Ordering::Acquire)),
+                    "since": state.and_then(|s| s.since.lock().unwrap().clone()),
+                    "bytes": state.map(|s| s.bytes.load(Ordering::Relaxed)).unwrap_or(0),
+                    "error": state.and_then(|s| s.error.lock().unwrap().clone()),
+                })
+            })
+            .collect()
+    }
+
+    /// The first server's state (as before there were several).
     fn stream_json(&self) -> Value {
-        let shared = &self.stream_shared;
-        let enabled = self.config.lock().map(|c| c.stream.enabled).unwrap_or(false);
-        json!({
-            "enabled": enabled,
-            "connected": shared.connected.load(Ordering::Acquire),
-            "since": *shared.since.lock().unwrap(),
-            "bytes": shared.bytes.load(Ordering::Relaxed),
-            "error": *shared.error.lock().unwrap(),
-        })
+        let mut first = self.streams_json().into_iter().next().unwrap_or_default();
+        if let Some(map) = first.as_object_mut() {
+            map.remove("server");
+        }
+        first
     }
 
-    /// The streaming setup (the password left out) and its state.
-    pub fn stream(&self) -> Value {
-        let config = self.config.lock().unwrap().stream.clone();
-        let mut answer = serde_json::to_value(&config).unwrap_or_default();
+    /// A server's setup for the API: the password left out.
+    fn stream_setup_json(config: &crate::stream::StreamConfig) -> Value {
+        let mut answer = serde_json::to_value(config).unwrap_or_default();
         answer["password_set"] = json!(!config.password.is_empty());
         if let Some(map) = answer.as_object_mut() {
             map.remove("password");
         }
+        answer
+    }
+
+    /// Every streaming server's setup (no passwords) and state.
+    pub fn streams(&self) -> Value {
+        let states = self.streams_json();
+        let list: Vec<Value> = self
+            .stream_configs()
+            .iter()
+            .zip(states)
+            .map(|(config, state)| {
+                let mut answer = Self::stream_setup_json(config);
+                answer["state"] = state;
+                answer
+            })
+            .collect();
+        json!({"servers": list})
+    }
+
+    /// Saves the streaming servers (1 to 4; a missing password keeps the one saved for the same server,
+    /// or for that place in the list) and (re)starts them.
+    pub fn set_streams(self: &Arc<Self>, value: Value) -> ApiResult {
+        let list = value.get("servers").and_then(|s| s.as_array()).cloned().ok_or_else(|| bad("servers is a list of streaming servers"))?;
+        if list.is_empty() || list.len() > MAX_STREAMS {
+            return Err(bad(format!("1 to {MAX_STREAMS} servers")));
+        }
+        let old = self.stream_configs();
+        let mut configs = Vec::new();
+        for (i, mut server) in list.into_iter().enumerate() {
+            let keep_password = server.get("password").is_none_or(|p| p.is_null());
+            if keep_password {
+                server["password"] = json!("");
+            }
+            let mut config: crate::stream::StreamConfig = serde_json::from_value(server).map_err(|e| (400, format!("server {}: bad JSON: {e}", i + 1)))?;
+            if keep_password {
+                // the same server's password (it may have moved in the list), else the one in its place
+                let same = |o: &&crate::stream::StreamConfig| {
+                    o.kind == config.kind && o.host == config.host && o.port == config.port && (o.kind != "icecast" || o.mount == config.mount)
+                };
+                config.password = old.iter().find(same).or(old.get(i)).map(|o| o.password.clone()).unwrap_or_default();
+            }
+            config.validate().map_err(|e| bad(format!("server {}: {e}", i + 1)))?;
+            configs.push(config);
+        }
+        {
+            let mut c = self.config.lock().unwrap();
+            c.stream = configs.remove(0);
+            c.more_streams = configs;
+            c.save(&self.data_dir);
+        }
+        self.log("streaming servers changed");
+        let engine = self.clone();
+        let _ = std::thread::Builder::new().name("radiq-stream-start".into()).spawn(move || engine.start_stream());
+        Ok(self.streams())
+    }
+
+    /// The (first) streaming server's setup (the password left out) and its state.
+    pub fn stream(&self) -> Value {
+        let config = self.config.lock().unwrap().stream.clone();
+        let mut answer = Self::stream_setup_json(&config);
         answer["state"] = self.stream_json();
         answer
     }

@@ -58,8 +58,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   talk-over dip, gain, dead air, errors, this PC's default input opened (not played): 14 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
   put after the song on air, overlaps to the millisecond: 13 checks.
-- `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9381:
-  login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password: 12 checks.
+- `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
+  login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password, two
+  servers at once (each at its bitrate, one lost and the other going on): 19 checks.
 - `python tools/cue_test.py` - cue and mix points (port 9384): refused points, cue in/out to the ms,
   a mix point by hand, the automatic one at a library song's fade-out: 16 checks.
 - `python tools/timing_test.py` - timing the music to events (port 9379): the music before a hard
@@ -120,9 +121,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Voice tracks: the input callback also fills a recording ring while `LiveShared::recording`; a
   recorder thread writes the WAV. A queue item with `voice` plays as a `talk` voice (dips the music);
   `Engine::advance` starts it `overlap_before` before the song ends without fading the song.
-- Streaming (`stream.rs`): the mixer copies the program (before the volume) into a tap ring
-  (`Cmd::Tap`); a streamer thread encodes it with LAME and sends it, reconnecting every 5 s and
-  sending silence when nothing comes. `set_stream` restarts it in a background thread.
+- Streaming (`stream.rs`): the mixer copies the program (before the volume) into one tap ring per
+  server (`Cmd::Taps`); a streamer thread per server encodes it with LAME and sends it, reconnecting
+  every 5 s and sending silence when nothing comes. Servers: config `stream` + `more_streams` (up to
+  4); `start_stream` restarts them all in a background thread.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.
