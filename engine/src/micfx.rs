@@ -1,6 +1,7 @@
 //! Mic processing, in the input's own thread (never in the mixer): an equalizer (a bass cut against
-//! rumble and pops, a presence lift for clarity), a noise gate that turns the room down between
-//! words, then a compressor that evens the voice out. Both look at the input after the
+//! rumble and pops, a presence lift for clarity), a de-esser that turns down sharp "s" and "sh"
+//! sounds, a noise gate that turns the room down between words, then a compressor that evens the
+//! voice out. Both look at the input after the
 //! mic's gain (so their thresholds are levels as heard), and the mixer still applies the gain and the
 //! mic's fade; voice-track recordings get the same processing. Nothing here allocates or locks.
 
@@ -28,6 +29,23 @@ pub fn compressor(name: &str) -> Option<(f32, f32)> {
 
 pub const COMPRESSORS: [&str; 4] = ["off", "light", "medium", "strong"];
 
+/// The de-esser's settings by name: (threshold dBFS of the sound above `DEESS_HZ`, ratio, the most it
+/// turns that sound down in dB). Only the sound above `DEESS_HZ` is turned down, and only while it is
+/// loud: the voice itself is left alone.
+pub fn de_esser(name: &str) -> Option<(f32, f32, f32)> {
+    match name {
+        "light" => Some((-30.0, 3.0, 6.0)),
+        "medium" => Some((-34.0, 4.0, 9.0)),
+        "strong" => Some((-38.0, 6.0, 12.0)),
+        _ => None,
+    }
+}
+
+pub const DE_ESSERS: [&str; 4] = ["off", "light", "medium", "strong"];
+const DEESS_HZ: f32 = 5000.0;
+const DEESS_ATTACK_SECONDS: f32 = 0.001;
+const DEESS_RELEASE_SECONDS: f32 = 0.06;
+
 /// The bass cut's range (Hz) and the presence lift's (dB), and where the lift is centred.
 pub const LOW_CUT_RANGE: (f64, f64) = (40.0, 300.0);
 pub const PRESENCE_MAX_DB: f64 = 9.0;
@@ -54,6 +72,14 @@ impl Biquad {
         let (sin, cos) = w.sin_cos();
         let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
         self.set([(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha]);
+    }
+
+    /// A 12 dB/octave low-pass at `hz` (Butterworth).
+    fn low_pass(&mut self, hz: f32, rate: f32) {
+        let w = 2.0 * std::f32::consts::PI * hz / rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+        self.set([(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha]);
     }
 
     /// A peak of `db` at `hz`.
@@ -85,6 +111,8 @@ pub struct Settings {
     pub low_cut: Option<f32>,
     /// The presence lift (dB; 0 = none).
     pub presence_db: f32,
+    /// The de-esser's threshold (dBFS), ratio and most reduction (dB), or None.
+    pub de_esser: Option<(f32, f32, f32)>,
 }
 
 pub struct Processor {
@@ -106,6 +134,16 @@ pub struct Processor {
     comp_env: f32,
     /// The most the compressor turned down since it was last read (dB, 0 or more).
     pub reduction_db: f32,
+    /// The de-esser: a crossover at `DEESS_HZ` (Linkwitz-Riley, two Butterworth filters each, so
+    /// the bands add up to the input, only shifted in phase), the high band's level and how fast that
+    /// follows.
+    split_low: [Biquad; 2],
+    split_high: [Biquad; 2],
+    ess_env: f32,
+    ess_attack: f32,
+    ess_release: f32,
+    /// The most the de-esser turned the "s" sounds down since it was last read (dB, 0 or more).
+    pub deess_db: f32,
 }
 
 fn to_lin(db: f32) -> f32 {
@@ -133,7 +171,39 @@ impl Processor {
             release: 1.0 - (-1.0 / (COMP_RELEASE_SECONDS * rate)).exp(),
             comp_env: 0.0,
             reduction_db: 0.0,
+            split_low: {
+                let mut low = Biquad::default();
+                low.low_pass(DEESS_HZ.min(rate * 0.45), rate);
+                [low; 2]
+            },
+            split_high: {
+                let mut high = Biquad::default();
+                high.high_pass(DEESS_HZ.min(rate * 0.45), rate);
+                [high; 2]
+            },
+            ess_env: 0.0,
+            ess_attack: 1.0 - (-1.0 / (DEESS_ATTACK_SECONDS * rate)).exp(),
+            ess_release: 1.0 - (-1.0 / (DEESS_RELEASE_SECONDS * rate)).exp(),
+            deess_db: 0.0,
         }
+    }
+
+    /// Turns the sound above `DEESS_HZ` down while it is loud: the low band plus the high band,
+    /// turned down by what is over the threshold.
+    fn de_ess(&mut self, l: f32, r: f32, gain: f32, settings: &Settings) -> (f32, f32) {
+        let Some((threshold, ratio, most)) = settings.de_esser else { return (l, r) };
+        let [a, b] = &mut self.split_low;
+        let (ll, lr) = (b.run(0, a.run(0, l)), b.run(1, a.run(1, r)));
+        let [a, b] = &mut self.split_high;
+        let (hl, hr) = (b.run(0, a.run(0, l)), b.run(1, a.run(1, r)));
+        let level = hl.abs().max(hr.abs()) * gain;
+        let coef = if level > self.ess_env { self.ess_attack } else { self.ess_release };
+        self.ess_env += (level - self.ess_env) * coef;
+        let over = 20.0 * self.ess_env.max(1e-6).log10() - threshold;
+        let reduction = if over > 0.0 { (over * (1.0 - 1.0 / ratio)).min(most) } else { 0.0 };
+        self.deess_db = self.deess_db.max(reduction);
+        let g = to_lin(-reduction);
+        (ll + hl * g, lr + hr * g)
     }
 
     /// The bass cut and the presence lift (no work when they are off).
@@ -167,6 +237,7 @@ impl Processor {
     /// which the mixer applies afterwards.
     pub fn process(&mut self, l: f32, r: f32, gain: f32, settings: &Settings) -> (f32, f32) {
         let (l, r) = self.equalize(l, r, settings);
+        let (l, r) = self.de_ess(l, r, gain, settings);
         let peak = l.abs().max(r.abs()) * gain;
         let mut g = 1.0;
         match settings.gate {
@@ -280,5 +351,36 @@ mod tests {
         assert!((level(200.0, lift) + 20.0).abs() < 0.3, "{}", level(200.0, lift));
         // off: nothing changes
         assert!((level(40.0, Settings::default()) + 20.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_de_esser_turns_down_the_s_sounds_only() {
+        let level = |hz: f32, db: f32, settings: Settings| {
+            let mut p = Processor::new(RATE);
+            let out = tone_through(&mut p, hz, db, 0.5, &settings);
+            (out, p.deess_db)
+        };
+        let mut last = 0.0;
+        for name in ["light", "medium", "strong"] {
+            let settings = Settings { de_esser: de_esser(name), ..Settings::default() };
+            let (_, ratio, most) = de_esser(name).unwrap();
+            // a loud "s" (7 kHz at -10 dBFS): turned down by its most
+            let (s, reduced) = level(7000.0, -10.0, settings);
+            assert!((reduced - most).abs() < 0.1, "{name}: {reduced}");
+            // (near the crossover the low band still carries some of it)
+            assert!(s < -10.0 - 0.6 * most && s > -10.0 - most - 1.0, "{name}: {s}");
+            assert!(s < last, "{name}: {s} not below {last}");
+            last = s;
+            // the voice (1 kHz, as loud): left alone
+            let (voice, none) = level(1000.0, -10.0, settings);
+            assert!((voice + 10.0).abs() < 0.3 && none == 0.0, "{name}: {voice} {none}");
+            // a quiet "s": left alone too
+            let (quiet, _) = level(7000.0, -50.0, settings);
+            assert!((quiet + 50.0).abs() < 0.3, "{name}: {quiet}");
+            assert!(ratio > 1.0);
+        }
+        // off: nothing changes
+        assert!((level(7000.0, -10.0, Settings::default()).0 + 10.0).abs() < 0.1);
+        assert_eq!(de_esser("off"), None);
     }
 }

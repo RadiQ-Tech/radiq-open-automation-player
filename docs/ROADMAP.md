@@ -396,6 +396,15 @@ air, or with headphones, before a station uses it.
   (18 checks; new: a long mood refused, saved trimmed and shown, a clock's moods saved and listed, only
   love songs in a love hour, love and party taking turns at 1 in a row, max_same_mood 11 refused).
 
+## Mic: a de-esser (after 0.16.0, not released yet)
+
+- Mic / line input has a **De-esser** (Off, Light, Medium, Strong): sharp "s" and "sh" sounds above
+  5 kHz are turned down while they are loud, the voice itself left alone (`micfx.rs`, after the
+  equalizer). The status bar's mic tooltip shows it working.
+- Tests: `cargo test` (a loud 7 kHz "s" turned down more with each setting, a 1 kHz voice and a quiet
+  "s" untouched), `tools/input_test.py` (26 checks; new: a wrong name refused, the 1 kHz test tone
+  untouched with the strong one, saved).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
