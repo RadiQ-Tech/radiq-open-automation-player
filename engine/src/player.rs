@@ -442,6 +442,8 @@ impl Engine {
         engine.send(&mut engine.lock(), Cmd::Duck(duck));
         let limit = engine.config.lock().unwrap().limiter;
         engine.send(&mut engine.lock(), Cmd::Limit(limit));
+        let preset = engine.processor_preset();
+        engine.send(&mut engine.lock(), Cmd::Process(preset));
         engine.clock.set_silence_db(engine.config.lock().unwrap().silence_alert.threshold_db);
         // events whose time is already past when the engine starts don't run late
         {
@@ -1604,6 +1606,7 @@ impl Engine {
             "sample_rate": self.clock.rate,
             "underruns": self.clock.underruns.load(Ordering::Relaxed),
             "limiting_db": self.clock.limiting_db(),
+            "processor": {"preset": crate::processor::PRESETS[self.processor_preset()], "reduction_db": self.clock.processor_db()},
             "limiter": config.limiter,
             "time": Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
             "now_playing": now,
@@ -1929,6 +1932,12 @@ impl Engine {
     /// What mic `i` is called: its name, or "Mic 2" and so on.
     fn mic_name(i: usize, config: &crate::config::InputConfig) -> String {
         if config.name.trim().is_empty() { format!("Mic {}", i + 1) } else { config.name.trim().to_string() }
+    }
+
+    /// The on-air processor's preset (an index in `processor::PRESETS`).
+    fn processor_preset(&self) -> usize {
+        let name = self.config.lock().map(|c| c.processor.clone()).unwrap_or_default();
+        crate::processor::PRESETS.iter().position(|p| *p == name).unwrap_or(0)
     }
 
     /// (Re)starts every input from the config; the mics stay as they were (open or closed).
@@ -3027,6 +3036,7 @@ impl Engine {
             "silence_db": c.silence_db,
             "normalize_loudness": c.normalize_loudness,
             "limiter": c.limiter,
+            "processor": c.processor,
             "auto_mix": c.auto_mix,
             "auto_mix_db": c.auto_mix_db,
             "loudness_target": c.loudness_target,
@@ -3077,6 +3087,11 @@ impl Engine {
         let crossfade = number("crossfade_seconds", 0.0, limit)?;
         let (resume, trim, normalize) = (flag("resume_on_start")?, flag("trim_silence")?, flag("normalize_loudness")?);
         let limiter = flag("limiter")?;
+        let processor = match fields.get("processor") {
+            None => None,
+            Some(Value::String(p)) if crate::processor::PRESETS.contains(&p.as_str()) => Some(p.clone()),
+            Some(_) => return Err(bad("processor is off, gentle, standard or loud")),
+        };
         let auto_mix = flag("auto_mix")?;
         let auto_mix_db = number("auto_mix_db", 6.0, 30.0)?;
         {
@@ -3111,6 +3126,9 @@ impl Engine {
             if let Some(v) = limiter {
                 c.limiter = v;
             }
+            if let Some(v) = &processor {
+                c.processor = v.clone();
+            }
             if let Some(v) = auto_mix {
                 c.auto_mix = v;
             }
@@ -3121,6 +3139,10 @@ impl Engine {
         }
         if let Some(on) = limiter {
             self.send(&mut self.lock(), Cmd::Limit(on));
+        }
+        if processor.is_some() {
+            let preset = self.processor_preset();
+            self.send(&mut self.lock(), Cmd::Process(preset));
         }
         self.log("settings changed");
         Ok(self.settings())

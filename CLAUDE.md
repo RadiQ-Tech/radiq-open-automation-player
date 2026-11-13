@@ -71,7 +71,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   event ends on time (fillers), the event on the ms, a soft event on time, the queue's expected
   starts vs the play log, re-fitting after a song is added by hand: 12 checks.
 - `python tools/program_limiter_test.py` - the program limiter (port 9378): loud music and a loud
-  jingle together held at -1 dBFS, the music alone untouched, clipping with it off: 8 checks.
+  jingle together held at -1 dBFS, the music alone untouched, clipping with it off, the on-air
+  processor (a wrong preset, quiet up and loud down, only its band, off again): 12 checks.
 - `python tools/song_rules_test.py` - per-song rules (port 9376): rested never picked, power more
   often, slow/fast take turns with "1 in a row", the /api/songs errors, smooth tempo changes, moods
   (an hour's moods, 1 in a row): 18 checks.
@@ -104,6 +105,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   go in, in step (`finish` at the file's end), so lengths and starts stay exact. The mixer runs one
   more on the whole program (`Limiter::primed`/`step`, before the volume and the stream tap); its
   delay (`Mixer::delay`, 5 ms) is added to `plays_at` in `render`, so it counts as output latency.
+  Before it, the on-air processor (`processor.rs`, config `processor`, `Cmd::Process`): three bands
+  (LR4 at 200 Hz / 3 kHz), a compressor each; no delay, no allocation.
 - Cue points (`cues.rs`, `cues.json`): cue in/out are cut in `Pusher::emit` (file positions at the
   engine's rate); `DeckShared::first_frame` is where in the file the deck began (cue in + trimmed
   silence), so `Engine::advance` turns a mix point into an engine frame. The automatic mix point is

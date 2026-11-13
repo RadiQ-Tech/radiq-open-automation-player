@@ -109,6 +109,8 @@ pub struct Clock {
     last_loud: AtomicU64,
     /// The program limiter's gain (linear, f32 bits): the lowest lately, back up 20 dB a second.
     program_gain: AtomicU32,
+    /// The on-air processor's bands (low, mid, high): how far each turns down lately (dB, f32 bits).
+    band_reduction: [AtomicU32; 3],
 }
 
 impl Clock {
@@ -136,6 +138,11 @@ impl Clock {
         if db < 0.0 { db } else { 0.0 }
     }
 
+    /// How far the on-air processor turns each band (low, mid, high) down (dB, 0 or below).
+    pub fn processor_db(&self) -> [f64; 3] {
+        self.band_reduction.each_ref().map(|r| -((f32::from_bits(r.load(Ordering::Relaxed)) as f64 * 10.0).round() / 10.0) + 0.0)
+    }
+
     pub fn new(rate: u32) -> Self {
         Clock {
             rate,
@@ -147,6 +154,7 @@ impl Clock {
             silence_level: AtomicU32::new(0.003f32.to_bits()),
             last_loud: AtomicU64::new(0),
             program_gain: AtomicU32::new(1.0f32.to_bits()),
+            band_reduction: [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
         }
     }
 
@@ -241,6 +249,8 @@ pub enum Cmd {
     Master(f32),
     /// The music's level while a jingle button plays (1 = no dip).
     Duck(f32),
+    /// The on-air processor's preset (an index in `processor::PRESETS`; 0 = off).
+    Process(usize),
     /// A live input (mic/line; which one, 0 = mic 1) to play, or none.
     Live(usize, Option<Box<Live>>),
     /// Where to copy the program for streaming (before the volume): one ring per server.
@@ -345,6 +355,9 @@ pub struct Mixer {
     delay: Duration,
     /// Its gain for the status: the lowest lately.
     limiting: f32,
+    /// The on-air processor (before the limiter) and how far its bands turned down lately (dB).
+    processor: crate::processor::Processor,
+    band_held: [f32; 3],
 }
 
 /// How long the music takes to dip, and to come back, around a jingle.
@@ -353,8 +366,9 @@ const DUCK_SECONDS: f32 = 0.25;
 impl Mixer {
     pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
         let program = crate::limiter::Limiter::primed(shared.rate);
+        let shared_rate = shared.rate;
         let delay = Duration::from_nanos(program.delay_frames() as u64 * 1_000_000_000 / shared.rate as u64);
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: Default::default(), live_gain: [0.0; MAX_INPUTS], taps: Box::new(Vec::new()), program, limit_on: true, delay, limiting: 1.0 }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: Default::default(), live_gain: [0.0; MAX_INPUTS], taps: Box::new(Vec::new()), program, limit_on: true, delay, limiting: 1.0, processor: crate::processor::Processor::new(shared_rate), band_held: [0.0; 3] }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -381,6 +395,7 @@ impl Mixer {
             Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
             Cmd::Duck(level) => self.duck_to = level.clamp(0.0, 1.0),
             Cmd::Limit(on) => self.limit_on = on,
+            Cmd::Process(preset) => self.processor.set(preset),
             Cmd::Taps(taps) => {
                 let old = std::mem::replace(&mut self.taps, taps);
                 {
@@ -573,7 +588,8 @@ impl Mixer {
                 }
             }
             loudest = loudest.max((left * self.duck + cart_left).abs()).max((right * self.duck + cart_right).abs());
-            let [program_left, program_right] = self.program.step([left * self.duck + cart_left, right * self.duck + cart_right], self.limit_on);
+            let mixed = self.processor.step([left * self.duck + cart_left, right * self.duck + cart_right]);
+            let [program_left, program_right] = self.program.step(mixed, self.limit_on);
             for tap in self.taps.iter_mut() {
                 if tap.slots() >= CHANNELS {
                     let _ = tap.push(program_left);
@@ -604,6 +620,12 @@ impl Mixer {
         let fall = 0.1f32.powf(frames as f32 / self.shared.rate as f32);
         self.limiting = self.program.lowest_gain.min(self.limiting / fall).min(1.0);
         self.shared.program_gain.store(self.limiting.to_bits(), Ordering::Relaxed);
+        let back = 20.0 * frames as f32 / self.shared.rate as f32;
+        for k in 0..3 {
+            self.band_held[k] = self.processor.reduction_db[k].max(self.band_held[k] - back);
+            self.processor.reduction_db[k] = 0.0;
+            self.shared.band_reduction[k].store(self.band_held[k].to_bits(), Ordering::Relaxed);
+        }
         for ch in 0..2 {
             self.held[ch] = peak[ch].max(self.held[ch] * fall);
             self.shared.level[ch].store(self.held[ch].to_bits(), Ordering::Relaxed);

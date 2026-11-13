@@ -2168,6 +2168,11 @@ class StudioWindow(QMainWindow):
         tip = ("The program limiter: how much it turns the station down right now so nothing goes past -1 dBFS "
                "(amber; red past 6 dB: the music is too loud, turn the loudness target down in Options › Sound › Files)."
                if on else "The program limiter is off (Options › Sound › Files).")
+        processor = status.get("processor") or {}
+        if processor.get("preset") not in (None, "off"):
+            low, mid, high = (processor.get("reduction_db") or [0, 0, 0])[:3]
+            tip += (f"\nOn-air processor: {processor['preset'].capitalize()} (turning down bass {abs(low):.1f}, "
+                    f"voice {abs(mid):.1f}, treble {abs(high):.1f} dB)")
         for widget in (self.limit_meter, self.limit_label):
             widget.setToolTip(tip)
 

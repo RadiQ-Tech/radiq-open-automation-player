@@ -54,7 +54,7 @@ const PRESENCE_Q: f32 = 1.0;
 
 /// A second-order filter (RBJ's cookbook), for two channels; transposed direct form II.
 #[derive(Clone, Copy, Default)]
-struct Biquad {
+pub(crate) struct Biquad {
     b: [f32; 3],
     a: [f32; 2],
     z: [[f32; 2]; 2],
@@ -67,7 +67,7 @@ impl Biquad {
     }
 
     /// A 12 dB/octave high-pass at `hz` (Butterworth).
-    fn high_pass(&mut self, hz: f32, rate: f32) {
+    pub(crate) fn high_pass(&mut self, hz: f32, rate: f32) {
         let w = 2.0 * std::f32::consts::PI * hz / rate;
         let (sin, cos) = w.sin_cos();
         let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
@@ -75,7 +75,7 @@ impl Biquad {
     }
 
     /// A 12 dB/octave low-pass at `hz` (Butterworth).
-    fn low_pass(&mut self, hz: f32, rate: f32) {
+    pub(crate) fn low_pass(&mut self, hz: f32, rate: f32) {
         let w = 2.0 * std::f32::consts::PI * hz / rate;
         let (sin, cos) = w.sin_cos();
         let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
@@ -91,7 +91,7 @@ impl Biquad {
         self.set([1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a], [1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a]);
     }
 
-    fn run(&mut self, ch: usize, x: f32) -> f32 {
+    pub(crate) fn run(&mut self, ch: usize, x: f32) -> f32 {
         let z = &mut self.z[ch];
         let y = self.b[0] * x + z[0];
         z[0] = self.b[1] * x - self.a[0] * y + z[1];

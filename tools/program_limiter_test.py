@@ -55,6 +55,7 @@ def main():
     media.mkdir()
     tone(media / "music.wav", 40.0, rate=48000, freq=440, amp=LOUD)
     tone(media / "jingle.wav", 1.5, rate=48000, freq=554, amp=LOUD)
+    tone(media / "quiet.wav", 20.0, rate=48000, freq=440, amp=1037)  # -30 dBFS
     data = work / "data"
     data.mkdir()
     # the files' own limiter doesn't touch them (below -1 dBFS): only the sum goes above it
@@ -95,7 +96,35 @@ def main():
         call("POST", "/settings", {"limiter": True})
         on = call("GET", "/status")[1].get("limiter")
         results.append(check("the status says whether it is on (for the window's meter)", off is False and on is True, (off, on)))
-        time.sleep(2.0)
+
+        # the on-air processor: three bands, each evened out (the tones here are in the mid band)
+        def level_of(name, settle=3.5):
+            call("POST", "/stop")
+            call("POST", "/queue/clear", {})
+            time.sleep(settle)  # the level meter falls 20 dB a second
+            call("POST", "/queue", {"files": [str(media / name)]})
+            call("POST", "/play")
+            time.sleep(2.5)
+            s = status()
+            return max(s["level_db"]), s.get("processor") or {}
+        code, answer = call("POST", "/settings", {"processor": "huge"})
+        results.append(check("a processor preset that doesn't exist is refused", code == 400, answer.get("error")))
+        quiet_off, _ = level_of("quiet.wav")
+        loud_off, _ = level_of("music.wav")
+        code, answer = call("POST", "/settings", {"processor": "standard"})
+        quiet_on, _ = level_of("quiet.wav")
+        loud_on, proc = level_of("music.wav")
+        red = proc.get("reduction_db") or [0, 0, 0]
+        results.append(check("standard: a quiet song comes up (the make-up, 4 dB), a loud one goes down",
+                             code == 200 and answer.get("processor") == "standard" and abs(quiet_on - quiet_off - 4.0) < 0.7 and loud_on < loud_off - 5,
+                             f"quiet {quiet_off} -> {quiet_on}, loud {loud_off} -> {loud_on} dBFS"))
+        results.append(check("...28 dB apart in, much less apart out; only the mid band turns down", loud_off - quiet_off > 27 and loud_on - quiet_on < 18
+                             and proc.get("preset") == "standard" and red[1] < -8 and red[0] > -1 and red[2] > -1, (loud_on - quiet_on, proc)))
+        call("POST", "/settings", {"processor": "off"})
+        back, proc = level_of("music.wav")
+        results.append(check("off again: the song as it was", abs(back - loud_off) < 0.2 and proc.get("preset") == "off", f"{back} dBFS"))
+        call("POST", "/stop")
+        time.sleep(1.0)
         s = status()
         results.append(check("no underruns", s.get("underruns") == 0, s.get("underruns")))
     finally:

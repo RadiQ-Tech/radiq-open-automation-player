@@ -280,6 +280,10 @@ class OptionsDialog(QDialog):
         self.target.setSuffix(" LUFS")
         self.limiter = QCheckBox("Limiter: nothing louder than -1 dBFS")
         self.limiter.setToolTip("On every file, and on the whole program (crossfades, jingles and the mic together)")
+        self.processor = QComboBox()
+        for name, label in (("off", "Off"), ("gentle", "Gentle"), ("standard", "Standard"), ("loud", "Loud")):
+            self.processor.addItem(label, name)
+        self.processor.setToolTip("Three bands (bass, voice, treble), each evened out on its own, before the limiter")
         self.auto_mix = QCheckBox("Start the next song where a song's fade-out begins")
         self.auto_mix_db = QComboBox()
         for db in (9, 12, 15, 18, 24):
@@ -298,6 +302,11 @@ class OptionsDialog(QDialog):
                        "up by at most 10 dB. The limiter turns down the loudest moments smoothly, so quiet "
                        "songs can be turned up further, loud MP3s don't distort, and a jingle or the mic over the music "
                        "doesn't clip.")),
+            group("On-air processor", ("Processing", self.processor),
+                  hint("Evens out the whole program in three bands (bass, voice, treble), so quiet and loud songs "
+                       "sound closer and a bass-heavy song doesn't push the voice down. Gentle keeps most of the "
+                       "music's dynamics; Loud is the most even and loudest. Leave it off if the stream or the "
+                       "transmitter already has a processor.")),
             group("Mix points", self.auto_mix, ("Fade-out from", self.auto_mix_db),
                   hint("For songs in the music folders without a mix point of their own (Cue points… in the "
                        "Queue and Library). 15 dB suits most music; a lower number starts the next song sooner.")))
@@ -312,7 +321,7 @@ class OptionsDialog(QDialog):
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
         for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.trim_level,
-                       self.normalize, self.target, self.limiter, self.auto_mix, self.auto_mix_db):
+                       self.normalize, self.target, self.limiter, self.processor, self.auto_mix, self.auto_mix_db):
             widget.setEnabled(False)
 
     def engine_loaded(self, settings, error):
@@ -320,7 +329,7 @@ class OptionsDialog(QDialog):
             self.note.setText(f"⚠ The engine's settings couldn't be read: {error or 'no answer'}")
             return
         self.engine = settings
-        for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.auto_mix):
+        for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.processor, self.auto_mix):
             widget.setEnabled(True)
         self.resume.setChecked(bool(settings.get("resume_on_start")))
         self.delay.setValue(int(round(settings.get("output_delay_ms") or 0)))
@@ -332,6 +341,7 @@ class OptionsDialog(QDialog):
         self.target.setValue(float(settings.get("loudness_target") or -16))
         self.target.setEnabled(self.normalize.isChecked())
         self.limiter.setChecked(settings.get("limiter", True) is not False)
+        self.processor.setCurrentIndex(max(0, self.processor.findData(settings.get("processor") or "off")))
         self.auto_mix.setChecked(settings.get("auto_mix", True) is not False)
         db = float(settings.get("auto_mix_db") or 15)
         self.auto_mix_db.setCurrentIndex(min(range(self.auto_mix_db.count()), key=lambda i: abs(self.auto_mix_db.itemData(i) - db)))
@@ -414,7 +424,7 @@ class OptionsDialog(QDialog):
                     "output_delay_ms": self.delay.value(), "crossfade_seconds": self.crossfade.value(),
                     "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
                     "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),
-                    "limiter": self.limiter.isChecked(), "auto_mix": self.auto_mix.isChecked(),
+                    "limiter": self.limiter.isChecked(), "processor": self.processor.currentData(), "auto_mix": self.auto_mix.isChecked(),
                     "auto_mix_db": self.auto_mix_db.currentData()}
             self.window.api.call("POST", "/settings", body, after)
         else:

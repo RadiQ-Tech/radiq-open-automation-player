@@ -69,6 +69,9 @@ pub struct Config {
     /// What happens when the station goes silent while it should be playing.
     #[serde(default)]
     pub silence_alert: SilenceAlert,
+    /// The on-air processor: "off", "gentle", "standard" or "loud".
+    #[serde(default = "default_processor")]
+    pub processor: String,
     /// The mic/line input (mic 1, the one voice tracks are recorded from)...
     #[serde(default)]
     pub input: InputConfig,
@@ -113,6 +116,10 @@ pub struct InputConfig {
     /// The de-esser: "off", "light", "medium" or "strong".
     #[serde(default = "default_compressor")]
     pub de_esser: String,
+}
+
+fn default_processor() -> String {
+    "off".into()
 }
 
 fn default_compressor() -> String {
@@ -231,7 +238,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new() }
+        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), processor: default_processor(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new() }
     }
 }
 

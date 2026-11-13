@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `limiting_db` (the program limiter, dB), `limiter` (it is on), `preview` (the headphones: `device`, `error`, `before`, `after` seconds played, `talk_in`), `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `limiting_db` (the program limiter, dB), `limiter` (it is on), `processor` (`preset`, `reduction_db`: how far the low, mid and high bands turn down lately, dB), `preview` (the headphones: `device`, `error`, `before`, `after` seconds played, `talk_in`), `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?, auto?, starts_at?}]` (`category`: the music category; `auto: true`: picked by music scheduling; `starts_at`: while playing, when it is expected on air, local time to the ms, from the timeline below) |
@@ -126,6 +126,13 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   (start times in the play log and events stay exact). Off, the sum is clipped at full scale. The status
   has `limiting_db`: how far it is turning the program down (0 when not; the lowest lately, back up
   20 dB a second).
+- `processor` (config.json and `POST /api/settings`, default "off"; "gentle", "standard" or "loud"): the
+  on-air processor, before the program limiter. The whole program is split into three bands
+  (Linkwitz-Riley crossovers at 200 Hz and 3 kHz; they add up flat) and each has its own compressor
+  and make-up gain: gentle 2:1 and +2 dB, standard 3:1 and +4 dB, loud 4:1 and +7 dB (thresholds
+  -20 to -30 dBFS). Quiet songs come up and loud ones go down, and a bass-heavy song doesn't push the
+  voice down. It adds no delay. Other values are refused (400). The status has `processor.reduction_db`
+  (three values, 0 or below; the lowest lately, back up 20 dB a second).
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
 

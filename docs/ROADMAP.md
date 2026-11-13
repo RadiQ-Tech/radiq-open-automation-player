@@ -433,6 +433,19 @@ air, or with headphones, before a station uses it.
   order, 1.5 s cut out plays 3.500 s, refused cuts, kept when not sent, a level 12 dB down heard 12 dB
   down, a drawn fade-in silent then full, a level past +12 dB refused and null clearing it).
 
+## On-air processor (after 0.16.0, not released yet)
+
+- Options › Sound › Files › **On-air processor**: Off, Gentle, Standard, Loud. Three bands (bass, voice,
+  treble), each with its own compressor and make-up, before the program limiter; the LIM meter's
+  tooltip shows how far each band turns down.
+- Engine: `processor.rs` (LR4 crossovers at 200 Hz and 3 kHz, the low band through the same all-pass
+  so the bands add up flat; the level followed in dB with attack and release), run by the mixer
+  before the program limiter (`Cmd::Process`); config and settings `processor`, status `processor`.
+- Tests: `cargo test` (the bands add up flat from 50 Hz to 12 kHz; each preset evens out each band
+  and only that band), `tools/program_limiter_test.py` (12 checks; new: a wrong preset refused, a
+  -30 dBFS song up 4 dB and a -2 dBFS one down 7 dB with Standard, only the mid band turning down,
+  off again as it was).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).

@@ -50,7 +50,9 @@ the loudness target in <a href="page:options">Options › Sound › Files</a>.</
 <i>File › Add files…</i> (Ctrl+O) adds to the end, <i>Play next…</i> (Ctrl+Shift+O) puts files first.
 Playlists (.m3u, .m3u8, .pls) are opened into their songs. Select rows and press Delete to remove them.</p>
 <p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness, with a
-limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>).</p>
+limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>). There too, the
+<b>On-air processor</b> (Gentle, Standard, Loud) evens out the whole station in three bands (bass, voice,
+treble); leave it off if your stream or transmitter already has a processor.</p>
 <p><b>Cue points…</b> shows the song's waveform: click it to set where the song starts (cue in), where the
 next song starts over it (mix) and where it ends (cue out); the mouse wheel zooms. <b>Level</b> turns one
 file up or down. With headphones set (<a href="page:options">Options › Sound › Output</a>), the
@@ -127,7 +129,7 @@ skip the silent song, play a fallback file, playlist or folder when nothing is l
 <li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for
 hearing songs while you prepare (it never goes on air). A new card or delay is used once the engine starts
 again (<i>File › Restart the engine</i>).</li>
-<li><b>Files</b>: silence trimming, loudness, the limiter and the automatic mix points.</li>
+<li><b>Files</b>: silence trimming, loudness, the limiter, the on-air processor and the automatic mix points.</li>
 </ul>"""),
     ("radiq", "With RadiQ Desktop", """
 <p>RadiQ Desktop drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
