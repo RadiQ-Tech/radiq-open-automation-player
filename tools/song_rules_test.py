@@ -94,6 +94,24 @@ def main():
         tempos = ["slow" if f in slow else "fast" for f in plays]
         twice = sum(1 for a, b in zip(tempos, tempos[1:]) if a == b)
         results.append(check("slow and fast take turns (never two of a tempo in a row)", twice == 0, "".join(t[0] for t in tempos)))
+
+        # smooth tempo changes: slow (s2, s3), medium (s4, s6), fast (s5, s7); no slow straight to fast or back
+        slow2, medium, fast2 = [files[2], files[3]], [files[4], files[6]], [files[5], files[7]]
+        ok = all(call("POST", "/songs", body)[0] == 200 for body in (
+            {"files": [power], "rotation": "rested"}, {"files": slow2, "tempo": "slow"}, {"files": medium, "tempo": "medium"},
+            {"files": fast2, "tempo": "fast"}))
+        code, answer = call("POST", "/music", {**setup, "max_same_tempo": 0, "song_separation_minutes": 0, "smooth_tempo": True})
+        results.append(check("the smooth tempo rule is saved", ok and code == 200 and answer.get("smooth_tempo") is True, answer.get("smooth_tempo")))
+        before = len(call("GET", "/played?limit=500")[1])
+        call("POST", "/queue/clear", {})
+        call("POST", "/play")
+        time.sleep(PLAY_SECONDS)
+        call("POST", "/stop")
+        later = sorted(call("GET", "/played?limit=500")[1], key=lambda p: p["start_time"])[before:]
+        letter = {**{f: "s" for f in slow2}, **{f: "m" for f in medium}, **{f: "f" for f in fast2}}
+        run = "".join(letter.get(p["file"], "?") for p in later)
+        jumps = sum(1 for a, b in zip(run, run[1:]) if {a, b} == {"s", "f"})
+        results.append(check("smooth: never slow straight to fast or back (a medium between)", len(run) >= 20 and jumps == 0 and "m" in run, run))
         status = call("GET", "/status")[1]
         results.append(check("no underruns", status.get("underruns") == 0, status.get("underruns")))
     finally:

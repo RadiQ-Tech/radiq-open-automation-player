@@ -71,7 +71,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/program_limiter_test.py` - the program limiter (port 9378): loud music and a loud
   jingle together held at -1 dBFS, the music alone untouched, clipping with it off: 8 checks.
 - `python tools/song_rules_test.py` - per-song rules (port 9376): rested never picked, power more
-  often, slow/fast take turns with "1 in a row", the /api/songs errors: 10 checks.
+  often, slow/fast take turns with "1 in a row", the /api/songs errors, smooth tempo changes: 12 checks.
 - `python tools/plan_test.py` - voice tracking ahead (port 9372): a plan made from the clock, refused
   hours, a voice track's times, the hour queued from the plan with what's over passed: 18 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.

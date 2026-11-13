@@ -235,7 +235,7 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (rotation, rested, tempo runs, a category's own separation, songs.json) and
   `tools/song_rules_test.py` (10 checks: over 45 plays the rested song never played, the power song 11
   times against 4 for each other slow song, slow and fast always took turns).
-- Not done: mood or energy rules, a rule against two songs of one tempo jumping (slow straight to fast),
+- Not done then: mood or energy rules, a rule against slow going straight to fast (done after 0.16.0),
   importing rotation and tempo from other players.
 
 ## Streaming to several servers (after 0.16.0, not released yet)
@@ -328,6 +328,14 @@ air, or with headphones, before a station uses it.
 - Tests: a unit test (40 Hz cut ~23 dB, -3 dB at the cut, 1 kHz untouched, +6 dB at 3 kHz) and
   `tools/input_test.py` (24 checks; new: refused values, the voice untouched by the cut, the lift, saved).
 - Not done: a de-esser, a full parametric equalizer.
+
+## Smooth tempo changes (after 0.16.0, not released yet)
+
+- Music tab → **Tempo changes: No slow song straight to a fast one** (`smooth_tempo`): slow to fast
+  or back only through a medium song. Songs without a tempo don't count. It is part of the tempo rule
+  (given way to first when nothing else fits), and works with "Same tempo in a row at most".
+- Tests: a unit test and `tools/song_rules_test.py` (12 checks; new: saved, ~45 songs played with no
+  slow-fast jump).
 
 ## Next
 
