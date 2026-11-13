@@ -34,7 +34,7 @@ import help_windows  # noqa: E402
 import options  # noqa: E402
 from splash import Splash  # noqa: E402
 
-APP_VERSION = "0.13.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
+APP_VERSION = "0.14.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
 AUDIO_FILTER = "Audio and playlists (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.mp4 *.aiff *.aif *.m3u *.m3u8 *.pls);;All files (*)"
@@ -1066,14 +1066,17 @@ class StudioWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 10, 10, 10)
-        self.queue_list = QTableWidget(0, 4)
-        self.queue_list.setHorizontalHeaderLabels(["#", "Title", "From", "File"])
+        self.queue_list = QTableWidget(0, 5)
+        self.queue_list.setHorizontalHeaderLabels(["#", "Starts", "Title", "From", "File"])
+        self.queue_list.horizontalHeaderItem(1).setToolTip("When it is expected on air (while playing), allowing for "
+                                                           "mix points, crossfades and RadiQ's events")
         header = self.queue_list.horizontalHeader()
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.queue_list.setColumnWidth(0, 44)
-        self.queue_list.setColumnWidth(2, 170)
-        self.queue_list.setColumnWidth(3, 300)
+        self.queue_list.setColumnWidth(1, 80)
+        self.queue_list.setColumnWidth(3, 170)
+        self.queue_list.setColumnWidth(4, 300)
         self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.queue_list.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.queue_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -1675,7 +1678,7 @@ class StudioWindow(QMainWindow):
 
     def cue_queued(self):
         rows = sorted({index.row() for index in self.queue_list.selectedIndexes()})
-        item = self.queue_list.item(rows[0], 1) if rows else None
+        item = self.queue_list.item(rows[0], 2) if rows else None
         if item is None:
             self.footer.setText("Select a song in the queue first")
             return
@@ -2039,7 +2042,7 @@ class StudioWindow(QMainWindow):
         """The selected queue items: [(id, title)], top first."""
         table = self.queue_list
         rows = sorted({index.row() for index in table.selectedIndexes()})
-        return [(table.item(row, 0).data(Qt.ItemDataRole.UserRole), table.item(row, 1).text()) for row in rows if table.item(row, 0)]
+        return [(table.item(row, 0).data(Qt.ItemDataRole.UserRole), table.item(row, 2).text()) for row in rows if table.item(row, 0)]
 
     def show_queue(self, queue, error):
         if error or queue is None:
@@ -2050,15 +2053,16 @@ class StudioWindow(QMainWindow):
         table.clearSelection()
         for row, entry in enumerate(queue):
             source = entry.get("event_name") or entry.get("category") or ""
-            for column, text in enumerate((str(row + 1), entry["title"], source, Path(entry["file"]).name)):
+            starts = (entry.get("starts_at") or "")[11:19]
+            for column, text in enumerate((str(row + 1), starts, entry["title"], source, Path(entry["file"]).name)):
                 item = QTableWidgetItem(text)
                 item.setToolTip(entry["file"])
                 item.setData(Qt.ItemDataRole.UserRole, entry["id"])
-                if column in (0, 3):
+                if column in (0, 4):
                     item.setForeground(QColor(theme.TEXT_DIM))
                 table.setItem(row, column, item)
             if entry["id"] in selected:
-                for column in range(4):
+                for column in range(5):
                     table.item(row, column).setSelected(True)
 
     def show_events(self, events, error):

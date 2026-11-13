@@ -1,6 +1,8 @@
 """Timing the music to RadiQ's events (--device null, port 9379, a temp data folder): with music
 scheduling on, the songs before a hard event are picked so the music reaches it on time (fillers for
-the last seconds), and a soft event plays on time instead of waiting for a song to end.
+the last seconds), and a soft event plays on time instead of waiting for a song to end. The queue's expected start
+times match the play log, and a song added by hand near an event has the picked songs after it
+picked again.
 
     python tools/timing_test.py [--log]
 """
@@ -35,19 +37,23 @@ def call(method, path, body=None):
         return e.code, json.loads(e.read())
 
 
-def run_up_to(event_name, at, hard, ad, lengths, results):
-    """Sets an event at `at`, waits until it has played, and checks the music before it."""
+def run_up_to(event_name, at, hard, ad, lengths, results, during=None):
+    """Sets an event at `at`, waits until it has played (calling `during` 30 s before it), and checks
+    the music before it. Returns the play log."""
     code, event = call("POST", "/events", {"name": event_name, "time": at.strftime("%H:%M:%S"), "files": [str(ad)], "hard": hard})
     if code != 200:
         results.append(check(f"{event_name}: saved", False, event))
-        return
+        return []
+    if during:
+        time.sleep(max(0.0, (at - datetime.now()).total_seconds() - 30.0))
+        during()
     time.sleep(max(0.0, (at - datetime.now()).total_seconds()) + 4.0)
     plays = sorted(call("GET", "/played?limit=40")[1], key=lambda p: p["start_time"])
     ev = next((p for p in plays if p.get("event_name") == event_name), None)
     before = [p for p in plays if ev and when(p["start_time"]) < when(ev["start_time"]) and not p.get("event_name")]
     if not (ev and before):
         results.append(check(f"{event_name}: played after the music", False, [p["title"] for p in plays]))
-        return
+        return plays
     last = before[-1]
     ends = when(last["start_time"]) + timedelta(seconds=lengths[Path(last["file"]).name])
     off = (ends - at).total_seconds()
@@ -61,6 +67,7 @@ def run_up_to(event_name, at, hard, ad, lengths, results):
     else:
         results.append(check(f"{event_name}: starts within a second of its time (not after a whole song)", -1.0 <= started <= MAX_OVERRUN + 0.6,
                              f"{started:+.2f} s"))
+    return plays
 
 
 def main():
@@ -79,6 +86,8 @@ def main():
         tone(fillers / name, seconds, rate=48000, freq=900 + 50 * n)
         lengths[name] = seconds
     tone(media / "ad.wav", 2.0, rate=48000, freq=1200)
+    tone(media / "hand.wav", 6.3, rate=48000, freq=700)
+    lengths["hand.wav"] = 6.3
     data = work / "data"
     data.mkdir()
     (data / "config.json").write_text(json.dumps({"music_folders": [str(work / "music")], "crossfade_seconds": 0, "trim_silence": False,
@@ -108,8 +117,33 @@ def main():
         results.append(check("the timing is saved", code == 200 and answer.get("timing", {}).get("filler") == "Fillers", answer.get("timing")))
         call("POST", "/play")
         time.sleep(1.0)
+        # the expected starts, to compare with the play log
+        queued = call("GET", "/queue")[1]
+        expected = [(q["id"], q["file"], q.get("starts_at")) for q in queued]
+        results.append(check("while playing, each queued item has its expected start", bool(expected) and all(e[2] for e in expected), expected))
+
+        def add_by_hand():
+            before = call("GET", "/queue")[1]
+            picked = {q["id"] for q in before if q.get("auto")}
+            call("POST", "/queue", {"files": [str(media / "hand.wav")], "next": True})
+            time.sleep(1.5)
+            after = call("GET", "/queue")[1]
+            # (the song added may already be scheduled to start, out of the queue)
+            ok = bool(picked) and not any(q["id"] in picked for q in after)
+            expected.extend((q["id"], q["file"], q.get("starts_at")) for q in after)
+            results.append(check("a song added by hand near the event: the picked songs after it are picked again", ok,
+                                 [(q["title"], q.get("auto", False)) for q in after]))
+
         at = (datetime.now() + timedelta(seconds=50)).replace(microsecond=0)
-        run_up_to("News", at, True, media / "ad.wav", lengths, results)
+        plays = run_up_to("News", at, True, media / "ad.wav", lengths, results, during=add_by_hand)
+        offs = []
+        for _, file, starts in expected:
+            play = next((p for p in plays if p["file"] == file and abs((when(p["start_time"]) - when(starts)).total_seconds()) <= 2.0), None)
+            offs.append(None if not play else round((when(play["start_time"]) - when(starts)).total_seconds(), 3))
+        # (items picked again after the edit didn't play: None)
+        played = [o for o in offs if o is not None]
+        results.append(check("the queue's expected starts match the play log (within 0.1 s)", len(played) >= 3 and all(abs(o) <= 0.1 for o in played), offs))
+        results.append(check("the song added by hand played before the event", any(p["file"].endswith("hand.wav") for p in plays), None))
         at = (datetime.now() + timedelta(seconds=45)).replace(microsecond=0)
         run_up_to("Mention", at, False, media / "ad.wav", lengths, results)
         status = call("GET", "/status")[1]
