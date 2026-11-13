@@ -141,7 +141,8 @@ air, or with headphones, before a station uses it.
 - Help: a User Guide with contents and search (Ctrl+F1; F1-F12 stay the jingle buttons), Contact
   Support (RadiQ's contacts), Report a problem (the engine log; saves a zip for support with passwords
   and webhooks left out), Release notes.
-- Not done: Check for updates (there is no update server for the player yet), a Kiswahili guide.
+- Not done: Check for updates (there is no update server for the player yet), a Kiswahili guide (done
+  after 0.16.0).
 
 ## Builds on all three systems pass (2026-11-13)
 
@@ -353,6 +354,18 @@ air, or with headphones, before a station uses it.
   to 24 hours at once, each following on from the one before (an hour with a plan keeps it).
 - Tests: `tools/plan_test.py` (24 checks; new: a voice track not re-picked, a song re-picked apart
   from its neighbours, two hours at once and kept the second time, no song again across the hour).
+
+## The User Guide in Kiswahili (after 0.16.0, not released yet)
+
+- Help › User Guide has a language box (English, Kiswahili), remembered in `window.json`
+  (`guide_language`); it opens at the same page in the other language, and the search works in it. The
+  pages are in `window/guide_sw.py`; the menus and buttons keep their English names, as in the window.
+- The English guide is brought up to date (start times, the limiter meter, cue points with the waveform
+  and listening, song rules, tempo and timing rules, mic processing, voice-track editing and hearing the
+  songs, a new page for voice tracking ahead, several streams, headphones).
+- Tests: `tools/guide_test.py` (10 checks, no engine: same pages, links, well-formed HTML, menu paths,
+  switching, searching, remembered).
+- To do: a Kiswahili speaker at a station should read it through; the window itself is in English.
 
 ## Next
 
