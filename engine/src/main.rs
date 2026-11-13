@@ -29,6 +29,7 @@ mod schedule;
 mod service;
 mod plans;
 mod preview;
+mod processor;
 mod songs;
 
 use std::path::PathBuf;

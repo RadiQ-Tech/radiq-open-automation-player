@@ -32,7 +32,9 @@ mno: punguza loudness target katika <a href="page:options">Options › Sound ›
 <i>File › Add files…</i> (Ctrl+O) inaongeza mwishoni, <i>Play next…</i> (Ctrl+Shift+O) inaweka faili mbele.
 Playlist (.m3u, .m3u8, .pls) zinafunguliwa kuwa nyimbo zake. Chagua mistari na ubonyeze Delete kuiondoa.</p>
 <p>Ukimya mwanzoni na mwishoni mwa kila faili unaondolewa, na kila faili linapigwa kwa ukubwa sawa wa sauti,
-pamoja na limiter ili chochote kisizidi -1 dBFS (<a href="page:options">Options › Sound › Files</a>).</p>
+pamoja na limiter ili chochote kisizidi -1 dBFS (<a href="page:options">Options › Sound › Files</a>). Hapo
+pia, <b>On-air processor</b> (Gentle, Standard, Loud) inasawazisha redio nzima katika bendi tatu (besi, sauti ya
+mtangazaji, treble); iache off kama stream au transmitter yako tayari ina processor.</p>
 <p><b>Cue points…</b> inaonyesha umbo la sauti (waveform) la wimbo: bofya juu yake kuweka wimbo unaanzia
 wapi (cue in), wimbo unaofuata unaingia wapi (mix) na unaishia wapi (cue out); gurudumu la kipanya
 linakuza. <b>Level</b> inaongeza au kupunguza sauti ya faili moja. Ukiweka headphones
@@ -118,7 +120,7 @@ ya kufunga.</li>
 <li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo
 unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine ikiwashwa upya
 (<i>File › Restart the engine</i>).</li>
-<li><b>Files</b>: kuondoa ukimya, ukubwa wa sauti (loudness), limiter na alama za mix za moja kwa moja.</li>
+<li><b>Files</b>: kuondoa ukimya, ukubwa wa sauti (loudness), limiter, on-air processor na alama za mix za moja kwa moja.</li>
 </ul>"""),
     ("radiq", "Pamoja na RadiQ Desktop", """
 <p>RadiQ Desktop inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
