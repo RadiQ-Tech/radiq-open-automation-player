@@ -272,6 +272,7 @@ class OptionsDialog(QDialog):
         self.target.setDecimals(1)
         self.target.setSuffix(" LUFS")
         self.limiter = QCheckBox("Limiter: nothing louder than -1 dBFS")
+        self.limiter.setToolTip("On every file, and on the whole program (crossfades, jingles and the mic together)")
         self.auto_mix = QCheckBox("Start the next song where a song's fade-out begins")
         self.auto_mix_db = QComboBox()
         for db in (9, 12, 15, 18, 24):
@@ -288,7 +289,8 @@ class OptionsDialog(QDialog):
             group("Loudness", self.normalize, ("Target", self.target), self.limiter,
                   hint("Each file is measured once (EBU R128). -16 LUFS suits most stations; a file is turned "
                        "up by at most 10 dB. The limiter turns down the loudest moments smoothly, so quiet "
-                       "songs can be turned up further and loud MP3s don't distort.")),
+                       "songs can be turned up further, loud MP3s don't distort, and a jingle or the mic over the music "
+                       "doesn't clip.")),
             group("Mix points", self.auto_mix, ("Fade-out from", self.auto_mix_db),
                   hint("For songs in the music folders without a mix point of their own (Cue points… in the "
                        "Queue and Library). 15 dB suits most music; a lower number starts the next song sooner.")))

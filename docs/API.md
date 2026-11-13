@@ -6,7 +6,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
+| `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `limiting_db` (the program limiter, dB), `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
 | `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?, auto?, starts_at?}]` (`category`: the music category; `auto: true`: picked by music scheduling; `starts_at`: while playing, when it is expected on air, local time to the ms, from the timeline below) |
@@ -100,7 +100,13 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   smoothly before a peak, back up over ~150 ms after it. It holds no audio back overall: a file's
   length and every start stay exact to the frame. It works with loudness off too (loud MP3s that
   decode above full scale are limited, not clipped). Jingle buttons and voice tracks are files like
-  the others; the mic is not limited.
+  the others.
+- The same setting turns on a second limiter on the whole program: the sum of a crossfade, jingle
+  buttons, voice tracks and the mic, before the volume, the stream and the sound card, so the output
+  never goes above -1 dBFS. It delays the program 5 ms, which the engine counts in the output's latency
+  (start times in the play log and events stay exact). Off, the sum is clipped at full scale. The status
+  has `limiting_db`: how far it is turning the program down (0 when not; the lowest lately, back up
+  20 dB a second).
 - Corrupt MP3 frames that decode to impossible values (above +12 dBFS) are played as silence, not as
   a full-scale click.
 

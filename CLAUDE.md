@@ -65,6 +65,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/timing_test.py` - timing the music to events (port 9379): the music before a hard
   event ends on time (fillers), the event on the ms, a soft event on time, the queue's expected
   starts vs the play log, re-fitting after a song is added by hand: 12 checks.
+- `python tools/program_limiter_test.py` - the program limiter (port 9378): loud music and a loud
+  jingle together held at -1 dBFS, the music alone untouched, clipping with it off: 7 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -85,7 +87,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Loudness (`loudness.rs`): one worker thread measures files (`deck::measure`) into `loudness.json`;
   the gain is fixed when a deck opens and applied in `Pusher::emit` (the decoder thread, not the mixer).
   The limiter (`limiter.rs`) follows it there: it holds frames back inside but puts out as many as
-  go in, in step (`finish` at the file's end), so lengths and starts stay exact.
+  go in, in step (`finish` at the file's end), so lengths and starts stay exact. The mixer runs one
+  more on the whole program (`Limiter::primed`/`step`, before the volume and the stream tap); its
+  delay (`Mixer::delay`, 5 ms) is added to `plays_at` in `render`, so it counts as output latency.
 - Cue points (`cues.rs`, `cues.json`): cue in/out are cut in `Pusher::emit` (file positions at the
   engine's rate); `DeckShared::first_frame` is where in the file the deck began (cue in + trimmed
   silence), so `Engine::advance` turns a mix point into an engine frame. The automatic mix point is

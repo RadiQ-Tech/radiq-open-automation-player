@@ -1,6 +1,7 @@
-//! A look-ahead peak limiter, run in each deck's decoder thread after the loudness gain (never in
-//! the mixer). It keeps every sample under the ceiling (-1 dBFS), so quiet files can be turned up
-//! past their peak, and MP3s that decode above full scale are limited instead of clipped.
+//! A look-ahead peak limiter. Each deck's decoder thread runs one after the loudness gain, so quiet
+//! files can be turned up past their peak and MP3s that decode above full scale are limited instead
+//! of clipped. The mixer runs one more on the whole program (`primed`, `step`: what the sum of a
+//! crossfade, jingles and the mic puts above the ceiling); it allocates nothing there.
 //!
 //! The gain each frame needs (ceiling / its peak, both channels together) is held at its lowest over
 //! the next `LOOKAHEAD` frames, let back up slowly (`RELEASE_SECONDS`), then averaged over
@@ -31,6 +32,8 @@ pub struct Limiter {
     sum: f64,
     /// Frames fed in so far.
     fed: u64,
+    /// The highest a sample may be (CEILING; full scale while `step` is told it is off).
+    ceiling: f32,
     /// The most it turned down, for the log (linear, 1 = never).
     pub lowest_gain: f32,
     /// Samples the last clamp had to cut (it should never need to: the tests check it).
@@ -50,32 +53,65 @@ impl Limiter {
             recent: VecDeque::from(vec![1.0; look]),
             sum: look as f64,
             fed: 0,
+            ceiling: CEILING,
             lowest_gain: 1.0,
             clipped: 0,
+        }
+    }
+
+    /// A limiter for a stream that doesn't end (the mixer's program): already holding `delay_frames`
+    /// frames of silence, so each `step` puts out one frame from the first.
+    pub fn primed(rate: u32) -> Self {
+        let mut limiter = Limiter::new(rate);
+        for _ in 0..limiter.delay_frames() {
+            limiter.step([0.0, 0.0], true);
+        }
+        limiter.lowest_gain = 1.0;
+        limiter
+    }
+
+    /// How many frames late what goes in comes out.
+    pub fn delay_frames(&self) -> usize {
+        self.look - 1
+    }
+
+    /// One frame in, one out (`delay_frames` late; silence until the first comes through). Off: only
+    /// delayed, and kept within full scale.
+    pub fn step(&mut self, frame: [f32; 2], on: bool) -> [f32; 2] {
+        if on {
+            self.ceiling = CEILING;
+            self.feed(frame).unwrap_or([0.0, 0.0])
+        } else {
+            self.ceiling = 1.0;
+            self.feed_need(Some(frame), 1.0).unwrap_or([0.0, 0.0])
         }
     }
 
     /// Takes stereo frames (interleaved) and appends to `out` those that are ready, limited.
     pub fn process(&mut self, data: &[f32], out: &mut Vec<f32>) {
         for frame in data.chunks_exact(2) {
-            self.feed([frame[0], frame[1]], out);
+            if let Some(f) = self.feed([frame[0], frame[1]]) {
+                out.extend_from_slice(&f);
+            }
         }
     }
 
     /// The frames still held back (at the end of the file).
     pub fn finish(&mut self, out: &mut Vec<f32>) {
         while !self.delay.is_empty() {
-            self.feed_need(None, 1.0, out);
+            if let Some(f) = self.feed_need(None, 1.0) {
+                out.extend_from_slice(&f);
+            }
         }
     }
 
-    fn feed(&mut self, frame: [f32; 2], out: &mut Vec<f32>) {
+    fn feed(&mut self, frame: [f32; 2]) -> Option<[f32; 2]> {
         let peak = frame[0].abs().max(frame[1].abs());
-        let need = if peak > CEILING { CEILING / peak } else { 1.0 };
-        self.feed_need(Some(frame), need, out);
+        let need = if peak > self.ceiling { self.ceiling / peak } else { 1.0 };
+        self.feed_need(Some(frame), need)
     }
 
-    fn feed_need(&mut self, frame: Option<[f32; 2]>, need: f32, out: &mut Vec<f32>) {
+    fn feed_need(&mut self, frame: Option<[f32; 2]>, need: f32) -> Option<[f32; 2]> {
         let n = self.fed;
         self.fed += 1;
         if let Some(frame) = frame {
@@ -87,7 +123,7 @@ impl Limiter {
         self.lowest.push_back((n, need));
         // the window is frames n - look + 1 ..= n; it starts once `look` frames are in
         if n + 1 < self.look as u64 {
-            return;
+            return None;
         }
         let first = n + 1 - self.look as u64;
         while self.lowest.front().is_some_and(|(i, _)| *i < first) {
@@ -107,16 +143,16 @@ impl Limiter {
         self.sum += self.held as f64 - old as f64;
         let gain = ((self.sum / self.look as f64) as f32).min(1.0);
         // the frame `first` comes out with the average of the held gains of the frames up to it
-        if let Some([l, r]) = self.delay.pop_front() {
-            self.lowest_gain = self.lowest_gain.min(gain);
-            // the average can't be above the frame's need; the clamp only takes away rounding
-            for s in [l * gain, r * gain] {
-                if s.abs() > CEILING * 1.0001 {
-                    self.clipped += 1;
-                }
-                out.push(s.clamp(-CEILING, CEILING));
+        let [l, r] = self.delay.pop_front()?;
+        self.lowest_gain = self.lowest_gain.min(gain);
+        // the average can't be above the frame's need; the clamp only takes away rounding
+        let ceiling = self.ceiling;
+        Some([l * gain, r * gain].map(|s| {
+            if s.abs() > ceiling * 1.0001 {
+                self.clipped += 1;
             }
-        }
+            s.clamp(-ceiling, ceiling)
+        }))
     }
 }
 
@@ -173,6 +209,28 @@ mod tests {
         let gains: Vec<(usize, f32)> = (9_000..10_000).filter(|i| input[2 * i].abs() > 0.1).map(|i| (i, out[2 * i] / input[2 * i])).collect();
         let step = gains.windows(2).map(|w| (w[0].1 - w[1].1).abs() / (w[1].0 - w[0].0) as f32).fold(0.0f32, f32::max);
         assert!(step < 0.01, "{step} a frame");
+    }
+
+    #[test]
+    fn the_program_limiter_is_a_fixed_delay() {
+        let input = tone(10_000, 0.5);
+        let mut limiter = Limiter::primed(48_000);
+        let d = limiter.delay_frames();
+        assert_eq!(d, 239);
+        let out: Vec<[f32; 2]> = input.chunks_exact(2).map(|f| limiter.step([f[0], f[1]], true)).collect();
+        assert!(out[..d].iter().all(|f| *f == [0.0, 0.0]));
+        assert!(out[d..].iter().zip(input.chunks_exact(2)).all(|(a, b)| (a[0] - b[0]).abs() < 1e-6));
+        // loud: limited when on, only kept within full scale when off
+        let mut on = Limiter::primed(48_000);
+        let mut off = Limiter::primed(48_000);
+        let (mut most_on, mut most_off) = (0.0f32, 0.0f32);
+        for f in tone(20_000, 1.6).chunks_exact(2) {
+            most_on = most_on.max(on.step([f[0], f[1]], true)[0].abs());
+            most_off = most_off.max(off.step([f[0], f[1]], false)[0].abs());
+        }
+        assert!(most_on <= CEILING && most_on > 0.88, "{most_on}");
+        assert!((most_off - 1.0).abs() < 1e-6, "{most_off}");
+        assert_eq!(on.clipped, 0);
     }
 
     #[test]

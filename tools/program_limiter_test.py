@@ -1,0 +1,110 @@
+"""The program limiter (--device null, port 9378, a temp data folder): loud music with a loud jingle
+over it (no dip) would go above full scale; with the limiter on, the output stays at -1 dBFS (read on
+the output level meter) and `limiting_db` shows it working; the music alone is left as it is; with
+the limiter off the sum clips at full scale.
+
+    python tools/program_limiter_test.py [--log]
+"""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from e2e_test import EXE, check, tone  # noqa: E402
+
+PORT = 9378
+API = f"http://127.0.0.1:{PORT}/api"
+LOUD = 26000  # -2.0 dBFS
+LOUD_DB = -2.0
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def status():
+    return call("GET", "/status")[1]
+
+
+def during_jingle():
+    """Plays the jingle and reads the loudest level and limiting while it plays."""
+    call("POST", "/carts/1/play")
+    most, limiting = -100.0, 0.0
+    for _ in range(12):
+        time.sleep(0.1)
+        s = status()
+        most, limiting = max(most, max(s["level_db"])), min(limiting, s.get("limiting_db", 0.0))
+    return most, limiting
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix="radiq_plimit_"))
+    media = work / "media"
+    media.mkdir()
+    tone(media / "music.wav", 40.0, rate=48000, freq=440, amp=LOUD)
+    tone(media / "jingle.wav", 1.5, rate=48000, freq=554, amp=LOUD)
+    data = work / "data"
+    data.mkdir()
+    # the files' own limiter doesn't touch them (below -1 dBFS): only the sum goes above it
+    (data / "config.json").write_text(json.dumps({"trim_silence": False, "normalize_loudness": False, "crossfade_seconds": 0,
+                                                  "resume_on_start": False, "limiter": True}), encoding="utf-8")
+    engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    results = []
+    try:
+        for _ in range(50):
+            try:
+                status()
+                break
+            except Exception:
+                time.sleep(0.1)
+        code, answer = call("POST", "/carts", {"duck_db": 0, "carts": [{"button": 1, "name": "Loud", "file": str(media / "jingle.wav")}]})
+        results.append(check("a jingle that doesn't dip the music is saved", code == 200, answer))
+        call("POST", "/queue", {"files": [str(media / "music.wav")]})
+        call("POST", "/play")
+        time.sleep(1.0)
+        s = status()
+        results.append(check("the music alone is left as it is (-2 dBFS)", abs(max(s["level_db"]) - LOUD_DB) < 0.2 and s.get("limiting_db") == 0,
+                             f"{max(s['level_db'])} dBFS, limiting {s.get('limiting_db')} dB"))
+
+        most, limiting = during_jingle()
+        results.append(check("music and jingle together: the output stays at -1 dBFS", -1.3 <= most <= -0.95, f"{most} dBFS"))
+        results.append(check("the limiter shows how much it turns down", limiting <= -2.0, f"{limiting} dB"))
+        time.sleep(2.5)
+        s = status()
+        results.append(check("after the jingle: the music at its level, no limiting", abs(max(s["level_db"]) - LOUD_DB) < 0.2 and s.get("limiting_db") == 0,
+                             f"{max(s['level_db'])} dBFS, limiting {s.get('limiting_db')} dB"))
+
+        code, _ = call("POST", "/settings", {"limiter": False})
+        most, limiting = during_jingle()
+        results.append(check("with the limiter off the sum clips at full scale", code == 200 and most >= -0.05 and limiting == 0,
+                             f"{most} dBFS, limiting {limiting} dB"))
+        call("POST", "/settings", {"limiter": True})
+        time.sleep(2.0)
+        s = status()
+        results.append(check("no underruns", s.get("underruns") == 0, s.get("underruns")))
+    finally:
+        engine.terminate()
+        engine.wait(5)
+        if "--log" in sys.argv:
+            print((data / "engine.log").read_text(encoding="utf-8"))
+    passed = sum(results)
+    print(f"\n{passed}/{len(results)} passed")
+    shutil.rmtree(work, ignore_errors=True)
+    sys.exit(0 if passed == len(results) else 1)
+
+
+if __name__ == "__main__":
+    main()

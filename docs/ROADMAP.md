@@ -167,8 +167,7 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (frames out = frames in, in step; peaks under the ceiling, a smooth glide; a file
   that starts or ends on a peak) and two e2e checks (a quiet file with loud clicks turned up 5.8 dB
   past its peak; its clicks held at -1 dBFS on the level meter). 38 e2e checks.
-- Not done: a limiter on the whole program (the sum of a crossfade, jingles and the mic can still go
-  above -1 dBFS; the output is clipped at full scale), multiband processing.
+- Not done then: a limiter on the whole program (done in 0.15.0), multiband processing.
 
 ## Cue and mix points (0.12.0, 2026-11-13)
 
@@ -211,6 +210,18 @@ air, or with headphones, before a station uses it.
   scheduler picked after it and picks them again, so the music still reaches the event on time. A
   song removed by hand isn't picked again straight away.
 - Tests: `tools/timing_test.py` (12 checks).
+
+## Program limiter (0.15.0, 2026-11-13)
+
+- A second look-ahead limiter on the whole program in the mixer (the sum of a crossfade, jingles, voice
+  tracks and the mic), before the volume, the stream and the card: the output never goes above -1
+  dBFS. It is the same limiter as the files' (5 ms look-ahead), run a frame at a time with nothing
+  allocated on the audio thread; its 5 ms delay is counted in the output's latency, so start times stay
+  exact. Turned on and off with the limiter setting (Options › Files). The status has `limiting_db`.
+- Tests: `cargo test` (the program limiter is a fixed delay; limited when on, full scale when off) and
+  `tools/program_limiter_test.py` (7 checks: music at -2 dBFS left alone; with a jingle over it at
+  -2 dBFS the output held at -1.0 dBFS, turned down 5 dB; with the limiter off it clips at 0 dBFS).
+- Not done: multiband processing (an "on-air sound" processor), a limiter meter in the window.
 
 ## Next
 

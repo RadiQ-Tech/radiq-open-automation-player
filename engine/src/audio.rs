@@ -107,6 +107,8 @@ pub struct Clock {
     /// last frame it was above it (before the master volume).
     silence_level: AtomicU32,
     last_loud: AtomicU64,
+    /// The program limiter's gain (linear, f32 bits): the lowest lately, back up 20 dB a second.
+    program_gain: AtomicU32,
 }
 
 impl Clock {
@@ -127,6 +129,13 @@ impl Clock {
         })
     }
 
+    /// How far the program limiter is turning the mix down (dB, 0 or below).
+    pub fn limiting_db(&self) -> f64 {
+        let gain = f32::from_bits(self.program_gain.load(Ordering::Relaxed)) as f64;
+        let db = (20.0 * gain.max(1e-5).log10() * 10.0).round() / 10.0;
+        if db < 0.0 { db } else { 0.0 }
+    }
+
     pub fn new(rate: u32) -> Self {
         Clock {
             rate,
@@ -137,6 +146,7 @@ impl Clock {
             level: [AtomicU32::new(0), AtomicU32::new(0)],
             silence_level: AtomicU32::new(0.003f32.to_bits()),
             last_loud: AtomicU64::new(0),
+            program_gain: AtomicU32::new(1.0f32.to_bits()),
         }
     }
 
@@ -235,6 +245,8 @@ pub enum Cmd {
     Live(Option<Box<Live>>),
     /// Where to copy the program for streaming (before the volume), or nowhere.
     Tap(Option<Box<rtrb::Producer<f32>>>),
+    /// The program limiter on or off (it delays the program the same either way).
+    Limit(bool),
 }
 
 /// The live input as the mixer sees it: what the input thread captured, and its settings.
@@ -323,6 +335,13 @@ pub struct Mixer {
     /// The mic fader's level now.
     live_gain: f32,
     tap: Option<Box<rtrb::Producer<f32>>>,
+    /// The limiter on the whole program (the sum of decks, jingles and the mic), before the volume,
+    /// the stream and the card. It delays everything by `delay`, counted in the output's latency.
+    program: crate::limiter::Limiter,
+    limit_on: bool,
+    delay: Duration,
+    /// Its gain for the status: the lowest lately.
+    limiting: f32,
 }
 
 /// How long the music takes to dip, and to come back, around a jingle.
@@ -330,7 +349,9 @@ const DUCK_SECONDS: f32 = 0.25;
 
 impl Mixer {
     pub fn new(cmds: rtrb::Consumer<Cmd>, notes: rtrb::Producer<Note>, shared: Arc<Clock>) -> Self {
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: None, live_gain: 0.0, tap: None }
+        let program = crate::limiter::Limiter::primed(shared.rate);
+        let delay = Duration::from_nanos(program.delay_frames() as u64 * 1_000_000_000 / shared.rate as u64);
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: None, live_gain: 0.0, tap: None, program, limit_on: true, delay, limiting: 1.0 }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -356,6 +377,7 @@ impl Mixer {
             Cmd::Pause(paused) => self.paused = paused,
             Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
             Cmd::Duck(level) => self.duck_to = level.clamp(0.0, 1.0),
+            Cmd::Limit(on) => self.limit_on = on,
             Cmd::Tap(tap) => {
                 if let Some(old) = std::mem::replace(&mut self.tap, tap) {
                     let _ = self.notes.push(Note::ReleaseTap(old));
@@ -410,6 +432,8 @@ impl Mixer {
     /// Fills `out` (interleaved, `out_channels` per frame) and tells the clock that its first
     /// frame reaches the speakers at `plays_at`.
     pub fn render(&mut self, out: &mut [f32], out_channels: usize, plays_at: Instant) {
+        // what is mixed now reaches the card the program limiter's delay later
+        let plays_at = plays_at + self.delay;
         while let Ok(cmd) = self.cmds.pop() {
             self.apply(cmd);
         }
@@ -462,6 +486,7 @@ impl Mixer {
         }
         let mut loudest = 0.0f32; // before the master volume
         let silence_level = f32::from_bits(self.shared.silence_level.load(Ordering::Relaxed));
+        self.program.lowest_gain = 1.0;
         for f in 0..frames {
             let now = self.clock;
             let (mut left, mut right) = (0.0f32, 0.0f32);
@@ -539,14 +564,15 @@ impl Mixer {
                 }
             }
             loudest = loudest.max((left * self.duck + cart_left).abs()).max((right * self.duck + cart_right).abs());
+            let [program_left, program_right] = self.program.step([left * self.duck + cart_left, right * self.duck + cart_right], self.limit_on);
             if let Some(tap) = self.tap.as_mut() {
                 if tap.slots() >= CHANNELS {
-                    let _ = tap.push((left * self.duck + cart_left).clamp(-1.0, 1.0));
-                    let _ = tap.push((right * self.duck + cart_right).clamp(-1.0, 1.0));
+                    let _ = tap.push(program_left);
+                    let _ = tap.push(program_right);
                 }
             }
-            left = ((left * self.duck + cart_left) * self.master).clamp(-1.0, 1.0);
-            right = ((right * self.duck + cart_right) * self.master).clamp(-1.0, 1.0);
+            left = (program_left * self.master).clamp(-1.0, 1.0);
+            right = (program_right * self.master).clamp(-1.0, 1.0);
             peak[0] = peak[0].max(left.abs());
             peak[1] = peak[1].max(right.abs());
             let frame = &mut out[f * out_channels..(f + 1) * out_channels];
@@ -567,6 +593,8 @@ impl Mixer {
         }
         // the level meter: the peak, or the held one falling 20 dB a second
         let fall = 0.1f32.powf(frames as f32 / self.shared.rate as f32);
+        self.limiting = self.program.lowest_gain.min(self.limiting / fall).min(1.0);
+        self.shared.program_gain.store(self.limiting.to_bits(), Ordering::Relaxed);
         for ch in 0..2 {
             self.held[ch] = peak[ch].max(self.held[ch] * fall);
             self.shared.level[ch].store(self.held[ch].to_bits(), Ordering::Relaxed);
