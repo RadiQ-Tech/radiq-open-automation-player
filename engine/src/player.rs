@@ -237,7 +237,55 @@ pub struct Engine {
     input: Mutex<InputSide>,
     stream_shared: Arc<crate::stream::StreamShared>,
     streamer: Mutex<Option<crate::stream::Streamer>>,
+    /// How fast the wall clock runs against the steady clock the sound card is timed by.
+    wall: Mutex<WallRate>,
     state: Mutex<State>,
+}
+
+/// The wall clock's rate against `Instant`. They differ while the system corrects its time (NTP
+/// slews the wall clock by up to ~0.05%; macOS more): an event aimed 3 s ahead with the clocks as
+/// they are now would be a few milliseconds off the wall clock when it plays. Measured over the last
+/// ~10 s; a jump of the wall clock (the time set by hand) starts the measure again.
+struct WallRate {
+    samples: VecDeque<(Instant, chrono::DateTime<Local>)>,
+    rate: f64,
+}
+
+impl WallRate {
+    const EVERY: StdDuration = StdDuration::from_millis(500);
+    const SPAN: StdDuration = StdDuration::from_secs(10);
+    /// More than this far from 1 is not a slew but a jump.
+    const MAX_OFF: f64 = 0.002;
+
+    fn new() -> Self {
+        WallRate { samples: VecDeque::new(), rate: 1.0 }
+    }
+
+    fn sample(&mut self, now: Instant, wall: chrono::DateTime<Local>) {
+        if self.samples.back().is_some_and(|(at, _)| now.duration_since(*at) < Self::EVERY) {
+            return;
+        }
+        if let Some((at, w)) = self.samples.back() {
+            let steady = now.duration_since(*at).as_secs_f64();
+            let walled = (wall - *w).num_nanoseconds().unwrap_or(0) as f64 / 1e9;
+            if steady <= 0.0 || (walled / steady - 1.0).abs() > Self::MAX_OFF * 10.0 {
+                // the wall clock jumped: measure again from here
+                self.samples.clear();
+                self.rate = 1.0;
+            }
+        }
+        self.samples.push_back((now, wall));
+        while self.samples.len() > 2 && now.duration_since(self.samples[1].0) >= Self::SPAN {
+            self.samples.pop_front();
+        }
+        let (at, w) = self.samples[0];
+        let steady = now.duration_since(at).as_secs_f64();
+        if steady >= 2.0 {
+            let walled = (wall - w).num_nanoseconds().unwrap_or(0) as f64 / 1e9;
+            let rate = walled / steady;
+            self.rate = if (rate - 1.0).abs() <= Self::MAX_OFF { rate } else { 1.0 };
+        }
+    }
 }
 
 pub type ApiResult = Result<Value, (u16, String)>;
@@ -281,6 +329,7 @@ impl Engine {
             simulated_loss: Mutex::new(None),
             was_playing,
             config: Mutex::new(config),
+            wall: Mutex::new(WallRate::new()),
             state: Mutex::new(State {
                 play: PlayState::Stopped,
                 queue,
@@ -438,12 +487,15 @@ impl Engine {
     /// The engine frame that reaches the speakers at a local date and time.
     pub fn frame_of(&self, at: NaiveDateTime) -> u64 {
         let target = Local.from_local_datetime(&at).earliest().unwrap_or_else(Local::now);
+        let rate = self.wall.lock().unwrap().rate;
         let now_wall = Local::now();
         let now = Instant::now();
-        let delta = target - now_wall;
-        let instant = match delta.to_std() {
-            Ok(ahead) => now + ahead,
-            Err(_) => now.checked_sub((-delta).to_std().unwrap_or_default()).unwrap_or(now),
+        // wall seconds from now, in steady seconds
+        let ahead = (target - now_wall).num_nanoseconds().unwrap_or(0) as f64 / 1e9 / rate;
+        let instant = if ahead >= 0.0 {
+            now + StdDuration::from_secs_f64(ahead)
+        } else {
+            now.checked_sub(StdDuration::from_secs_f64(-ahead)).unwrap_or(now)
         };
         self.clock.frame_at(instant)
     }
@@ -451,12 +503,14 @@ impl Engine {
     /// The local time a frame reached (or reaches) the speakers.
     pub fn time_of(&self, frame: u64) -> chrono::DateTime<Local> {
         let instant = self.clock.instant_of(frame);
+        let rate = self.wall.lock().unwrap().rate;
         let now = Instant::now();
         let now_wall = Local::now();
+        let nanos = |d: StdDuration| Duration::nanoseconds((d.as_secs_f64() * rate * 1e9) as i64);
         if instant >= now {
-            now_wall + Duration::from_std(instant - now).unwrap_or_default()
+            now_wall + nanos(instant - now)
         } else {
-            now_wall - Duration::from_std(now - instant).unwrap_or_default()
+            now_wall - nanos(now - instant)
         }
     }
 
@@ -480,6 +534,7 @@ impl Engine {
     // --- the control loop ---
 
     pub fn tick(&self) {
+        self.wall.lock().unwrap().sample(Instant::now(), Local::now());
         let mut st = self.lock();
         self.drain_notes(&mut st);
         self.run_schedule(&mut st);
@@ -1878,4 +1933,26 @@ fn read_played(dir: &std::path::Path) -> VecDeque<Played> {
         }
     }
     played
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wall_rate_follows_a_slewed_clock_and_resets_on_a_jump() {
+        let mut w = WallRate::new();
+        let (t0, w0) = (Instant::now(), Local::now());
+        let at = |s: f64, fast: f64| (t0 + StdDuration::from_secs_f64(s), w0 + Duration::nanoseconds((s * (1.0 + fast) * 1e9) as i64));
+        for n in 0..40 {
+            let (t, wall) = at(n as f64 * 0.5, 0.0006);
+            w.sample(t, wall);
+        }
+        assert!((w.rate - 1.0006).abs() < 1e-6, "{}", w.rate);
+        // the time set an hour ahead: not a rate, measured again
+        let (t, wall) = at(20.5, 0.0006);
+        w.sample(t, wall + Duration::hours(1));
+        assert_eq!(w.rate, 1.0);
+        assert_eq!(w.samples.len(), 1);
+    }
 }
