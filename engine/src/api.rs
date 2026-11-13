@@ -185,6 +185,12 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             engine.cue_points(&file)
         }
         (Method::Post, ["api", "cues"]) => engine.set_cue_points(&parse::<Value>(body)?),
+        (Method::Get, ["api", "waveform"]) => {
+            let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
+            let points = query_value(query, "points").and_then(|v| v.parse().ok()).unwrap_or(1000);
+            let (seconds, peaks) = crate::deck::waveform(&file, points).map_err(|e| (404, e))?;
+            Ok(json!({"file": file, "seconds": (seconds * 1000.0).round() / 1000.0, "peaks": peaks}))
+        }
         (Method::Get, ["api", "songs"]) => {
             let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
             Ok(engine.song_rules(&file))

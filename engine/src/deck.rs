@@ -261,6 +261,74 @@ pub struct Measure {
     pub fades: Vec<Option<f64>>,
 }
 
+/// A file's waveform for the cue points window: its length in seconds and the peak (0-1, both
+/// channels) of each of `points` equal parts of it.
+pub fn waveform(path: &str, points: usize) -> Result<(f64, Vec<f64>), String> {
+    let mut format = open_format(path)?;
+    let (track_id, params) = {
+        let track = format.default_track(TrackType::Audio).ok_or_else(|| format!("{path}: no audio in the file"))?;
+        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| format!("{path}: no audio in the file"))?;
+        (track.id, params.clone())
+    };
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
+        .map_err(|e| format!("{path}: {e}"))?;
+    let rate = params.sample_rate.unwrap_or(44100);
+    // the peak of every 5 ms first (the length isn't always known before the end)
+    let block = (rate as usize / 200).max(1);
+    let mut blocks: Vec<f32> = Vec::new();
+    let (mut in_block, mut peak, mut frames) = (0usize, 0.0f32, 0u64);
+    let mut samples: Vec<f32> = Vec::new();
+    let mut stereo: Vec<f32> = Vec::new();
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            _ => break,
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(buf) => {
+                let c = buf.num_planes().max(1);
+                samples.resize(buf.samples_interleaved(), 0.0);
+                buf.copy_to_slice_interleaved(&mut samples);
+                stereo.clear();
+                to_stereo(&samples, c, &mut stereo);
+                for frame in stereo.chunks_exact(CHANNELS) {
+                    let p = frame[0].abs().max(frame[1].abs());
+                    // corrupt frames that decode far above full scale don't count (as in playing)
+                    if p.is_finite() && p <= 4.0 {
+                        peak = peak.max(p);
+                    }
+                    in_block += 1;
+                    frames += 1;
+                    if in_block == block {
+                        blocks.push(peak);
+                        in_block = 0;
+                        peak = 0.0;
+                    }
+                }
+            }
+            Err(SymError::DecodeError(_)) => continue,
+            Err(_) => break,
+        }
+    }
+    if in_block > 0 {
+        blocks.push(peak);
+    }
+    let points = points.clamp(10, 20_000);
+    let peaks = (0..points)
+        .map(|i| {
+            let from = i * blocks.len() / points;
+            let to = ((i + 1) * blocks.len() / points).max(from + 1).min(blocks.len());
+            let p = blocks.get(from..to).map(|b| b.iter().copied().fold(0.0f32, f32::max)).unwrap_or(0.0);
+            (p.min(1.0) as f64 * 1000.0).round() / 1000.0
+        })
+        .collect();
+    Ok((frames as f64 / rate as f64, peaks))
+}
+
 pub fn measure(path: &str) -> Result<Measure, String> {
     use ebur128::{EbuR128, Mode};
     let mut format = open_format(path)?;

@@ -47,6 +47,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/cues?file=D:\a.mp3` | | `{file, cue_in, mix, cue_out, plays_with_mix, auto_mix, fade_at, in_library, length}` (seconds in the file; null = not set): the points set by hand, the mix point it plays with (`auto_mix`: the automatic one), where its fade-out begins, and its length |
 | `GET /api/songs?file=D:\a.mp3` | | `{file, rotation, tempo}`: its rules for music scheduling (`rotation`: rested, light, normal, heavy or power; `tempo`: slow, medium, fast or null) |
 | `POST /api/songs` | `{"files": ["D:\\a.mp3"], "rotation": "heavy", "tempo": "slow"}` | `{"updated": n}`; sets what is given (`tempo: null` clears it), keeps the rest; 400 for a wrong value or nothing to change. `GET /api/library` shows each track's `rotation` and `tempo` |
+| `GET /api/waveform?file=D:\a.mp3&points=1000` | | `{file, seconds, peaks}`: the file's length and the peak (0-1) of each of `points` (10-20000) equal parts, for drawing it; 404 when it can't be read |
 | `POST /api/cues` | `{"file": "D:\\a.mp3", "cue_in": 1.5, "mix": 182.0, "cue_out": null}` | sets the file's points (one left out or null is cleared; only `file` clears them all); 400 unless cue in < mix <= cue out, within the file |
 | `GET /api/loudness?file=D:\a.mp3` | | `{file, loudness: {lufs, peak, gain_db} or null, pending}`; a file not measured yet is measured next |
 | `GET /api/devices` | | sound outputs on this PC |

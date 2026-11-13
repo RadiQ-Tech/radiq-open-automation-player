@@ -188,6 +188,17 @@ def main():
         code, answer = call("POST", "/cues", {"file": str(c)})
         saved = json.loads((data / "cues.json").read_text(encoding="utf-8"))
         results.append(check("...and cleared", code == 200 and answer.get("mix") is None and [Path(s["file"]).name for s in saved] == ["a.wav"], saved))
+        # the waveform for the cue points window: 1 s of silence, 4 s at -6.3 dBFS, then a 60 dB fade
+        # (at 9 s it is 4 s into the fade: 30 dB down, 0.015)
+        late = music / "late.wav"
+        code, wave_info = call("GET", f"/waveform?points=130&file={urllib.parse.quote(str(late))}")
+        peaks = wave_info.get("peaks", []) if code == 200 else []
+        ok = (len(peaks) == 130 and abs(wave_info.get("seconds", 0) - 13.0) < 0.01 and max(peaks[:10]) == 0
+              and all(abs(p - 0.488) < 0.01 for p in peaks[11:49]) and 0.012 < peaks[90] < 0.019 and peaks[-1] < 0.002)
+        results.append(check("the waveform: its length, the silence, the level and the fade", ok,
+                             f"{wave_info.get('seconds')} s, {len(peaks)} points: {peaks[:2]} ... {peaks[20:22]} ... {peaks[90:91]} ... {peaks[-1:]}"))
+        code, answer = call("GET", f"/waveform?file={urllib.parse.quote(str(media / 'nowhere.wav'))}")
+        results.append(check("...a file that isn't there is a 404", code == 404, answer.get("error")))
         status = call("GET", "/status")[1]
         results.append(check("no underruns", status.get("underruns") == 0, status.get("underruns")))
     finally:
