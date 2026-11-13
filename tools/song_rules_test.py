@@ -112,6 +112,41 @@ def main():
         run = "".join(letter.get(p["file"], "?") for p in later)
         jumps = sum(1 for a, b in zip(run, run[1:]) if {a, b} == {"s", "f"})
         results.append(check("smooth: never slow straight to fast or back (a medium between)", len(run) >= 20 and jumps == 0 and "m" in run, run))
+
+        # moods: s0-s2 Love, s3 and s4 party, the rest none (no tempo, all in rotation)
+        love, party = files[0:3], files[3:5]
+        code, answer = call("POST", "/songs", {"files": love, "mood": "x" * 31})
+        results.append(check("a mood that is too long is refused", code == 400 and "30" in answer.get("error", ""), answer))
+        ok = all(call("POST", "/songs", body)[0] == 200 for body in (
+            {"files": files, "rotation": "normal", "tempo": None, "mood": ""}, {"files": love, "mood": " Love "}, {"files": party, "mood": "party"}))
+        got = call("GET", "/songs?file=" + urllib.request.quote(love[0]))[1]
+        tracks = {t["path"]: t for t in call("GET", "/library")[1]["tracks"]}
+        results.append(check("moods are saved (trimmed) and shown in the library", ok and got.get("mood") == "Love" and tracks[party[0]].get("mood") == "party"
+                             and tracks[files[6]].get("mood") is None, (got, tracks[party[0]].get("mood"))))
+        night = {**setup, "max_same_tempo": 0, "song_separation_minutes": 0, "smooth_tempo": False,
+                 "clocks": [{"name": "Day", "slots": ["Songs"], "moods": ["love"]}, {"name": "Sunday", "slots": ["Songs"], "moods": ["Worship"]}]}
+        code, answer = call("POST", "/music", night)
+        moods = call("GET", "/moods")[1].get("moods")
+        results.append(check("a clock's moods are saved; /api/moods lists the songs' and the clocks'", code == 200 and answer["clocks"][0].get("moods") == ["love"]
+                             and moods == ["Love", "party", "Worship"], (answer.get("error"), moods)))
+
+        def play(seconds):
+            before = len(call("GET", "/played?limit=500")[1])
+            call("POST", "/queue/clear", {})
+            call("POST", "/play")
+            time.sleep(seconds)
+            call("POST", "/stop")
+            return [p["file"] for p in sorted(call("GET", "/played?limit=500")[1], key=lambda p: p["start_time"])[before:]]
+        mood_of = {**{f: "L" for f in love}, **{f: "P" for f in party}}
+        run = "".join(mood_of.get(f, "-") for f in play(25))
+        results.append(check("the clock's mood (love) is preferred: only love songs", len(run) >= 12 and set(run) == {"L"}, run))
+        code, answer = call("POST", "/music", {**night, "clocks": [{"name": "Day", "slots": ["Songs"]}], "max_same_mood": 1})
+        run = "".join(mood_of.get(f, "-") for f in play(25))
+        twice = sum(1 for a, b in zip(run, run[1:]) if a == b and a != "-")
+        results.append(check("at most 1 of a mood in a row: never two love or two party songs together", code == 200 and len(run) >= 12 and twice == 0
+                             and "L" in run and "P" in run, run))
+        code, answer = call("POST", "/music", {**night, "max_same_mood": 11})
+        results.append(check("max_same_mood over 10 is refused", code == 400, answer))
         status = call("GET", "/status")[1]
         results.append(check("no underruns", status.get("underruns") == 0, status.get("underruns")))
     finally:

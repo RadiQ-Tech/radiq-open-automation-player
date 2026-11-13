@@ -61,8 +61,8 @@ song in the music folders without a mix point of its own mixes where its fade-ou
 words in the search to find songs by artist, title, album or folder; then <i>Add to queue</i> or
 <i>Play next</i>. <i>Library › Rescan</i> reads the folders again (unchanged files are skipped).</p>
 <p><b>Song rules…</b> sets the selected songs' <b>rotation</b> (rested: never picked; light, normal, heavy,
-power: how often they come round) and <b>tempo</b> (slow, medium, fast) for
-<a href="page:music">music scheduling</a>.</p>"""),
+power: how often they come round), <b>tempo</b> (slow, medium, fast) and <b>mood</b> (a word of your
+own, such as Worship, Love or Party) for <a href="page:music">music scheduling</a>.</p>"""),
     ("music", "Music scheduling", """
 <p>With music scheduling on, the engine keeps the queue topped up by itself, so there is no dead air.</p>
 <ul>
@@ -71,7 +71,8 @@ power: how often they come round) and <b>tempo</b> (slow, medium, fast) for
 <li>The <b>week</b> grid says which clock each hour uses.</li>
 <li><b>Rules</b> keep the same song and the same artist apart (a category can have its own). The tempo
 rules keep too many songs of one tempo from playing in a row, and can stop a slow song going straight to a
-fast one.</li>
+fast one; the mood rule does the same for moods. A clock can prefer some <b>moods</b> (a Night clock with
+Love songs, for example): in its hours those come first.</li>
 <li><b>Timing</b>: near RadiQ's next ad break or program, and if you ask at the top of the hour, the songs
 are chosen so the music gets there on time (with short fillers if needed).</li>
 </ul>
