@@ -101,6 +101,26 @@ def main():
         results.append(check("the next song starts 0.5 s before it ends", next_in is not None and abs(next_in - (exact - 0.5)) < 0.002,
                              next_in and f"{next_in:.4f} s (voice {exact:.4f} s)"))
         results.append(check("it is in the play log as a voice track", vt is not None and vt.get("category") == "Voice track", vt))
+
+        # editing a recording: trimmed to 0.5-1.5 s and 6 dB louder (Cue points and level)
+        code, answer = call("POST", "/cues", {"file": track["file"], "cue_in": 0.5, "cue_out": 1.5, "gain_db": 25})
+        results.append(check("a level past 20 dB is refused", code == 400, answer.get("error")))
+        code, answer = call("POST", "/cues", {"file": track["file"], "cue_in": 0.5, "cue_out": 1.5, "gain_db": 6})
+        results.append(check("the trim and the level are saved", code == 200 and answer.get("gain_db") == 6 and answer.get("cue_out") == 1.5, answer))
+        call("POST", "/stop")
+        call("POST", "/queue/clear", {})
+        call("POST", "/queue", {"files": [track["file"], str(work / "b.wav")]})
+        call("POST", "/play")
+        time.sleep(0.6)
+        louder = max(call("GET", "/status")[1]["level_db"])
+        results.append(check("it plays 6 dB louder (-20 + 6 = -14 dBFS)", abs(louder + 14) < 0.5, f"{louder} dBFS"))
+        time.sleep(2.0)
+        plays = sorted(call("GET", "/played?limit=2")[1], key=lambda p: p["start_time"])
+        gap = (start(plays[1]) - start(plays[0])).total_seconds() if len(plays) == 2 else None
+        # 1.0 s long after the trim; the 1 s crossfade is at most half of it: B starts 0.5 s in
+        results.append(check("it plays trimmed (1 s: the next song 0.5 s after it, with the crossfade)", gap is not None and abs(gap - 0.5) < 0.005,
+                             gap and f"{gap:.4f} s"))
+        call("POST", "/cues", {"file": track["file"]})
         code, answer = call("POST", "/queue", {"files": [str(work / "a.wav")], "after": 999999})
         results.append(check("after an item that isn't there: 404", code == 404, answer.get("error")))
 

@@ -402,6 +402,9 @@ class VoiceTrackDialog(QDialog):
         self.place = QLabel("")
         self.place.setObjectName("muted")
         row.addWidget(self.place, 1)
+        edit = make_button("Edit…", self.edit)
+        edit.setToolTip("Trim the selected recording (cue in, cue out) on its waveform and set its level")
+        row.addWidget(edit)
         insert = QPushButton("Put after")
         insert.setObjectName("primary")
         insert.clicked.connect(self.insert)
@@ -466,6 +469,11 @@ class VoiceTrackDialog(QDialog):
                     QMessageBox.warning(self, "Voice tracks", error)
                 self.load()
             self.api.call("POST", "/voicetracks/stop", {}, stopped)
+
+    def edit(self):
+        item = self.files.currentItem()
+        if item:
+            CueDialog(self.window, item.data(Qt.ItemDataRole.UserRole)).exec()
 
     def insert(self):
         item = self.files.currentItem()
@@ -638,8 +646,8 @@ class CueDialog(QDialog):
         super().__init__(window)
         self.window = window
         self.file = file
-        self.setWindowTitle("Cue points")
-        self.resize(780, 520)
+        self.setWindowTitle("Cue points and level")
+        self.resize(780, 560)
         layout = QVBoxLayout(self)
         name = QLabel(Path(file).name)
         name.setObjectName("section")
@@ -692,6 +700,15 @@ class CueDialog(QDialog):
             row.addStretch()
             form.addRow(label, row)
             self.fields[key] = (use, box, shown)
+        self.level = QDoubleSpinBox()
+        self.level.setRange(-20, 20)
+        self.level.setDecimals(1)
+        self.level.setSingleStep(0.5)
+        self.level.setSuffix(" dB")
+        self.level.setMaximumWidth(140)
+        self.level.setToolTip("Turns this file up or down, on top of the loudness correction "
+                              "(e.g. a voice track recorded too quietly)")
+        form.addRow("Level", self.level)
         layout.addLayout(form)
         hint = QLabel("Cue in and cue out are cut with a 5 ms fade, so nothing clicks. Without a mix point set here, "
                       "a song in the music folders gets one where its fade-out begins (Options › Files).")
@@ -742,6 +759,7 @@ class CueDialog(QDialog):
             box.setValue(value if value is not None else (length or 0) if key == "cue_out" else 0)
             shown.setText(seconds_text(box.value()))
             use.setChecked(value is not None)
+        self.level.setValue(answer.get("gain_db") or 0.0)
         parts = [f"Length {seconds_text(length)}." if length else "Length not known until it plays."]
         self.auto_mix = answer.get("plays_with_mix") if answer.get("auto_mix") else None
         self.show_points()
@@ -755,11 +773,13 @@ class CueDialog(QDialog):
     def clear(self):
         for use, _, _ in self.fields.values():
             use.setChecked(False)
+        self.level.setValue(0.0)
 
     def save(self):
         body = {"file": self.file}
         for key, (use, box, _) in self.fields.items():
             body[key] = round(box.value(), 3) if use.isChecked() else None
+        body["gain_db"] = round(self.level.value(), 1) or None
 
         def done(answer, error):
             if error:

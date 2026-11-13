@@ -273,6 +273,15 @@ air, or with headphones, before a station uses it.
 - Not done: listening around the points (it needs a second output, a "cue" channel), mix points that
   depend on the next song's intro.
 
+## Voice-track editing (after 0.16.0, not released yet)
+
+- Voice track… → **Edit…** opens the selected recording in *Cue points and level*: trim its start and
+  end on the waveform and turn it up or down (-20 to +20 dB). The level is kept per file with the cue
+  points (`gain_db` in `cues.json`), so it works for any file, not only voice tracks.
+- Tests: `tools/voicetrack_test.py` (17 checks; new: a level past 20 dB refused, trim and level saved,
+  it plays 6 dB louder, it plays trimmed to the millisecond).
+- Not done: cutting out a part in the middle, fades drawn by hand.
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).

@@ -522,6 +522,7 @@ impl Engine {
             let at = self.loudness.get(file)?.fade_at(db)?;
             (at > start + 1.0 && cue.cue_out.is_none_or(|out| at < out)).then_some(at)
         });
+        let gain_db = gain_db + cue.gain_db.unwrap_or(0.0);
         let how = deck::Open { silence, gain: 10f32.powf(gain_db as f32 / 20.0), limit, cue_in: start, cue_out: cue.cue_out };
         (how, mix)
     }
@@ -2285,7 +2286,7 @@ impl Engine {
         let round = |v: Option<f64>| v.map(|s| (s * 1000.0).round() / 1000.0);
         Ok(json!({
             "file": file,
-            "cue_in": cue.cue_in, "mix": cue.mix, "cue_out": cue.cue_out,
+            "cue_in": cue.cue_in, "mix": cue.mix, "cue_out": cue.cue_out, "gain_db": cue.gain_db,
             "plays_with_mix": round(mix),
             "auto_mix": cue.mix.is_none() && mix.is_some(),
             "fade_at": round(fade),
@@ -2303,11 +2304,15 @@ impl Engine {
                 v => v.as_f64().map(Some).ok_or_else(|| bad(format!("{key} is seconds, or null"))),
             }
         };
-        let cue = crate::cues::Cue { cue_in: point("cue_in")?, mix: point("mix")?, cue_out: point("cue_out")? };
+        let gain = match &body["gain_db"] {
+            Value::Null => None,
+            v => Some(v.as_f64().ok_or_else(|| bad("gain_db is dB, or null"))?).filter(|g| *g != 0.0),
+        };
+        let cue = crate::cues::Cue { cue_in: point("cue_in")?, mix: point("mix")?, cue_out: point("cue_out")?, gain_db: gain };
         let length = deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64));
         cue.check(length).map_err(bad)?;
         self.cues.set(file, cue);
-        self.log(&format!("cue points of {file}: in {:?}, mix {:?}, out {:?}", cue.cue_in, cue.mix, cue.cue_out));
+        self.log(&format!("cue points of {file}: in {:?}, mix {:?}, out {:?}, level {:?} dB", cue.cue_in, cue.mix, cue.cue_out, cue.gain_db));
         self.cue_points(file)
     }
 
