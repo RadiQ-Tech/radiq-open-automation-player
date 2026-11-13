@@ -119,7 +119,7 @@ air, or with headphones, before a station uses it.
 
 - MP3 to an Icecast or Shoutcast server (bottom bar → Streaming…), song titles sent, reconnects by
   itself; the bottom bar shows ● Streaming or ● Stream down.
-- Not done: more than one server at once, AAC/Ogg, Shoutcast v2 stream IDs.
+- Not done then: more than one server at once (done after 0.16.0), AAC/Ogg, Shoutcast v2 stream IDs.
 
 ## A more professional window (2026-11-11)
 
@@ -235,6 +235,19 @@ air, or with headphones, before a station uses it.
   times against 4 for each other slow song, slow and fast always took turns).
 - Not done: mood or energy rules, a rule against two songs of one tempo jumping (slow straight to fast),
   importing rotation and tempo from other players.
+
+## Streaming to several servers (after 0.16.0, not released yet)
+
+- Settings › Streaming… is a list of up to 4 servers (Add…, Edit…, Remove), each turned on or off and at
+  its own quality. The mixer copies the program to one ring per server (`Cmd::Taps`); each has its own
+  encoder and connection, so one going down doesn't touch the others. The status bar shows
+  "Streaming (2)" or "Stream down (1 of 2)", with each server in its tooltip. `GET/POST /api/streams`;
+  `/api/stream` is still the first server.
+- A server's password is kept when it isn't typed again, even if the server moved in the list.
+- Tests: `tools/stream_test.py` (19 checks; new: more than 4 refused, the wrong server named, both
+  connected, 128 and 64 kbps both in real time, the title sent to a server added later, one lost and
+  the other going on).
+- Not done: AAC/Ogg, Shoutcast v2 stream IDs, a separate program per server.
 
 ## Next
 

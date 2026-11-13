@@ -156,6 +156,8 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "library", "scan"]) => engine.scan_library(),
         (Method::Get, ["api", "stream"]) => Ok(engine.stream()),
         (Method::Post, ["api", "stream"]) => engine.set_stream(parse(body)?),
+        (Method::Get, ["api", "streams"]) => Ok(engine.streams()),
+        (Method::Post, ["api", "streams"]) => engine.set_streams(parse(body)?),
         (Method::Get, ["api", "voicetracks"]) => Ok(engine.voice_tracks()),
         (Method::Post, ["api", "voicetracks", "record"]) => engine.record_voice(&parse::<Value>(body).unwrap_or_default()["name"].as_str().unwrap_or("").to_string()),
         (Method::Post, ["api", "voicetracks", "stop"]) => engine.stop_recording(),
