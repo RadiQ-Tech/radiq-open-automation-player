@@ -27,6 +27,7 @@ mod stream;
 mod player;
 mod schedule;
 mod service;
+mod plans;
 mod songs;
 
 use std::path::PathBuf;

@@ -31,6 +31,11 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/voicetracks` | | `{recording: file or null, files: [{file, name, seconds}]}` (newest first) |
 | `POST /api/voicetracks/record` | `{"name": "Into the news"}` | starts recording the input to `voicetracks\<date time> <name>.wav` in the data folder (409 if there is no input or it records already) |
 | `POST /api/voicetracks/stop` | `{}` | `{file, seconds}` |
+| `GET /api/plans` | | the hours planned ahead: `[{hour, made, items, voice_tracks, taken, on_air}]` |
+| `GET /api/plan?hour=2026-11-13T18:00` | | `{hour, made, taken, on_air, ends_at, over_by, items: [{index, file, title, artist, category, voice, starts_at, length, taken}]}` (`starts_at` allows for voice-track overlaps and RadiQ's events; `over_by`: seconds past the end of the hour, negative = short); 404 when there is none |
+| `POST /api/plan` | `{"hour": "2026-11-13T18:00", "make": true, "replace": false}` | makes the hour's plan: the songs the music scheduler picks for it (its clock, the rules, timing); 409 if there is one (unless `replace`) or it is on air; 400 for an hour that has begun |
+| `POST /api/plan` | `{"hour": "2026-11-13T18:00", "items": [{"file": "D:\\a.mp3"}, {"file": "D:\\link.wav", "voice": {"overlap_before": 2, "overlap_after": 0}}, ...]}` | saves the hour's plan as edited (voice tracks put in, songs taken out or moved); 409 when it is on air |
+| `DELETE /api/plan?hour=2026-11-13T18:00` | | deletes it (the hour's music is then picked as it plays) |
 | `GET /api/stream` | | the streaming setup (below; the password left out, `password_set` instead) and `state` |
 | `GET /api/streams` | | `{"servers": [...]}`: every streaming server's setup (as `GET /api/stream`, no passwords) with its `state` |
 | `POST /api/streams` | `{"servers": [{"enabled": true, "kind": "icecast", "host": "...", ...}, {"enabled": true, "kind": "shoutcast", ...}]}` | saves 1 to 4 servers (the first is config.json's `stream`, the others `more_streams`) and reconnects them; a server without `password` keeps the one saved for the same server (kind, host, port, mount), else for its place in the list; 400 says which server is wrong |

@@ -19,6 +19,7 @@ use crate::deck;
 use crate::library::{self, Library};
 use crate::loudness::{self, Loudness};
 use crate::music::{self, Candidate, Recent, Setup};
+use crate::plans;
 use crate::schedule::{self, expand, sounds, Event};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -231,6 +232,20 @@ struct State {
     edited: bool,
     /// Songs taken out of the queue by hand, and when: the scheduler leaves them out for a while.
     removed: VecDeque<(String, NaiveDateTime)>,
+    /// Planned hours (voice tracking ahead).
+    plans: plans::Plans,
+}
+
+/// What the music scheduler picks with (`Engine::picker`, `Engine::pick`).
+struct Picker {
+    setup: Setup,
+    /// RadiQ's events: the timeline goes through them and they are targets.
+    events: Vec<(NaiveDateTime, bool, f64)>,
+    /// What played and is coming, for the separation rules.
+    recent: Vec<Recent>,
+    /// The tempo of the music before, in order, for the tempo rule.
+    tempos: Vec<Option<crate::songs::Tempo>>,
+    fillers: Vec<library::Track>,
 }
 
 pub struct Engine {
@@ -333,6 +348,7 @@ impl Engine {
         let library = Library::load(&data_dir);
         let cues = crate::cues::Cues::load(&data_dir);
         let songs = crate::songs::Songs::load(&data_dir);
+        let plans = plans::load(&data_dir);
         let log_dir = data_dir.clone();
         let loudness = Loudness::start(&data_dir, move |message| log_line(&log_dir, message));
         let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -380,6 +396,7 @@ impl Engine {
                 silence: SilenceWatch::default(),
                 edited: false,
                 removed: VecDeque::new(),
+                plans,
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -908,7 +925,7 @@ impl Engine {
     }
 
     /// Music scheduling: tops the queue up to `keep_queued` songs from the clock of the hour each
-    /// will play in.
+    /// will play in, or from that hour's plan when one was made (voice tracking ahead).
     fn fill(&self, st: &mut State) {
         let setup = match self.music.lock() {
             Ok(setup) if setup.enabled && st.queue.len() < setup.keep_queued => setup.clone(),
@@ -919,6 +936,43 @@ impl Engine {
         let events = self.upcoming_events(st, now, now + Duration::hours(3));
         // when the next song added would start: after what's on air and what's queued
         let (_, mut at) = self.timeline(st, now, &events);
+        // made when something has to be picked (not while a plan is being queued)
+        let mut picker: Option<Picker> = None;
+        while st.queue.len() < setup.keep_queued {
+            let hour = at.date().and_hms_opt(at.hour(), 0, 0).unwrap_or(at);
+            if st.music_hour != Some(hour) {
+                st.music_hour = Some(hour);
+                st.music_slot = 0;
+                self.drop_old_plans(st, now);
+            }
+            if let Some((item, next_voice)) = self.take_planned(st, hour, at, &events) {
+                at = through_events(at, self.air(&item.file, item.voice, next_voice), &events);
+                self.loudness.request(std::slice::from_ref(&item.file), true);
+                st.queue.push_back(item);
+                self.save_queue(st);
+                continue;
+            }
+            if picker.is_none() {
+                picker = Some(self.picker(st, &setup, events.clone(), at, now, None));
+            }
+            let Some(p) = picker.as_mut() else { return };
+            let Some((track, category)) = self.pick(p, at, &mut st.music_slot) else {
+                return; // the library is empty
+            };
+            at = through_events(at, self.air_seconds(&track.path), &events);
+            let mut item = self.item(st, &track.path, None);
+            item.category = category;
+            item.auto = true;
+            self.loudness.request(std::slice::from_ref(&track.path), true);
+            st.queue.push_back(item);
+            self.save_queue(st);
+        }
+    }
+
+    /// What the music rules remember when picking from `at`: what played, what's on air and queued
+    /// (as now), songs taken out by hand, and the songs of the plans (but `skip`'s) at their planned
+    /// times; and the tempo run.
+    fn picker(&self, st: &mut State, setup: &Setup, events: Vec<(NaiveDateTime, bool, f64)>, at: NaiveDateTime, now: NaiveDateTime, skip: Option<NaiveDateTime>) -> Picker {
         // what played and what's waiting, for the separation rules (the longest of any category)
         let longest = setup
             .categories
@@ -941,14 +995,23 @@ impl Engine {
         for file in st.active.iter().map(|a| &a.item.file).chain(st.queue.iter().map(|q| &q.file)) {
             recent.push(Recent { key: library::key(file), artist: artist_of(file), at: now });
         }
-        // songs taken out by hand count as just played (they don't come straight back)
+        // songs taken out of the queue by hand count as just played (they don't come straight back)
         st.removed.retain(|(_, t)| *t >= now - Duration::minutes(longest.max(60)));
         for (key, _) in &st.removed {
             recent.push(Recent { key: key.clone(), artist: None, at: now });
         }
+        // the songs planned for the hours around it, not queued yet, when they are expected
+        let reach = Duration::minutes(longest) + Duration::hours(1);
+        for (hour, plan) in st.plans.iter().filter(|(h, _)| Some(**h) != skip && **h + reach > at && **h < at + reach) {
+            let hour_events = self.upcoming_events(st, *hour, *hour + Duration::hours(1));
+            let (starts, _) = self.plan_starts(*hour, &plan.items, &hour_events);
+            for (item, start) in plan.items.iter().zip(starts).skip(plan.taken).filter(|(i, _)| i.voice.is_none()) {
+                recent.push(Recent { key: library::key(&item.file), artist: artist_of(&item.file), at: start });
+            }
+        }
         // the tempo of the music that played and is waiting, in order (not RadiQ's events, not the
-        // jingle buttons), for the tempo rule
-        let mut tempos: Vec<Option<crate::songs::Tempo>> = st
+        // jingle buttons), for the tempo rule; for a plan, then the hour before's plan
+        let mut files: Vec<String> = st
             .played
             .iter()
             .rev()
@@ -959,9 +1022,12 @@ impl Engine {
             .into_iter()
             .rev()
             .chain(st.active.iter().filter(|a| !a.outgoing && a.item.event_id.is_none() && a.deck.started_at().is_none()).map(|a| a.item.file.clone()))
-            .chain(st.queue.iter().filter(|q| q.event_id.is_none()).map(|q| q.file.clone()))
-            .map(|file| self.songs.get(&file).tempo)
+            .chain(st.queue.iter().filter(|q| q.event_id.is_none() && q.voice.is_none()).map(|q| q.file.clone()))
             .collect();
+        if let Some(before) = skip.and_then(|h| st.plans.get(&(h - Duration::hours(1)))) {
+            files.extend(before.items.iter().filter(|i| i.voice.is_none()).map(|i| i.file.clone()));
+        }
+        let tempos = files.iter().map(|file| self.songs.get(file).tempo).collect();
         let fillers: Vec<library::Track> = setup
             .timing
             .filler
@@ -969,62 +1035,105 @@ impl Engine {
             .and_then(|name| setup.category(name))
             .map(|c| self.library.tracks_under(&c.folders))
             .unwrap_or_default();
-        while st.queue.len() < setup.keep_queued {
-            let hour = at.date().and_hms_opt(at.hour(), 0, 0).unwrap_or(at);
-            if st.music_hour != Some(hour) {
-                st.music_hour = Some(hour);
-                st.music_slot = 0;
+        Picker { setup: setup.clone(), events, recent, tempos, fillers }
+    }
+
+    /// The scheduler's next song for `at`: from the clock's slots from `slot` round (a slot whose
+    /// category is empty is passed), near a target the one that gets there on time (or a filler);
+    /// any song when there is no clock. None when the library is empty.
+    fn pick(&self, p: &mut Picker, at: NaiveDateTime, slot: &mut usize) -> Option<(library::Track, Option<String>)> {
+        let setup = &p.setup;
+        let slots: Vec<Option<&music::Category>> = match setup.clock_at(at) {
+            Some(clock) if !clock.slots.is_empty() => {
+                let n = clock.slots.len();
+                (0..n).map(|k| setup.category(&clock.slots[(*slot + k) % n])).collect()
             }
-            // the clock's slots from the next one round; a slot whose category is empty is passed
-            let slots: Vec<Option<&music::Category>> = match setup.clock_at(at) {
-                Some(clock) if !clock.slots.is_empty() => {
-                    let n = clock.slots.len();
-                    (0..n).map(|k| setup.category(&clock.slots[(st.music_slot + k) % n])).collect()
+            _ => Vec::new(),
+        };
+        let target = self.target_after(at, &setup.timing, &p.events);
+        let mut chosen = None;
+        for (k, category) in slots.iter().enumerate() {
+            let Some(category) = category else { continue };
+            let tracks = self.library.tracks_under(&category.folders);
+            let rules = setup.rules(Some(category), &p.tempos);
+            let Some(normal) = self.choose(&tracks, &p.recent, at, &rules) else { continue };
+            // near a target: the song (or filler) that gets there on time
+            let fitted = target.and_then(|target| {
+                let next = slots.iter().skip(k + 1).chain(slots.iter().take(k + 1)).flatten().map(|c| self.library.tracks_under(&c.folders)).find(|t| !t.is_empty()).unwrap_or_default();
+                self.fit_to(target, at, &tracks, &normal, &next, &p.fillers, &p.recent, &rules, setup)
+            });
+            match fitted {
+                Some(Err(filler)) => chosen = Some((filler, setup.timing.filler.clone())),
+                Some(Ok(song)) => {
+                    *slot += k + 1;
+                    chosen = Some((song, Some(category.name.clone())));
                 }
-                _ => Vec::new(),
-            };
-            let target = self.target_after(at, &setup.timing, &events);
-            let mut chosen = None;
-            for (k, category) in slots.iter().enumerate() {
-                let Some(category) = category else { continue };
-                let tracks = self.library.tracks_under(&category.folders);
-                let rules = setup.rules(Some(category), &tempos);
-                let Some(normal) = self.choose(&tracks, &recent, at, &rules) else { continue };
-                // near a target: the song (or filler) that gets there on time
-                let fitted = target.and_then(|target| {
-                    let next = slots.iter().skip(k + 1).chain(slots.iter().take(k + 1)).flatten().map(|c| self.library.tracks_under(&c.folders)).find(|t| !t.is_empty()).unwrap_or_default();
-                    self.fit_to(target, at, &tracks, &normal, &next, &fillers, &recent, &rules, &setup)
-                });
-                match fitted {
-                    Some(Err(filler)) => chosen = Some((filler, setup.timing.filler.clone())),
-                    Some(Ok(song)) => {
-                        st.music_slot += k + 1;
-                        chosen = Some((song, Some(category.name.clone())));
-                    }
-                    None => {
-                        st.music_slot += k + 1;
-                        chosen = Some((normal, Some(category.name.clone())));
-                    }
+                None => {
+                    *slot += k + 1;
+                    chosen = Some((normal, Some(category.name.clone())));
                 }
-                break;
             }
-            if chosen.is_none() {
-                // no clock, or its categories are empty: any song, so there is no dead air
-                let tracks = self.library.tracks_under(&[]);
-                chosen = self.choose(&tracks, &recent, at, &setup.rules(None, &tempos)).map(|t| (t, None));
+            break;
+        }
+        if chosen.is_none() {
+            // no clock, or its categories are empty: any song, so there is no dead air
+            let tracks = self.library.tracks_under(&[]);
+            chosen = self.choose(&tracks, &p.recent, at, &setup.rules(None, &p.tempos)).map(|t| (t, None));
+        }
+        let (track, category) = chosen?;
+        p.recent.push(Recent { key: library::key(&track.path), artist: track.artist.clone(), at });
+        p.tempos.push(self.songs.get(&track.path).tempo);
+        Some((track, category))
+    }
+
+    /// The next item of `hour`'s plan for the queue (and the voice track after it, if one is), when
+    /// it has one left. When the hour's music starts late (the engine was off or stopped), what was
+    /// planned to be over by `at` is passed.
+    fn take_planned(&self, st: &mut State, hour: NaiveDateTime, at: NaiveDateTime, events: &[(NaiveDateTime, bool, f64)]) -> Option<(QueueItem, Option<VoiceTrack>)> {
+        let plan = st.plans.get(&hour)?;
+        if plan.taken >= plan.items.len() {
+            return None;
+        }
+        if plan.taken == 0 {
+            let (mut starts, end) = self.plan_starts(hour, &plan.items, events);
+            starts.push(end);
+            let passed = starts.windows(2).take_while(|w| w[1] <= at).count();
+            if passed > 0 {
+                self.log(&format!("plan of {}: the music started late, {passed} item(s) passed", plans::hour_text(hour)));
+            } else {
+                self.log(&format!("plan of {}: queued", plans::hour_text(hour)));
             }
-            let Some((track, category)) = chosen else {
-                return; // the library is empty
-            };
-            recent.push(Recent { key: library::key(&track.path), artist: track.artist.clone(), at });
-            tempos.push(self.songs.get(&track.path).tempo);
-            at = through_events(at, self.air_seconds(&track.path), &events);
-            let mut item = self.item(st, &track.path, None);
-            item.category = category;
-            item.auto = true;
-            self.loudness.request(std::slice::from_ref(&track.path), true);
-            st.queue.push_back(item);
-            self.save_queue(st);
+            st.plans.get_mut(&hour)?.taken = passed;
+        }
+        let id = Self::new_id(st);
+        let plan = st.plans.get_mut(&hour)?;
+        let planned = plan.items.get(plan.taken)?.clone();
+        plan.taken += 1;
+        let next_voice = plan.items.get(plan.taken).and_then(|i| i.voice);
+        plans::save(&self.data_dir, &st.plans);
+        let item = QueueItem { id, file: planned.file, title: planned.title, event_id: None, event_name: None, category: planned.category, voice: planned.voice, auto: false };
+        Some((item, next_voice))
+    }
+
+    /// When each of a plan's items is expected to start (the hour at its top, RadiQ's `events` between),
+    /// and when it ends.
+    fn plan_starts(&self, hour: NaiveDateTime, items: &[plans::PlanItem], events: &[(NaiveDateTime, bool, f64)]) -> (Vec<NaiveDateTime>, NaiveDateTime) {
+        let mut at = hour;
+        let mut starts = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            starts.push(start_after_events(at, events));
+            let next_voice = items.get(i + 1).and_then(|n| n.voice);
+            at = through_events(at, self.air(&item.file, item.voice, next_voice), events);
+        }
+        (starts, at)
+    }
+
+    /// Plans of hours over for more than an hour are let go.
+    fn drop_old_plans(&self, st: &mut State, now: NaiveDateTime) {
+        let before = st.plans.len();
+        st.plans.retain(|hour, _| *hour + Duration::hours(2) > now);
+        if st.plans.len() != before {
+            plans::save(&self.data_dir, &st.plans);
         }
     }
 
@@ -2049,6 +2158,126 @@ impl Engine {
             "recording": input.recorder.as_ref().map(|r| r.path.to_string_lossy().to_string()),
             "files": files.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         })
+    }
+
+    /// The plans made (voice tracking ahead), in order of their hours.
+    pub fn plans(&self) -> Value {
+        let st = self.lock();
+        let list: Vec<Value> = st
+            .plans
+            .iter()
+            .map(|(hour, plan)| {
+                let voice = plan.items.iter().filter(|i| i.voice.is_some()).count();
+                json!({
+                    "hour": plans::hour_text(*hour), "made": plan.made, "items": plan.items.len(),
+                    "voice_tracks": voice, "taken": plan.taken, "on_air": plan.taken > 0,
+                })
+            })
+            .collect();
+        json!(list)
+    }
+
+    /// One hour's plan, with when each item is expected to start (RadiQ's events between).
+    pub fn plan(&self, hour: NaiveDateTime) -> ApiResult {
+        let st = self.lock();
+        self.plan_json(&st, hour)
+    }
+
+    fn plan_json(&self, st: &State, hour: NaiveDateTime) -> ApiResult {
+        let plan = st.plans.get(&hour).ok_or_else(|| (404, format!("there is no plan for {}", plans::hour_text(hour))))?;
+        let events = self.upcoming_events(st, hour, hour + Duration::hours(1));
+        let (starts, end) = self.plan_starts(hour, &plan.items, &events);
+        let ms = |t: NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S%.3f").to_string();
+        let items: Vec<Value> = plan
+            .items
+            .iter()
+            .zip(&starts)
+            .enumerate()
+            .map(|(i, (item, start))| {
+                json!({
+                    "index": i, "file": item.file, "title": item.title, "category": item.category, "voice": item.voice,
+                    "artist": self.library.track(&item.file).and_then(|t| t.artist),
+                    "starts_at": ms(*start), "length": (self.length_of(&item.file) * 10.0).round() / 10.0,
+                    "taken": i < plan.taken,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "hour": plans::hour_text(hour), "made": plan.made, "taken": plan.taken, "on_air": plan.taken > 0,
+            "ends_at": ms(end), "over_by": (seconds_between(hour + Duration::hours(1), end) * 10.0).round() / 10.0,
+            "items": items,
+        }))
+    }
+
+    /// Makes `hour`'s plan: the songs the scheduler picks for it (its clock, the rules, timed to the
+    /// hour and RadiQ's events as set), from what played and is planned around it.
+    pub fn make_plan(&self, hour: NaiveDateTime, replace: bool) -> ApiResult {
+        let setup = self.music.lock().map(|s| s.clone()).map_err(|_| (500, "music settings unreadable".to_string()))?;
+        let now = Local::now().naive_local();
+        if hour <= now {
+            return Err(bad("that hour has begun: a plan is for an hour to come"));
+        }
+        let mut st = self.lock();
+        if let Some(plan) = st.plans.get(&hour) {
+            if plan.taken > 0 {
+                return Err((409, "that hour's plan is on air".into()));
+            }
+            if !replace {
+                return Err((409, format!("there is a plan for {} (\"replace\": true makes it again)", plans::hour_text(hour))));
+            }
+        }
+        let end = hour + Duration::hours(1);
+        let events = self.upcoming_events(&st, hour, end);
+        let mut picker = self.picker(&mut st, &setup, events, hour, now, Some(hour));
+        let mut at = hour;
+        let mut slot = 0;
+        let mut items = Vec::new();
+        while items.len() < plans::MAX_ITEMS {
+            let left = seconds_between(at, end);
+            // timed to the hour: what's left past the last song is the next hour's to fill
+            if left <= 0.0 || (setup.timing.to_hour && left < 20.0) {
+                break;
+            }
+            let Some((track, category)) = self.pick(&mut picker, at, &mut slot) else { break };
+            at = through_events(at, self.air_seconds(&track.path), &picker.events);
+            let title = self.library.display(&track.path).unwrap_or_else(|| deck::title_of(&track.path));
+            items.push(plans::PlanItem { file: track.path, title, category, voice: None });
+        }
+        if items.is_empty() {
+            return Err((409, "the library is empty: nothing to plan".into()));
+        }
+        self.log(&format!("plan of {} made: {} songs", plans::hour_text(hour), items.len()));
+        st.plans.insert(hour, plans::Plan { made: stamp(Local::now()), items, taken: 0 });
+        self.drop_old_plans(&mut st, now);
+        plans::save(&self.data_dir, &st.plans);
+        self.plan_json(&st, hour)
+    }
+
+    /// Saves `hour`'s plan as edited (voice tracks put in, songs taken out, moved or swapped).
+    pub fn save_plan(&self, hour: NaiveDateTime, mut items: Vec<plans::PlanItem>) -> ApiResult {
+        let now = Local::now().naive_local();
+        if hour <= now {
+            return Err(bad("that hour has begun: a plan is for an hour to come"));
+        }
+        plans::check_items(&mut items, |f| self.library.display(f).unwrap_or_else(|| deck::title_of(f))).map_err(bad)?;
+        let mut st = self.lock();
+        if st.plans.get(&hour).is_some_and(|p| p.taken > 0) {
+            return Err((409, "that hour's plan is on air".into()));
+        }
+        let made = st.plans.get(&hour).map(|p| p.made.clone()).unwrap_or_else(|| stamp(Local::now()));
+        let voice = items.iter().filter(|i| i.voice.is_some()).count();
+        self.log(&format!("plan of {} saved: {} items, {voice} voice track(s)", plans::hour_text(hour), items.len()));
+        st.plans.insert(hour, plans::Plan { made, items, taken: 0 });
+        plans::save(&self.data_dir, &st.plans);
+        self.plan_json(&st, hour)
+    }
+
+    pub fn delete_plan(&self, hour: NaiveDateTime) -> ApiResult {
+        let mut st = self.lock();
+        st.plans.remove(&hour).ok_or_else(|| (404, format!("there is no plan for {}", plans::hour_text(hour))))?;
+        plans::save(&self.data_dir, &st.plans);
+        self.log(&format!("plan of {} deleted", plans::hour_text(hour)));
+        Ok(json!({"deleted": plans::hour_text(hour)}))
     }
 
     fn mic_json(&self) -> Value {

@@ -112,8 +112,8 @@ air, or with headphones, before a station uses it.
 - Record links from the input (Queue tab → Voice track…), put one after a queued song or the one on
   air: it starts over the song's end (the song dips under it) and the next song starts as it ends,
   to the frame.
-- Not done: editing a recording (trim, level), hearing the songs around it while recording, voice
-  tracking hours ahead from a planned log.
+- Not done then: editing a recording (trim, level) and voice tracking hours ahead from a planned log
+  (both done after 0.16.0), hearing the songs around it while recording.
 
 ## Streaming (0.10.0, 2026-11-11)
 
@@ -281,6 +281,21 @@ air, or with headphones, before a station uses it.
 - Tests: `tools/voicetrack_test.py` (17 checks; new: a level past 20 dB refused, trim and level saved,
   it plays 6 dB louder, it plays trimmed to the millisecond).
 - Not done: cutting out a part in the middle, fades drawn by hand.
+
+## Voice tracking ahead (after 0.16.0, not released yet)
+
+- Tools → **Voice tracking ahead…**: choose a coming hour and *Make plan*: the engine picks its songs
+  now, as the music scheduler would (the hour's clock, the song/artist/tempo rules, timed to the hour
+  and RadiQ's events), with each one's expected start. Select a song and record a link (or put a
+  recording) after it; the next song is then selected, ready for the next link. Songs can be taken
+  out or moved, a link trimmed and its level set (Edit…). Plans are kept in `plans.json`.
+- When the hour comes (music scheduling on), the queue is filled from its plan instead of picking;
+  if the music reaches the hour late (the engine was off), what was planned to be over is passed. A
+  plan on air can't be changed. The scheduler keeps planned songs apart from the music it picks
+  around them (a song planned for later counts as near too).
+- Tests: `tools/plan_test.py` (18 checks).
+- Not done: hearing the songs around a link while recording, re-picking one song of a plan, plans
+  for several hours at once.
 
 ## Next
 

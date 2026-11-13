@@ -94,6 +94,10 @@ jobs:
         if: success() || failure()
         run: python tools/song_rules_test.py
 
+      - name: Voice tracking ahead
+        if: success() || failure()
+        run: python tools/plan_test.py
+
       - name: The window opens
         if: success() || failure()
         env:
