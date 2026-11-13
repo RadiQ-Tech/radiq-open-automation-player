@@ -6,7 +6,11 @@
 //! - The **grid** says which clock runs on which days and hours (the first rule that matches;
 //!   otherwise `default_clock`; with no clock at all, any song of the library).
 //! - A song isn't played again within `song_separation_minutes`, nor an artist within
-//!   `artist_separation_minutes`; when every song breaks a rule, the one played longest ago is taken.
+//!   `artist_separation_minutes` (a category can have its own); when every song breaks a rule, the
+//!   one played longest ago is taken.
+//! - **Per song** (`songs.rs`): a rotation (rested songs are never picked; heavy ones come round
+//!   sooner, light ones later) and a tempo; `max_same_tempo` keeps more than that many songs of one
+//!   tempo from playing in a row. The rules count in this order: song, artist, tempo.
 //!
 //! - **Timing** (`timing`): near RadiQ's next event (and, if asked, the top of the hour) the songs are
 //!   picked so the music reaches it on time: the song, or the two songs, of the clock's next slots
@@ -19,10 +23,17 @@
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
 
+use crate::songs::Tempo;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Category {
     pub name: String,
     pub folders: Vec<String>,
+    /// Its own separations (e.g. a few jingles that may come round every 20 minutes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song_separation_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist_separation_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -104,6 +115,9 @@ pub struct Setup {
     pub keep_queued: usize,
     #[serde(default)]
     pub timing: Timing,
+    /// At most this many songs of one tempo in a row (0: no rule).
+    #[serde(default)]
+    pub max_same_tempo: u32,
 }
 
 impl Default for Setup {
@@ -122,6 +136,15 @@ impl Setup {
             if !names.insert(c.name.to_lowercase()) {
                 return Err(format!("two categories are called \"{}\"", c.name));
             }
+            if c.song_separation_minutes.into_iter().chain(c.artist_separation_minutes).any(|m| m > MAX_SEPARATION) {
+                return Err(format!("category \"{}\": separations are 0 to {MAX_SEPARATION} minutes", c.name));
+            }
+        }
+        if self.song_separation_minutes.max(self.artist_separation_minutes) > MAX_SEPARATION {
+            return Err(format!("separations are 0 to {MAX_SEPARATION} minutes"));
+        }
+        if self.max_same_tempo > 10 {
+            return Err("max_same_tempo is 0 (no rule) to 10".into());
         }
         for clock in &self.clocks {
             if let Some(slot) = clock.slots.iter().find(|s| self.category(s).is_none()) {
@@ -160,6 +183,21 @@ impl Setup {
         self.categories.iter().find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
+    /// The rules for picking from `category` (its own separations, or the station's) after `tempos`
+    /// (what played and is queued, the latest last; None for a song without a tempo).
+    pub fn rules(&self, category: Option<&Category>, tempos: &[Option<Tempo>]) -> Rules {
+        let run = match tempos.last() {
+            Some(Some(t)) => Some((*t, tempos.iter().rev().take_while(|x| **x == Some(*t)).count() as u32)),
+            _ => None,
+        };
+        Rules {
+            song_minutes: category.and_then(|c| c.song_separation_minutes).unwrap_or(self.song_separation_minutes),
+            artist_minutes: category.and_then(|c| c.artist_separation_minutes).unwrap_or(self.artist_separation_minutes),
+            max_same_tempo: self.max_same_tempo,
+            tempo_run: run,
+        }
+    }
+
     fn hour_clock(&self, name: &str) -> Option<&HourClock> {
         self.clocks.iter().find(|c| c.name.eq_ignore_ascii_case(name))
     }
@@ -177,10 +215,26 @@ impl Setup {
     }
 }
 
-/// A song that could be picked.
+/// The longest separation: a week.
+const MAX_SEPARATION: u32 = 7 * 24 * 60;
+
+/// A song that could be picked: its rotation's weight (0: rested) and tempo.
 pub struct Candidate<'a> {
     pub key: &'a str,
     pub artist: Option<&'a str>,
+    pub weight: f64,
+    pub tempo: Option<Tempo>,
+}
+
+/// The rules a pick keeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    pub song_minutes: u32,
+    pub artist_minutes: u32,
+    /// At most this many of one tempo in a row (0: no rule)...
+    pub max_same_tempo: u32,
+    /// ...and the tempo of the last songs, how many in a row.
+    pub tempo_run: Option<(Tempo, u32)>,
 }
 
 /// What played (or is queued) recently: a file's key, its artist and when.
@@ -195,11 +249,10 @@ pub fn artist_key(artist: &str) -> String {
     artist.trim().to_lowercase()
 }
 
-/// Picks a song for `at`. Songs that keep both rules come first, then those that keep the song rule,
-/// then the rest; within that, one of the quarter played longest ago (never played first), chosen
-/// with `seed`.
-pub fn pick(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime, song_minutes: u32, artist_minutes: u32, seed: u64) -> Option<usize> {
-    let tier = best_tier(candidates, recent, at, song_minutes, artist_minutes);
+/// Picks a song for `at`: of those that keep the most rules (`best_tier`), one of the quarter
+/// rested longest (never played first), chosen with `seed`. Rested songs are never picked.
+pub fn pick(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime, rules: &Rules, seed: u64) -> Option<usize> {
+    let tier = best_tier(candidates, recent, at, rules);
     if tier.is_empty() {
         return None;
     }
@@ -207,9 +260,11 @@ pub fn pick(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime, song
     Some(tier[(seed % choose_from as u64) as usize])
 }
 
-/// The candidates that keep the most rules (both, the song rule, or none), longest unplayed first
-/// (never played first).
-pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime, song_minutes: u32, artist_minutes: u32) -> Vec<usize> {
+/// The candidates (not rested) that keep the most rules: breaking the song rule counts most, then
+/// the artist rule, then the tempo rule. Never played first, then the longest rested: the minutes
+/// since each last played times its rotation's weight.
+pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime, rules: &Rules) -> Vec<usize> {
+    let (song_minutes, artist_minutes) = (rules.song_minutes, rules.artist_minutes);
     if candidates.is_empty() {
         return Vec::new();
     }
@@ -224,24 +279,33 @@ pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime,
         }
     }
     let minutes_since = |t: Option<&NaiveDateTime>| t.map(|t| (at - *t).num_minutes());
-    let scored: Vec<(u8, Option<NaiveDateTime>, usize)> = candidates
+    // (rules broken, rested: None for never played, else minutes x weight, index)
+    let scored: Vec<(u8, Option<f64>, usize)> = candidates
         .iter()
         .enumerate()
+        .filter(|(_, c)| c.weight > 0.0)
         .map(|(i, c)| {
             let song = last_song.get(c.key);
             let song_ok = minutes_since(song).is_none_or(|m| m >= song_minutes as i64);
             let artist_ok = c.artist.map(artist_key).filter(|a| !a.is_empty()).and_then(|a| last_artist.get(&a).copied()).is_none_or(|t| (at - t).num_minutes() >= artist_minutes as i64);
-            let tier = match (song_ok, artist_ok) {
-                (true, true) => 0,
-                (true, false) => 1,
-                _ => 2,
+            let tempo_ok = match (c.tempo, rules.tempo_run) {
+                (Some(t), Some((run, count))) if rules.max_same_tempo > 0 => t != run || count < rules.max_same_tempo,
+                _ => true,
             };
-            (tier, song.copied(), i)
+            let broken = 4 * u8::from(!song_ok) + 2 * u8::from(!artist_ok) + u8::from(!tempo_ok);
+            let rested = song.map(|t| (at - *t).num_seconds().max(0) as f64 / 60.0 * c.weight);
+            (broken, rested, i)
         })
         .collect();
     let Some(best) = scored.iter().map(|s| s.0).min() else { return Vec::new() };
-    let mut tier: Vec<&(u8, Option<NaiveDateTime>, usize)> = scored.iter().filter(|s| s.0 == best).collect();
-    tier.sort_by_key(|s| (s.1, s.2)); // None (never played) first, then the oldest
+    let mut tier: Vec<&(u8, Option<f64>, usize)> = scored.iter().filter(|s| s.0 == best).collect();
+    // never played first (in order), then the longest rested
+    tier.sort_by(|a, b| match (a.1, b.1) {
+        (None, None) => a.2.cmp(&b.2),
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (Some(x), Some(y)) => y.total_cmp(&x).then(a.2.cmp(&b.2)),
+    });
     tier.into_iter().map(|s| s.2).collect()
 }
 
@@ -373,21 +437,63 @@ mod tests {
         Recent { key: key.into(), artist: Some(artist.into()), at: t }
     }
 
+    fn song<'a>(key: &'a str, artist: &'a str) -> Candidate<'a> {
+        Candidate { key, artist: Some(artist), weight: 1.0, tempo: None }
+    }
+
+    fn rules(song_minutes: u32, artist_minutes: u32) -> Rules {
+        Rules { song_minutes, artist_minutes, max_same_tempo: 0, tempo_run: None }
+    }
+
     #[test]
     fn separation() {
-        let c = [Candidate { key: "a", artist: Some("X") }, Candidate { key: "b", artist: Some("x ") }, Candidate { key: "c", artist: Some("Y") }];
+        let c = [song("a", "X"), song("b", "x "), song("c", "Y")];
         // a played 1 h ago, artist X 10 min ago (b): only c keeps both rules
         let r = [recent("a", "X", at(9, 0)), recent("b", "X", at(9, 50))];
         for seed in 0..8 {
-            assert_eq!(pick(&c, &r, at(10, 0), 180, 30, seed), Some(2));
+            assert_eq!(pick(&c, &r, at(10, 0), &rules(180, 30), seed), Some(2));
         }
         // c too played 5 min ago: nothing keeps both; nothing keeps the song rule; the oldest is a
         let r = [recent("a", "X", at(9, 0)), recent("b", "X", at(9, 50)), recent("c", "Y", at(9, 55))];
-        assert_eq!(pick(&c, &r, at(10, 0), 180, 30, 0), Some(0));
+        assert_eq!(pick(&c, &r, at(10, 0), &rules(180, 30), 0), Some(0));
         // never played comes first
         let r = [recent("a", "Z", at(1, 0))];
-        assert_eq!(pick(&c[..2], &r, at(10, 0), 180, 30, 0), Some(1));
-        assert_eq!(pick(&[], &r, at(10, 0), 180, 30, 0), None);
+        assert_eq!(pick(&c[..2], &r, at(10, 0), &rules(180, 30), 0), Some(1));
+        assert_eq!(pick(&[], &r, at(10, 0), &rules(180, 30), 0), None);
+    }
+
+    #[test]
+    fn rotation_and_tempo() {
+        // a played 60 min ago, b 100 min ago: b is rested longer...
+        let r = [recent("a", "X", at(8, 20)), recent("b", "Y", at(7, 40))];
+        let mut c = [song("a", "X"), song("b", "Y")];
+        assert_eq!(best_tier(&c, &r, at(9, 20), &rules(30, 0)), vec![1, 0]);
+        // ...unless a is heavy (60 x 2 = 120 > 100), or b light (100 x 0.5 = 50 < 60)
+        c[0].weight = 2.0;
+        assert_eq!(best_tier(&c, &r, at(9, 20), &rules(30, 0)), vec![0, 1]);
+        c[0].weight = 1.0;
+        c[1].weight = 0.5;
+        assert_eq!(best_tier(&c, &r, at(9, 20), &rules(30, 0)), vec![0, 1]);
+        // rested: never picked, even when nothing else is left
+        c[1].weight = 0.0;
+        assert_eq!(best_tier(&c, &r, at(9, 20), &rules(30, 0)), vec![0]);
+        c[0].weight = 0.0;
+        assert_eq!(pick(&c, &r, at(9, 20), &rules(30, 0), 0), None);
+        // tempo: after two slow songs (at most 2 in a row) a slow one waits for a fast one...
+        let mut c = [song("s", "A"), song("f", "B"), song("n", "C")];
+        c[0].tempo = Some(Tempo::Slow);
+        c[1].tempo = Some(Tempo::Fast);
+        let after_slow = Rules { max_same_tempo: 2, tempo_run: Some((Tempo::Slow, 2)), ..rules(0, 0) };
+        assert_eq!(best_tier(&c, &[], at(9, 0), &after_slow), vec![1, 2]);
+        // ...but after one it is fine, and the song rule counts more than the tempo rule
+        assert_eq!(best_tier(&c, &[], at(9, 0), &Rules { tempo_run: Some((Tempo::Slow, 1)), ..after_slow }), vec![0, 1, 2]);
+        let r = [recent("f", "B", at(8, 59)), recent("n", "C", at(8, 59))];
+        assert_eq!(best_tier(&c, &r, at(9, 0), &Rules { song_minutes: 30, ..after_slow }), vec![0]);
+        // the run is counted from what played and is queued
+        let setup = Setup { max_same_tempo: 2, ..Setup::default() };
+        let slow = Some(Tempo::Slow);
+        assert_eq!(setup.rules(None, &[Some(Tempo::Fast), slow, slow]).tempo_run, Some((Tempo::Slow, 2)));
+        assert_eq!(setup.rules(None, &[slow, None]).tempo_run, None);
     }
 
     #[test]
@@ -420,7 +526,7 @@ mod tests {
     #[test]
     fn grid() {
         let setup: Setup = serde_json::from_value(serde_json::json!({
-            "categories": [{"name": "Bongo", "folders": ["D:\\Music\\Bongo"]}, {"name": "Gospel", "folders": []}],
+            "categories": [{"name": "Bongo", "folders": ["D:\\Music\\Bongo"]}, {"name": "Gospel", "folders": [], "song_separation_minutes": 20}],
             "clocks": [{"name": "Day", "slots": ["Bongo", "bongo", "Gospel"]}, {"name": "Sunday", "slots": ["Gospel"]}],
             "grid": [{"days": [7], "clock": "Sunday"}, {"hours": [6, 7, 8], "clock": "day"}],
             "default_clock": "Sunday"
@@ -434,6 +540,13 @@ mod tests {
         wrong.clocks[0].slots.push("Taarab".into());
         assert!(wrong.validate().unwrap_err().contains("Taarab"));
         assert_eq!(Setup::default().keep_queued, 2);
+        // a category's own separation, or the station's
+        assert_eq!(setup.rules(setup.category("gospel"), &[]).song_minutes, 20);
+        assert_eq!(setup.rules(setup.category("Bongo"), &[]).song_minutes, 180);
+        assert_eq!(setup.rules(setup.category("Bongo"), &[]).artist_minutes, 30);
+        let mut wrong = setup.clone();
+        wrong.categories[0].artist_separation_minutes = Some(MAX_SEPARATION + 1);
+        assert!(wrong.validate().is_err());
         assert!(Setup::default().clock_at(at(1, 0)).is_none());
     }
 }

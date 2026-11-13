@@ -34,7 +34,7 @@ import help_windows  # noqa: E402
 import options  # noqa: E402
 from splash import Splash  # noqa: E402
 
-APP_VERSION = "0.15.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
+APP_VERSION = "0.16.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
 AUDIO_FILTER = "Audio and playlists (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.mp4 *.aiff *.aif *.m3u *.m3u8 *.pls);;All files (*)"
@@ -81,7 +81,7 @@ BUTTON_ICONS = {
     "Rename…": "edit", "Delete": "trash", "↑": "up", "↓": "down", "Set for the selected hours": "check",
     "Save": "save", "Add to queue": "plus", "Play next": "play-next", "Music folders…": "folder", "Rescan": "refresh",
     "New event…": "plus", "Run now": "play", "Put after": "play-next", "Close": "clear", "Remove folder": "trash",
-    "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop", "Cue points…": "sliders",
+    "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop", "Cue points…": "sliders", "Song rules…": "music",
 }
 
 
@@ -188,7 +188,7 @@ class FoldersDialog(QDialog):
 class CategoryDialog(FoldersDialog):
     """A music category: a name and its folders (inside the music folders)."""
 
-    def __init__(self, name="", folders=(), parent=None):
+    def __init__(self, name="", folders=(), parent=None, song_gap=None, artist_gap=None):
         super().__init__(list(folders), parent)
         self.setWindowTitle("Music category")
         self.name = QLineEdit(name)
@@ -197,10 +197,88 @@ class CategoryDialog(FoldersDialog):
         layout.insertWidget(0, QLabel("Name"))
         layout.insertWidget(1, self.name)
         layout.itemAt(2).widget().setText("Its songs are the library's files in these folders (they must be inside the music folders).")
+        form = QFormLayout()
+        self.song_gap = separation_box(song_gap)
+        form.addRow("Same song again after", self.song_gap)
+        self.artist_gap = separation_box(artist_gap)
+        form.addRow("Same artist again after", self.artist_gap)
+        layout.insertLayout(layout.count() - 1, form)
+
+    def category(self):
+        """The category as the engine takes it."""
+        out = {"name": self.name.text().strip(), "folders": self.folders()}
+        for key, box in (("song_separation_minutes", self.song_gap), ("artist_separation_minutes", self.artist_gap)):
+            if box.value() >= 0:
+                out[key] = box.value()
+        return out
 
     def accept(self):
         if self.name.text().strip():
             super().accept()
+
+
+def separation_box(minutes):
+    """A category's own separation: minutes, or (the lowest value) the station's."""
+    box = QSpinBox()
+    box.setRange(-1, 7 * 24 * 60)
+    box.setSuffix(" min")
+    box.setSpecialValueText("as the station")
+    box.setMinimumWidth(140)
+    box.setValue(-1 if minutes is None else int(minutes))
+    box.setToolTip("Its own rule (e.g. 20 minutes for a few jingles), or the station's")
+    return box
+
+
+ROTATIONS = [("rested", "Rested (never picked)"), ("light", "Light (about half as often)"), ("normal", "Normal"),
+             ("heavy", "Heavy (about twice as often)"), ("power", "Power (about four times as often)")]
+TEMPOS = [(None, "(none)"), ("slow", "Slow"), ("medium", "Medium"), ("fast", "Fast")]
+
+
+class SongRulesDialog(QDialog):
+    """Rotation and tempo of library songs (music scheduling)."""
+
+    def __init__(self, files, current, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Song rules")
+        self.files = files
+        layout = QVBoxLayout(self)
+        name = Path(files[0]).name if len(files) == 1 else f"{len(files)} songs"
+        title = QLabel(name)
+        title.setObjectName("title")
+        layout.addWidget(title)
+        form = QFormLayout()
+        self.rotation = QComboBox()
+        self.tempo = QComboBox()
+        many = len(files) > 1
+        if many:
+            self.rotation.addItem("(leave as they are)", "keep")
+            self.tempo.addItem("(leave as they are)", "keep")
+        for value, text in ROTATIONS:
+            self.rotation.addItem(text, value)
+        for value, text in TEMPOS:
+            self.tempo.addItem(text, value)
+        if not many:
+            self.rotation.setCurrentIndex(max(self.rotation.findData(current.get("rotation") or "normal"), 0))
+            self.tempo.setCurrentIndex(max(self.tempo.findData(current.get("tempo")), 0))
+        self.rotation.setToolTip("How often the music scheduler picks it, against the other songs of its category "
+                                 "(always within the separation rules)")
+        self.tempo.setToolTip("For the rule on the Music tab: at most so many songs of one tempo in a row")
+        form.addRow("Rotation", self.rotation)
+        form.addRow("Tempo", self.tempo)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def body(self):
+        """What to send to POST /api/songs (None: nothing changes)."""
+        body = {"files": self.files}
+        if self.rotation.currentData() != "keep":
+            body["rotation"] = self.rotation.currentData()
+        if self.tempo.currentData() != "keep":
+            body["tempo"] = self.tempo.currentData()
+        return body if len(body) > 1 else None
 
 
 class InputDialog(QDialog):
@@ -1124,13 +1202,16 @@ class StudioWindow(QMainWindow):
         self.library_info.setObjectName("muted")
         top.addWidget(self.library_info)
         layout.addLayout(top)
-        self.library_table = QTableWidget(0, 4)
-        self.library_table.setHorizontalHeaderLabels(["Artist", "Title", "Length", "File"])
+        self.library_table = QTableWidget(0, 6)
+        self.library_table.setHorizontalHeaderLabels(["Artist", "Title", "Length", "Rotation", "Tempo", "File"])
         header = self.library_table.horizontalHeader()
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.library_table.setColumnWidth(0, 220)
         self.library_table.setColumnWidth(1, 300)
         self.library_table.setColumnWidth(2, 70)
+        self.library_table.setColumnWidth(3, 80)
+        self.library_table.setColumnWidth(4, 70)
+        self.library_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.library_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.library_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.library_table.verticalHeader().hide()
@@ -1142,7 +1223,8 @@ class StudioWindow(QMainWindow):
         layout.addWidget(self.library_table)
         row = QHBoxLayout()
         for text, slot in (("Add to queue", lambda: self.queue_from_library(False)), ("Play next", lambda: self.queue_from_library(True)),
-                           ("Cue points…", self.cue_library), ("Music folders…", self.edit_folders), ("Rescan", self.rescan_library)):
+                           ("Cue points…", self.cue_library), ("Song rules…", self.song_rules), ("Music folders…", self.edit_folders),
+                           ("Rescan", self.rescan_library)):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
@@ -1290,6 +1372,15 @@ class StudioWindow(QMainWindow):
         self.timing_overrun.setToolTip("How far the music may run past the event: a hard event fades it out there, "
                                        "a soft one waits")
         form.addRow("Run past it at most", self.timing_overrun)
+        row.addLayout(form)
+        form = QFormLayout()
+        self.same_tempo = QSpinBox()
+        self.same_tempo.setMinimumWidth(110)
+        self.same_tempo.setRange(0, 10)
+        self.same_tempo.setSpecialValueText("no rule")
+        self.same_tempo.setToolTip("At most this many songs of one tempo in a row (set a song's tempo with "
+                                   "Song rules… in the Library)")
+        form.addRow("Same tempo in a row at most", self.same_tempo)
         row.addLayout(form)
         row.addStretch()
         layout.addLayout(row)
@@ -1632,11 +1723,16 @@ class StudioWindow(QMainWindow):
             artist = track.get("artist") or ""
             title = track.get("title") or (track["display"] if not artist else "")
             seconds = track.get("seconds")
-            cells = [artist, title, clock_text(seconds) if seconds else "", track["path"]]
+            rotation = track.get("rotation") or "normal"
+            cells = [artist, title, clock_text(seconds) if seconds else "", "" if rotation == "normal" else rotation.capitalize(),
+                     (track.get("tempo") or "").capitalize(), track["path"]]
             for column, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
                 if column == 0:
                     cell.setData(Qt.ItemDataRole.UserRole, track["path"])
+                    cell.setData(Qt.ItemDataRole.UserRole + 1, {"rotation": rotation, "tempo": track.get("tempo")})
+                if column in (3, 4):
+                    cell.setForeground(QColor(theme.TEXT_DIM if rotation != "rested" else theme.AMBER))
                 self.library_table.setItem(row, column, cell)
         shown = f"{library['total']} of {library['count']}" if library["total"] != library["count"] else f"{library['count']}"
         text = f"{shown} tracks" + (f"  ·  scanning… {library.get('scanned', 0)} files" if self.library_scanning else "")
@@ -1683,6 +1779,20 @@ class StudioWindow(QMainWindow):
             self.footer.setText("Select a song in the queue first")
             return
         self.cue_points(item.toolTip())
+
+    def song_rules(self):
+        rows = sorted({index.row() for index in self.library_table.selectedIndexes()})
+        files = self.selected_library_files()
+        if not files:
+            self.footer.setText("Select songs in the library first")
+            return
+        current = self.library_table.item(rows[0], 0).data(Qt.ItemDataRole.UserRole + 1) or {}
+        dialog = SongRulesDialog(files, current, self)
+        if dialog.exec() and dialog.body():
+            def done(answer, error):
+                self.footer.setText(f"⚠ {error}" if error else f"Song rules set for {len(files)} song(s)")
+                self.refresh_library()
+            self.api.call("POST", "/songs", dialog.body(), done)
 
     def cue_library(self):
         files = self.selected_library_files()
@@ -1857,6 +1967,7 @@ class StudioWindow(QMainWindow):
         self.music = music
         self.music_on.setChecked(music.get("enabled", False))
         self.song_gap.setValue(music.get("song_separation_minutes", 180))
+        self.same_tempo.setValue(music.get("max_same_tempo", 0))
         self.artist_gap.setValue(music.get("artist_separation_minutes", 30))
         self.keep_queued.setValue(music.get("keep_queued", 2))
         timing = music.get("timing") or {}
@@ -1876,6 +1987,10 @@ class StudioWindow(QMainWindow):
         for c in music.get("categories", []):
             count = c.get("tracks")
             text = f"{c['name']}   ·  {count if count is not None else '?'} songs"
+            own = [f"{label} {c[key]} min" for key, label in (("song_separation_minutes", "song"), ("artist_separation_minutes", "artist"))
+                   if c.get(key) is not None]
+            if own:
+                text += "  ·  own rule: " + ", ".join(own)
             item = QListWidgetItem(text + ("   ⚠ empty" if count == 0 else ""))
             item.setToolTip("\n".join(c.get("folders", [])))
             self.category_list.addItem(item)
@@ -1923,7 +2038,7 @@ class StudioWindow(QMainWindow):
     def add_category(self):
         dialog = CategoryDialog(parent=self)
         if dialog.exec():
-            self.music.setdefault("categories", []).append({"name": dialog.name.text().strip(), "folders": dialog.folders()})
+            self.music.setdefault("categories", []).append(dialog.category())
             self.redraw_music()
 
     def edit_category(self):
@@ -1932,12 +2047,12 @@ class StudioWindow(QMainWindow):
         if not 0 <= row < len(categories):
             return
         old = categories[row]
-        dialog = CategoryDialog(old["name"], old.get("folders", []), self)
+        dialog = CategoryDialog(old["name"], old.get("folders", []), self, old.get("song_separation_minutes"), old.get("artist_separation_minutes"))
         if dialog.exec():
             new = dialog.name.text().strip()
             for clock in self.music.get("clocks", []):
                 clock["slots"] = [new if s == old["name"] else s for s in clock["slots"]]
-            categories[row] = {"name": new, "folders": dialog.folders()}
+            categories[row] = dialog.category()
             self.redraw_music()
 
     def remove_category(self):
@@ -2010,13 +2125,15 @@ class StudioWindow(QMainWindow):
         self.default_name = default
         body = {
             "enabled": self.music_on.isChecked(),
-            "categories": [{"name": c["name"], "folders": c.get("folders", [])} for c in self.music.get("categories", [])],
+            "categories": [{k: c[k] for k in ("name", "folders", "song_separation_minutes", "artist_separation_minutes") if c.get(k) is not None}
+                           for c in self.music.get("categories", [])],
             "clocks": self.music.get("clocks", []),
             "grid": grid_rules({k: v for k, v in self.cells.items() if v}, default),
             "default_clock": default,
             "song_separation_minutes": self.song_gap.value(),
             "artist_separation_minutes": self.artist_gap.value(),
             "keep_queued": self.keep_queued.value(),
+            "max_same_tempo": self.same_tempo.value(),
             "timing": {"to_events": self.time_events.isChecked(), "to_hour": self.time_hour.isChecked(),
                        "filler": None if self.timing_filler.currentIndex() <= 0 else self.timing_filler.currentText(),
                        "max_overrun_seconds": self.timing_overrun.value()},

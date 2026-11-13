@@ -145,6 +145,9 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
                 for track in tracks {
                     let path = track["path"].as_str().unwrap_or_default().to_string();
                     track["loudness"] = engine.loudness.to_json(&path, target, limit);
+                    let song = engine.songs.get(&path);
+                    track["rotation"] = json!(song.rotation);
+                    track["tempo"] = json!(song.tempo);
                 }
             }
             answer["loudness_pending"] = json!(engine.loudness.pending());
@@ -180,6 +183,11 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             engine.cue_points(&file)
         }
         (Method::Post, ["api", "cues"]) => engine.set_cue_points(&parse::<Value>(body)?),
+        (Method::Get, ["api", "songs"]) => {
+            let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
+            Ok(engine.song_rules(&file))
+        }
+        (Method::Post, ["api", "songs"]) => engine.set_song_rules(&parse::<Value>(body)?),
         (Method::Get, ["api", "library", "folders"]) => Ok(engine.library_folders()),
         (Method::Post, ["api", "library", "folders"]) => engine.set_library_folders(parse::<Folders>(body)?.folders),
         _ => Err((404, format!("no {} {}", method, path))),

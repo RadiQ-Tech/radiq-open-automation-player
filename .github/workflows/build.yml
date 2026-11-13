@@ -90,6 +90,9 @@ jobs:
       - name: Program limiter
         if: success() || failure()
         run: python tools/program_limiter_test.py
+      - name: Song rules
+        if: success() || failure()
+        run: python tools/song_rules_test.py
 
       - name: The window opens
         if: success() || failure()

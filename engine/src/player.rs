@@ -255,6 +255,8 @@ pub struct Engine {
     wall: Mutex<WallRate>,
     /// Cue points set by hand.
     pub cues: crate::cues::Cues,
+    /// Rotation and tempo set by hand, for music scheduling.
+    pub songs: crate::songs::Songs,
     /// Lengths of files outside the library (read once), in seconds.
     lengths: Mutex<HashMap<String, f64>>,
     state: Mutex<State>,
@@ -325,6 +327,7 @@ impl Engine {
             .unwrap_or(false);
         let library = Library::load(&data_dir);
         let cues = crate::cues::Cues::load(&data_dir);
+        let songs = crate::songs::Songs::load(&data_dir);
         let log_dir = data_dir.clone();
         let loudness = Loudness::start(&data_dir, move |message| log_line(&log_dir, message));
         let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -350,6 +353,7 @@ impl Engine {
             config: Mutex::new(config),
             wall: Mutex::new(WallRate::new()),
             cues,
+            songs,
             lengths: Mutex::new(HashMap::new()),
             state: Mutex::new(State {
                 play: PlayState::Stopped,
@@ -904,8 +908,15 @@ impl Engine {
         let events = self.upcoming_events(st, now, now + Duration::hours(3));
         // when the next song added would start: after what's on air and what's queued
         let (_, mut at) = self.timeline(st, now, &events);
-        // what played and what's waiting, for the separation rules
-        let longest = setup.song_separation_minutes.max(setup.artist_separation_minutes) as i64;
+        // what played and what's waiting, for the separation rules (the longest of any category)
+        let longest = setup
+            .categories
+            .iter()
+            .flat_map(|c| [c.song_separation_minutes, c.artist_separation_minutes])
+            .flatten()
+            .chain([setup.song_separation_minutes, setup.artist_separation_minutes])
+            .max()
+            .unwrap_or(0) as i64;
         let since = at - Duration::minutes(longest);
         let artist_of = |file: &str| self.library.track(file).and_then(|t| t.artist);
         let mut recent: Vec<Recent> = st
@@ -924,6 +935,22 @@ impl Engine {
         for (key, _) in &st.removed {
             recent.push(Recent { key: key.clone(), artist: None, at: now });
         }
+        // the tempo of the music that played and is waiting, in order (not RadiQ's events, not the
+        // jingle buttons), for the tempo rule
+        let mut tempos: Vec<Option<crate::songs::Tempo>> = st
+            .played
+            .iter()
+            .rev()
+            .filter(|p| p.event_id.is_none() && !p.category.as_deref().is_some_and(|c| c.starts_with("Jingle button")))
+            .take(12)
+            .map(|p| p.file.clone())
+            .collect::<Vec<String>>()
+            .into_iter()
+            .rev()
+            .chain(st.active.iter().filter(|a| !a.outgoing && a.item.event_id.is_none() && a.deck.started_at().is_none()).map(|a| a.item.file.clone()))
+            .chain(st.queue.iter().filter(|q| q.event_id.is_none()).map(|q| q.file.clone()))
+            .map(|file| self.songs.get(&file).tempo)
+            .collect();
         let fillers: Vec<library::Track> = setup
             .timing
             .filler
@@ -950,11 +977,12 @@ impl Engine {
             for (k, category) in slots.iter().enumerate() {
                 let Some(category) = category else { continue };
                 let tracks = self.library.tracks_under(&category.folders);
-                let Some(normal) = self.choose(&tracks, &recent, at, &setup) else { continue };
+                let rules = setup.rules(Some(category), &tempos);
+                let Some(normal) = self.choose(&tracks, &recent, at, &rules) else { continue };
                 // near a target: the song (or filler) that gets there on time
                 let fitted = target.and_then(|target| {
                     let next = slots.iter().skip(k + 1).chain(slots.iter().take(k + 1)).flatten().map(|c| self.library.tracks_under(&c.folders)).find(|t| !t.is_empty()).unwrap_or_default();
-                    self.fit_to(target, at, &tracks, &normal, &next, &fillers, &recent, &setup)
+                    self.fit_to(target, at, &tracks, &normal, &next, &fillers, &recent, &rules, &setup)
                 });
                 match fitted {
                     Some(Err(filler)) => chosen = Some((filler, setup.timing.filler.clone())),
@@ -972,12 +1000,13 @@ impl Engine {
             if chosen.is_none() {
                 // no clock, or its categories are empty: any song, so there is no dead air
                 let tracks = self.library.tracks_under(&[]);
-                chosen = self.choose(&tracks, &recent, at, &setup).map(|t| (t, None));
+                chosen = self.choose(&tracks, &recent, at, &setup.rules(None, &tempos)).map(|t| (t, None));
             }
             let Some((track, category)) = chosen else {
                 return; // the library is empty
             };
             recent.push(Recent { key: library::key(&track.path), artist: track.artist.clone(), at });
+            tempos.push(self.songs.get(&track.path).tempo);
             at = through_events(at, self.air_seconds(&track.path), &events);
             let mut item = self.item(st, &track.path, None);
             item.category = category;
@@ -1072,6 +1101,7 @@ impl Engine {
         next: &[library::Track],
         fillers: &[library::Track],
         recent: &[Recent],
+        rules: &music::Rules,
         setup: &Setup,
     ) -> Option<Result<library::Track, library::Track>> {
         let left = seconds_between(at, target);
@@ -1082,8 +1112,8 @@ impl Engine {
         // this slot's songs that keep the most rules (the usual pick among them), the next slot's,
         // and the fillers (not one that is already waiting)
         let keys: Vec<String> = tracks.iter().map(|t| library::key(&t.path)).collect();
-        let candidates: Vec<Candidate> = tracks.iter().zip(&keys).map(|(t, k)| Candidate { key: k, artist: t.artist.as_deref() }).collect();
-        let mut songs: Vec<&library::Track> = music::best_tier(&candidates, recent, at, setup.song_separation_minutes, setup.artist_separation_minutes)
+        let candidates = self.candidates(tracks, &keys);
+        let mut songs: Vec<&library::Track> = music::best_tier(&candidates, recent, at, rules)
             .into_iter()
             .map(|i| &tracks[i])
             .filter(|t| t.path != normal.path)
@@ -1093,7 +1123,7 @@ impl Engine {
         let song_air: Vec<f64> = songs.iter().map(|t| self.air_seconds(&t.path)).collect();
         let next_air: Vec<f64> = next.iter().take(FIT_CANDIDATES).map(|t| self.air_seconds(&t.path)).collect();
         let last = recent.last().map(|r| r.key.clone());
-        let fillers: Vec<&library::Track> = fillers.iter().filter(|f| Some(library::key(&f.path)) != last).take(40).collect();
+        let fillers: Vec<&library::Track> = fillers.iter().filter(|f| Some(library::key(&f.path)) != last && self.songs.get(&f.path).rotation.weight() > 0.0).take(40).collect();
         let filler_air: Vec<f64> = fillers.iter().map(|t| self.air_seconds(&t.path)).collect();
         match music::fit(left, &song_air, &next_air, &filler_air, Some(0), setup.timing.max_overrun_seconds) {
             music::Fit::Normal => None,
@@ -1163,10 +1193,22 @@ impl Engine {
         out
     }
 
-    fn choose(&self, tracks: &[library::Track], recent: &[Recent], at: NaiveDateTime, setup: &Setup) -> Option<library::Track> {
+    fn choose(&self, tracks: &[library::Track], recent: &[Recent], at: NaiveDateTime, rules: &music::Rules) -> Option<library::Track> {
         let keys: Vec<String> = tracks.iter().map(|t| library::key(&t.path)).collect();
-        let candidates: Vec<Candidate> = tracks.iter().zip(&keys).map(|(t, k)| Candidate { key: k, artist: t.artist.as_deref() }).collect();
-        music::pick(&candidates, recent, at, setup.song_separation_minutes, setup.artist_separation_minutes, music::seed()).map(|i| tracks[i].clone())
+        let candidates = self.candidates(tracks, &keys);
+        music::pick(&candidates, recent, at, rules, music::seed()).map(|i| tracks[i].clone())
+    }
+
+    /// `tracks` as the music rules see them (`keys` their library keys): artist, rotation, tempo.
+    fn candidates<'a>(&self, tracks: &'a [library::Track], keys: &'a [String]) -> Vec<Candidate<'a>> {
+        tracks
+            .iter()
+            .zip(keys)
+            .map(|(t, k)| {
+                let song = self.songs.get(&t.path);
+                Candidate { key: k, artist: t.artist.as_deref(), weight: song.rotation.weight(), tempo: song.tempo }
+            })
+            .collect()
     }
 
     /// Opens the first playable item of the queue to start at `at`. False when the queue ran out.
@@ -2085,6 +2127,35 @@ impl Engine {
 
     /// A file's cue points: those set by hand, the mix point it would play with (also the automatic
     /// one), its length (when known) and where its fade-out begins.
+    /// A file's rotation and tempo (music scheduling).
+    pub fn song_rules(&self, file: &str) -> Value {
+        let song = self.songs.get(file);
+        json!({"file": file, "rotation": song.rotation, "tempo": song.tempo})
+    }
+
+    /// Sets `files`' `rotation` and/or `tempo` (null clears it); what isn't given stays.
+    pub fn set_song_rules(&self, body: &Value) -> ApiResult {
+        let files: Vec<String> = body["files"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(String::from)).collect()).unwrap_or_default();
+        if files.is_empty() {
+            return Err(bad("files is a list of files"));
+        }
+        let rotation = match body.get("rotation") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(serde_json::from_value::<crate::songs::Rotation>(v.clone()).map_err(|_| bad("rotation is rested, light, normal, heavy or power"))?),
+        };
+        let tempo = match body.get("tempo") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(v) => Some(Some(serde_json::from_value::<crate::songs::Tempo>(v.clone()).map_err(|_| bad("tempo is slow, medium, fast or null"))?)),
+        };
+        if rotation.is_none() && tempo.is_none() {
+            return Err(bad("nothing to change: give rotation and/or tempo"));
+        }
+        self.songs.set(&files, rotation, tempo);
+        self.log(&format!("song rules set for {} file(s)", files.len()));
+        Ok(json!({"updated": files.len()}))
+    }
+
     pub fn cue_points(&self, file: &str) -> ApiResult {
         if file.trim().is_empty() {
             return Err(bad("file is missing"));
