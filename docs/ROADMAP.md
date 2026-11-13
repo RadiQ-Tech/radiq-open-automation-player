@@ -105,7 +105,7 @@ air, or with headphones, before a station uses it.
   music dips under it (talk-over). Gain, dip, an input meter; the input chosen in Mic/line….
 - Captured on its own thread, resampled in the callback, a short ring to the mixer; tried again when
   it fails. A built-in test tone for tests.
-- Not done: several inputs, processing (compressor, noise gate), measured mic latency.
+- Not done then: several inputs, processing (compressor, noise gate: done after 0.16.0), measured mic latency.
 
 ## Voice tracking (0.9.0, 2026-11-11)
 
@@ -248,6 +248,18 @@ air, or with headphones, before a station uses it.
   connected, 128 and 64 kbps both in real time, the title sent to a server added later, one lost and
   the other going on).
 - Not done: AAC/Ogg, Shoutcast v2 stream IDs, a separate program per server.
+
+## Mic processing (after 0.16.0, not released yet)
+
+- Settings › Mic / line input… has a *Noise gate* (a threshold, or off) and a *Compressor* (Off,
+  Light, Medium, Strong). They run in the input's own thread after the gain (`micfx.rs`), so the mixer
+  is untouched; voice-track recordings get them too. The status bar's mic tooltip shows the
+  compressor working and the gate closed.
+- Tests: `cargo test` (the gate turns room noise down 30 dB and lets a voice through at once; each
+  compressor's level under and over its threshold) and `tools/input_test.py` (20 checks; new: wrong
+  values refused, "strong" took the -20 dBFS test tone to -14.0 dBFS turning down 4.4 dB, the gate
+  took it to -50 dBFS under its threshold and let it through over it).
+- Not done: an equalizer (bass cut for the mic), a de-esser, several inputs.
 
 ## Next
 

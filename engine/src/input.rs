@@ -3,8 +3,9 @@
 //!
 //! A thread holds the input stream. Its callback converts what it captures to stereo at the engine's
 //! rate (linear interpolation: enough for a voice) and pushes it into a ring that the mixer reads
-//! (`audio::Live`); nothing in the callback allocates or locks. "test-tone" is a built-in input
-//! (a 1 kHz tone at -20 dBFS) for tests on PCs without a mic.
+//! (`audio::Live`); nothing in the callback allocates or locks. On the way it goes through the mic
+//! processing (`micfx`: a noise gate and a compressor). "test-tone" is a built-in input (a 1 kHz
+//! tone at -20 dBFS) for tests on PCs without a mic.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
@@ -29,6 +30,14 @@ pub struct LiveShared {
     pub lost: AtomicBool,
     /// A voice track is being recorded: the input is also pushed into the recording ring.
     pub recording: AtomicBool,
+    /// The noise gate's threshold (linear, f32 bits; 0 = no gate) and the compressor (an index in
+    /// `micfx::COMPRESSORS`; 0 = off).
+    pub gate: AtomicU32,
+    pub compressor: AtomicU32,
+    /// What the processing is doing: the compressor's most recent reduction (dB, f32 bits) and
+    /// whether the gate is open.
+    pub reduction: AtomicU32,
+    pub gate_open: AtomicBool,
 }
 
 impl LiveShared {
@@ -40,6 +49,10 @@ impl LiveShared {
             level: AtomicU32::new(0),
             lost: AtomicBool::new(false),
             recording: AtomicBool::new(false),
+            gate: AtomicU32::new(0),
+            compressor: AtomicU32::new(0),
+            reduction: AtomicU32::new(0),
+            gate_open: AtomicBool::new(true),
         };
         shared.set(gain_db, duck_db);
         Arc::new(shared)
@@ -48,6 +61,34 @@ impl LiveShared {
     pub fn set(&self, gain_db: f64, duck_db: f64) {
         self.gain.store(db(gain_db).to_bits(), Ordering::Relaxed);
         self.duck.store(db(duck_db).to_bits(), Ordering::Relaxed);
+    }
+
+    /// The mic processing: the gate's threshold (dBFS after the gain; None = no gate) and the
+    /// compressor's name ("off", "light", "medium", "strong").
+    pub fn set_processing(&self, gate_db: Option<f64>, compressor: &str) {
+        self.gate.store(gate_db.map(db).unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+        let index = crate::micfx::COMPRESSORS.iter().position(|c| *c == compressor).unwrap_or(0);
+        self.compressor.store(index as u32, Ordering::Relaxed);
+    }
+
+    /// The processing settings and the gain (linear), read once per block of input.
+    fn processing(&self) -> (crate::micfx::Settings, f32) {
+        let gate = f32::from_bits(self.gate.load(Ordering::Relaxed));
+        let name = crate::micfx::COMPRESSORS.get(self.compressor.load(Ordering::Relaxed) as usize).copied().unwrap_or("off");
+        let settings = crate::micfx::Settings { gate: (gate > 0.0).then_some(gate), compressor: crate::micfx::compressor(name) };
+        (settings, f32::from_bits(self.gain.load(Ordering::Relaxed)))
+    }
+
+    /// Publishes what the processor did in the last block.
+    fn processed(&self, fx: &mut crate::micfx::Processor) {
+        self.reduction.store(fx.reduction_db.to_bits(), Ordering::Relaxed);
+        fx.reduction_db = 0.0;
+        self.gate_open.store(fx.gate_open(), Ordering::Relaxed);
+    }
+
+    /// How far the compressor is turning the voice down (dB, 0 or below).
+    pub fn reduction_db(&self) -> f64 {
+        -((f32::from_bits(self.reduction.load(Ordering::Relaxed)) as f64 * 10.0).round() / 10.0) + 0.0
     }
 
     pub fn level_db(&self) -> f64 {
@@ -169,20 +210,22 @@ struct Converter {
     last: (f32, f32),
     held: f32,
     fall: f32,
+    /// The mic processing (at the engine's rate).
+    fx: crate::micfx::Processor,
 }
 
 impl Converter {
     fn new(in_rate: u32, out_rate: u32) -> Self {
-        Converter { step: in_rate as f64 / out_rate as f64, phase: 0.0, last: (0.0, 0.0), held: 0.0, fall: 0.1f32.powf(1.0 / in_rate as f32) }
+        Converter { step: in_rate as f64 / out_rate as f64, phase: 0.0, last: (0.0, 0.0), held: 0.0, fall: 0.1f32.powf(1.0 / in_rate as f32), fx: crate::micfx::Processor::new(out_rate) }
     }
 
-    /// One captured frame in; pushes the output frames that fall before it (into the recording
-    /// ring too when `recording`).
-    fn push(&mut self, l: f32, r: f32, rings: &mut Rings, recording: bool) {
+    /// One captured frame in; pushes the output frames that fall before it, processed (into the
+    /// recording ring too when `recording`).
+    fn push(&mut self, l: f32, r: f32, rings: &mut Rings, recording: bool, fx: &(crate::micfx::Settings, f32)) {
         while self.phase < 1.0 {
             let t = self.phase as f32;
             let (a, b) = self.last;
-            let (x, y) = (a + (l - a) * t, b + (r - b) * t);
+            let (x, y) = self.fx.process(a + (l - a) * t, b + (r - b) * t, fx.1, &fx.0);
             if rings.live.slots() >= CHANNELS {
                 let _ = rings.live.push(x);
                 let _ = rings.live.push(y);
@@ -212,12 +255,14 @@ where
             config.clone(),
             move |data: &[T], _: &cpal::InputCallbackInfo| {
                 let recording = level.recording.load(Ordering::Relaxed);
+                let fx = level.processing();
                 for frame in data.chunks_exact(channels.max(1)) {
                     let l = frame[0].to_sample::<f32>();
                     let r = if channels > 1 { frame[1].to_sample::<f32>() } else { l };
-                    converter.push(l, r, &mut producer, recording);
+                    converter.push(l, r, &mut producer, recording, &fx);
                 }
                 level.level.store(converter.held.to_bits(), Ordering::Relaxed);
+                level.processed(&mut converter.fx);
             },
             move |err: cpal::Error| {
                 use cpal::ErrorKind::*;
@@ -237,14 +282,17 @@ fn test_tone(rate: u32, mut producer: Rings, shared: Arc<LiveShared>, ready: mps
     let amplitude = 0.1f32;
     let begun = std::time::Instant::now();
     let mut sent: u64 = 0;
+    let mut processor = crate::micfx::Processor::new(rate);
     loop {
         match stop.recv_timeout(Duration::from_millis(10)) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             _ => return,
         }
         let due = (begun.elapsed().as_secs_f64() * rate as f64) as u64;
+        let fx = shared.processing();
         while sent < due {
-            let v = amplitude * (2.0 * std::f32::consts::PI * 1000.0 * (sent % rate as u64) as f32 / rate as f32).sin();
+            let raw = amplitude * (2.0 * std::f32::consts::PI * 1000.0 * (sent % rate as u64) as f32 / rate as f32).sin();
+            let (v, _) = processor.process(raw, raw, fx.1, &fx.0);
             if producer.live.slots() >= CHANNELS {
                 let _ = producer.live.push(v);
                 let _ = producer.live.push(v);
@@ -256,5 +304,6 @@ fn test_tone(rate: u32, mut producer: Rings, shared: Arc<LiveShared>, ready: mps
             sent += 1;
         }
         shared.level.store(amplitude.to_bits(), Ordering::Relaxed);
+        shared.processed(&mut processor);
     }
 }

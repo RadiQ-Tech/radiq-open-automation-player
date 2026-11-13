@@ -87,6 +87,17 @@ pub struct InputConfig {
     /// How far the music dips while the mic is open, in dB (0 = not at all).
     #[serde(default = "default_mic_duck")]
     pub duck_db: f64,
+    /// The noise gate's threshold (dBFS after the gain): quieter than this, the room is turned down
+    /// 30 dB. None = no gate.
+    #[serde(default)]
+    pub gate_db: Option<f64>,
+    /// The compressor: "off", "light", "medium" or "strong".
+    #[serde(default = "default_compressor")]
+    pub compressor: String,
+}
+
+fn default_compressor() -> String {
+    "off".into()
 }
 
 fn default_mic_duck() -> f64 {
@@ -106,6 +117,12 @@ impl InputConfig {
         }
         if !(-60.0..=0.0).contains(&self.duck_db) {
             return Err("duck_db is -60 to 0".into());
+        }
+        if self.gate_db.is_some_and(|g| !(-80.0..=-10.0).contains(&g)) {
+            return Err("gate_db is -80 to -10 (or null: no gate)".into());
+        }
+        if !crate::micfx::COMPRESSORS.contains(&self.compressor.as_str()) {
+            return Err("compressor is off, light, medium or strong".into());
         }
         Ok(())
     }

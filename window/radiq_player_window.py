@@ -313,6 +313,22 @@ class InputDialog(QDialog):
         self.duck.setMinimumWidth(100)
         self.duck.setValue(int(round(-info.get("duck_db", -12))))
         form.addRow("Music dips by (mic open)", self.duck)
+        self.gate = QSpinBox()
+        self.gate.setRange(-81, -10)
+        self.gate.setSuffix(" dBFS")
+        self.gate.setSpecialValueText("off")
+        self.gate.setMinimumWidth(100)
+        self.gate.setValue(-81 if info.get("gate_db") is None else int(round(info["gate_db"])))
+        self.gate.setToolTip("Quieter than this (after the gain), the room is turned down 30 dB between words. "
+                             "Set it just above the room's noise; -45 dBFS suits most studios.")
+        form.addRow("Noise gate", self.gate)
+        self.compressor = QComboBox()
+        for value, text in (("off", "Off"), ("light", "Light (2:1 from -18 dBFS)"), ("medium", "Medium (3:1 from -22 dBFS)"),
+                            ("strong", "Strong (5:1 from -26 dBFS)")):
+            self.compressor.addItem(text, value)
+        self.compressor.setCurrentIndex(max(0, self.compressor.findData(info.get("compressor", "off"))))
+        self.compressor.setToolTip("Evens the voice out: loud words are turned down and the voice as a whole a little up")
+        form.addRow("Compressor", self.compressor)
         error = (info.get("state") or {}).get("error")
         if error:
             note = QLabel(f"⚠ {error}")
@@ -324,7 +340,8 @@ class InputDialog(QDialog):
         form.addRow(buttons)
 
     def config(self):
-        return {"device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value()}
+        return {"device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value(),
+                "gate_db": None if self.gate.value() < -80 else self.gate.value(), "compressor": self.compressor.currentData()}
 
 
 class VoiceTrackDialog(QDialog):
@@ -1756,7 +1773,12 @@ class StudioWindow(QMainWindow):
         else:
             self.mic_label.setText("Mic closed" if mic.get("input") else "No mic")
             self.mic_label.setStyleSheet("")
-        self.mic_label.setToolTip(mic.get("input") or mic.get("error") or "Settings → Mic / line input…")
+        tip = mic.get("input") or mic.get("error") or "Settings → Mic / line input…"
+        if mic.get("open") and mic.get("compressor_db"):
+            tip += f"\ncompressor {mic['compressor_db']:.1f} dB"
+        if mic.get("open") and mic.get("gate_open") is False:
+            tip += "\nnoise gate closed"
+        self.mic_label.setToolTip(tip)
         playing = status.get("carts_playing") or []
         if playing or self.carts_playing:
             self.load_carts()
