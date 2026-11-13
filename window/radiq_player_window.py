@@ -25,13 +25,14 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorD
                              QDateEdit, QFrame, QGridLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
-                             QPushButton, QSlider, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit,
+                             QPushButton, QSlider, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
                              QVBoxLayout, QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import theme  # noqa: E402
 import help_windows  # noqa: E402
 import options  # noqa: E402
+import updates  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.16.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -2286,6 +2287,9 @@ class StudioWindow(QMainWindow):
         self.setCentralWidget(root)
         self.build_status_bar()
         self.show_start_with_windows()
+        self.updates = updates.UpdateCheck(APP_VERSION, self)
+        self.update_found = None
+        QTimer.singleShot(15000, self.daily_update_check)
         self.tabs.currentChanged.connect(lambda _: self.library_tab_shown())
         self.tabs.currentChanged.connect(lambda index: index == 2 and self.load_music())
         for n in range(1, 13):
@@ -2400,6 +2404,8 @@ class StudioWindow(QMainWindow):
                                    "The engine's log, to send to RadiQ support"))
         menu.addSeparator()
         menu.addAction(self.action("Release notes", "file", lambda: self.show_help("notes")))
+        menu.addAction(self.action("Check for updates…", "download", self.check_updates_now, None,
+                                   "Whether a new version of RadiQ Player is out"))
 
         tools = QToolBar("Tools")
         tools.setMovable(False)
@@ -2433,9 +2439,93 @@ class StudioWindow(QMainWindow):
         self.stream_label = QLabel("")
         self.mic_label = QLabel("")
         self.version_label = QLabel(f"Window {APP_VERSION}")
+        self.update_button = QPushButton("")
+        self.update_button.setFlat(True)
+        self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_button.setStyleSheet(f"color: {theme.CYAN}; padding: 0 4px; border: none;")
+        self.update_button.clicked.connect(lambda: self.show_update(self.update_found))
+        self.update_button.hide()
         for widget in (self.stream_label, divider(), self.mic_label, divider(), self.output_label, divider(),
-                       self.engine_label, divider(), self.version_label):
+                       self.engine_label, divider(), self.version_label, self.update_button):
             bar.addPermanentWidget(widget)
+
+    # --- updates ---
+
+    def daily_update_check(self):
+        """Once a day, quietly: a new version is shown at the bottom right, nothing pops up."""
+        settings = self.window_settings
+        today = datetime.now().strftime("%Y-%m-%d")
+        if not settings.get("check_updates") or settings.get("last_update_check") == today:
+            return
+
+        def done(info, error):
+            if error:
+                return  # tried again at the next start
+            self.save_window_settings({**self.window_settings, "last_update_check": today})
+            if updates.newer(info["version"], APP_VERSION) and info["version"] != self.window_settings.get("skipped_version"):
+                self.found_update(info)
+
+        self.updates.check(self.window_settings.get("update_address") or updates.DEFAULT_ADDRESS, done)
+
+    def found_update(self, info):
+        self.update_found = info
+        self.update_button.setText(f"⬆ {info['version']} is out")
+        self.update_button.setToolTip("A new version of RadiQ Player: click to see what's new")
+        self.update_button.show()
+
+    def check_updates_now(self):
+        self.footer.setText("Checking for a new version…")
+        address = self.window_settings.get("update_address") or updates.DEFAULT_ADDRESS
+
+        def done(info, error):
+            self.footer.setText("")
+            if error:
+                QMessageBox.warning(self, "Check for updates", f"The new version couldn't be checked:\n{error}\n\n({address})")
+                return
+            self.save_window_settings({**self.window_settings, "last_update_check": datetime.now().strftime("%Y-%m-%d")})
+            if updates.newer(info["version"], APP_VERSION):
+                self.found_update(info)
+                self.show_update(info)
+            else:
+                QMessageBox.information(self, "Check for updates", f"RadiQ Player {APP_VERSION} is the latest version.")
+
+        self.updates.check(address, done)
+
+    def show_update(self, info):
+        if not info:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("A new version")
+        dialog.resize(560, 420)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel(f"RadiQ Player {info['version']} is out (this is {APP_VERSION}).")
+        heading.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        layout.addWidget(heading)
+        notes = QTextBrowser()
+        notes.setOpenExternalLinks(True)
+        notes.setStyleSheet(f"QTextBrowser {{ background: {theme.BAR}; color: {theme.TEXT}; border: 1px solid {theme.LINE};"
+                            " border-radius: 6px; padding: 8px; }")
+        notes.setMarkdown(info["notes"] or "No notes came with it.")
+        layout.addWidget(notes, 1)
+        hint = QLabel("Download it, close the window and the engine (File › Shut down the engine), and put the new "
+                      "files in place of the old ones; the settings and the music stay. Best done when nothing is on air.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        buttons = QDialogButtonBox()
+        download = buttons.addButton("Download", QDialogButtonBox.ButtonRole.AcceptRole)
+        skip = buttons.addButton("Skip this version", QDialogButtonBox.ButtonRole.DestructiveRole)
+        buttons.addButton("Later", QDialogButtonBox.ButtonRole.RejectRole)
+        layout.addWidget(buttons)
+        download.clicked.connect(lambda: (QDesktopServices.openUrl(QUrl(info["download"])), dialog.accept()))
+
+        def skip_it():
+            self.save_window_settings({**self.window_settings, "skipped_version": info["version"]})
+            self.update_button.hide()
+            dialog.accept()
+        skip.clicked.connect(skip_it)
+        buttons.rejected.connect(dialog.reject)
+        dialog.exec()
 
     def open_data_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(engine_data_dir())))

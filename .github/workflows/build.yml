@@ -97,6 +97,14 @@ jobs:
       - name: Voice tracking ahead
         if: success() || failure()
         run: python tools/plan_test.py
+      - name: Alerts (e-mail, SMS, listening to the stream)
+        if: success() || failure()
+        run: python tools/alerts_test.py
+      - name: Check for updates
+        if: success() || failure()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/update_test.py
 
       - name: User Guide (English, Kiswahili)
         if: success() || failure()

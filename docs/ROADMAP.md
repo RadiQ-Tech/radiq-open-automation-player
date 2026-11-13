@@ -461,6 +461,19 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (the e-mail and SMS checks), `tools/alerts_test.py` (19 checks, a fake SMTP
   server, a fake SMS gateway and a relay the engine streams through and listens back to).
 
+## Check for updates (after 0.16.0, not released yet)
+
+- Help › **Check for updates…**, and once a day by itself (quietly: "⬆ 0.17.0 is out" at the bottom
+  right, no pop-up on an on-air PC). The window shows the notes; **Download** opens the release in
+  the browser, **Skip this version**, **Later**. Nothing is downloaded or installed by itself.
+- Options › General › Updates: on/off and the address: GitHub's latest release
+  (`api.github.com/repos/OWNER/REPO/releases/latest`, this system's zip from its files) or a JSON file
+  of our own (`{"version", "url", "notes"}`). The default is this repository, which is private:
+  GitHub answers 404 without a sign-in, so it works once the repository (or a releases-only one) is
+  public, or with an address of our own (e.g. on the RadiQ website).
+- `window/updates.py`; test `tools/update_test.py` (12 checks: versions, both formats, a local server
+  with 404, not JSON and nothing listening; the daily check, once a day, a skipped version).
+
 ## Next
 
 1. **Install the link in RadiQ Desktop** once the player is finished (see integration/radiq_desktop/README.md).
