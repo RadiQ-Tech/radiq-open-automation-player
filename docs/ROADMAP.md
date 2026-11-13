@@ -236,7 +236,7 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (rotation, rested, tempo runs, a category's own separation, songs.json) and
   `tools/song_rules_test.py` (10 checks: over 45 plays the rested song never played, the power song 11
   times against 4 for each other slow song, slow and fast always took turns).
-- Not done then: mood or energy rules, a rule against slow going straight to fast (done after 0.16.0),
+- Not done then: mood or energy rules (moods done after 0.16.0; tempo is the energy), a rule against slow going straight to fast (done after 0.16.0),
   importing rotation and tempo from other players.
 
 ## Streaming to several servers (after 0.16.0, not released yet)
@@ -381,6 +381,20 @@ air, or with headphones, before a station uses it.
 - Not done: AAC (the free encoders may not be shipped in a program like this one: the patents and
   licences of FDK AAC; a station needing AAC can relay the stream through its server), a separate
   program per server (it needs a second player: a web stream with other ads, for example).
+
+## Mood rules (after 0.16.0, not released yet)
+
+- Each song can have a **mood**, a word of the station's own (Library › Song rules…: pick one already used
+  or type a new one; the Library shows a Mood column).
+- Music tab: **Same mood in a row at most** (like the tempo rule), and each hour clock's **Moods** it
+  prefers (e.g. a Night clock with Love): in its hours songs of those moods come first, others only when
+  none is left. The tempo and mood rules have their own row.
+- The rules give way in this order: the mood run, tempo, the hour's moods, artist, song. Tempo serves as
+  the energy level (slow, medium, fast), so there is no separate energy rule.
+- API: `mood` in `/api/songs` and the library, `GET /api/moods`, `max_same_mood`, a clock's `moods`.
+- Tests: `cargo test` (mood runs, an hour's moods with the song rule above them), `tools/song_rules_test.py`
+  (18 checks; new: a long mood refused, saved trimmed and shown, a clock's moods saved and listed, only
+  love songs in a love hour, love and party taking turns at 1 in a row, max_same_mood 11 refused).
 
 ## Next
 

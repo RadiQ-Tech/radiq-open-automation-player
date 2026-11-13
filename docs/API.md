@@ -56,8 +56,9 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/music` | the music setup | saves it in music.json (400 if a clock names an unknown category, etc.) |
 | `POST /api/music/enabled` | `{"value": true}` | turns the automatic queue on or off |
 | `GET /api/cues?file=D:\a.mp3` | | `{file, cue_in, mix, cue_out, gain_db, plays_with_mix, auto_mix, fade_at, in_library, length}` (seconds in the file; null = not set): the points set by hand, the mix point it plays with (`auto_mix`: the automatic one), where its fade-out begins, and its length |
-| `GET /api/songs?file=D:\a.mp3` | | `{file, rotation, tempo}`: its rules for music scheduling (`rotation`: rested, light, normal, heavy or power; `tempo`: slow, medium, fast or null) |
-| `POST /api/songs` | `{"files": ["D:\\a.mp3"], "rotation": "heavy", "tempo": "slow"}` | `{"updated": n}`; sets what is given (`tempo: null` clears it), keeps the rest; 400 for a wrong value or nothing to change. `GET /api/library` shows each track's `rotation` and `tempo` |
+| `GET /api/songs?file=D:\a.mp3` | | `{file, rotation, tempo, mood}`: its rules for music scheduling (`rotation`: rested, light, normal, heavy or power; `tempo`: slow, medium, fast or null; `mood`: a word or null) |
+| `POST /api/songs` | `{"files": ["D:\\a.mp3"], "rotation": "heavy", "tempo": "slow", "mood": "Love"}` | `{"updated": n}`; sets what is given (`tempo: null` or `mood: null`/"" clears it), keeps the rest; 400 for a wrong value, a mood over 30 letters or nothing to change. `GET /api/library` shows each track's `rotation`, `tempo` and `mood` |
+| `GET /api/moods` | | `{"moods": [...]}`: the moods given to songs and those the clocks prefer, each once, in alphabetical order |
 | `GET /api/waveform?file=D:\a.mp3&points=1000` | | `{file, seconds, peaks}`: the file's length and the peak (0-1) of each of `points` (10-20000) equal parts, for drawing it; 404 when it can't be read |
 | `POST /api/cues` | `{"file": "D:\\a.mp3", "cue_in": 1.5, "mix": 182.0, "cue_out": null, "gain_db": 6}` | sets the file's points and its level (`gain_db`, -20 to 20 dB on top of the loudness correction; null or 0 = none) (one left out or null is cleared; only `file` clears them all); 400 unless cue in < mix <= cue out, within the file |
 | `GET /api/loudness?file=D:\a.mp3` | | `{file, loudness: {lufs, peak, gain_db} or null, pending}`; a file not measured yet is measured next |
@@ -228,6 +229,7 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   "keep_queued": 2,
   "max_same_tempo": 2,
   "smooth_tempo": true,
+  "max_same_mood": 1,
   "timing": {"to_events": true, "to_hour": false, "filler": "Jingles", "max_overrun_seconds": 10}
 }
 ```
@@ -252,8 +254,13 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
 - `max_same_tempo` (0-10, default 0 = no rule): at most this many songs of one tempo in a row (what
   played and is queued counts; RadiQ's events and jingle buttons don't, a song without a tempo ends a
   run). `smooth_tempo` (default false): no slow song straight after a fast one or fast after slow (a
-  medium one, or one without a tempo, comes between); it counts as the tempo rule. The rules give way
-  in this order: tempo first, then artist, then song.
+  medium one, or one without a tempo, comes between); it counts as the tempo rule.
+- **Moods**: a song can have a `mood`, a word of the station's own (Worship, Love, Party; 30 letters at
+  most; "love" and "Love" are one mood). `max_same_mood` (0-10, default 0 = no rule): at most this many
+  songs of one mood in a row (counted like the tempo; a song without a mood ends a run). A clock's
+  `moods` (up to 8, e.g. `{"name": "Night", "slots": [...], "moods": ["Love"]}`) are preferred in its
+  hours: songs of other moods, or none, only when none of those is left. The rules give way in this
+  order: the mood run first, then tempo, the hour's moods, artist, and song last.
 - **Timing** (`timing`): the engine keeps a timeline of what is queued (each item until the next starts:
   its mix point, or its end less the crossfade) and of RadiQ's events with the length of their files.
   Near a target (`to_events`, default true: RadiQ's next event, hard or soft; `to_hour`, default false:

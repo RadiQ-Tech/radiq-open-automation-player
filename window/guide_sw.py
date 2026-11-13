@@ -45,7 +45,8 @@ na taarifa zake (tags). Andika maneno kwenye utafutaji kupata nyimbo kwa msanii,
 kisha <i>Add to queue</i> au <i>Play next</i>. <i>Library › Rescan</i> inasoma folda tena (faili
 zisizobadilika zinarukwa).</p>
 <p><b>Song rules…</b> inaweka kwa nyimbo zilizochaguliwa <b>mzunguko</b> wake (rested: hauchaguliwi kamwe;
-light, normal, heavy, power: unarudi mara ngapi) na <b>kasi</b> yake (slow, medium, fast) kwa ajili ya
+light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium, fast) na <b>hisia</b>
+(mood: neno lako mwenyewe, kama Injili, Mapenzi au Sherehe) kwa ajili ya
 <a href="page:music">ratiba ya muziki</a>.</p>"""),
     ("music", "Ratiba ya muziki", """
 <p>Ratiba ya muziki ikiwashwa, engine inajaza foleni yenyewe, kwa hiyo hakuna ukimya hewani.</p>
@@ -55,7 +56,8 @@ light, normal, heavy, power: unarudi mara ngapi) na <b>kasi</b> yake (slow, medi
 <li>Jedwali la <b>wiki</b> linasema kila saa inatumia clock ipi.</li>
 <li><b>Kanuni</b> zinatenganisha wimbo uleule na msanii yuleyule (kundi linaweza kuwa na zake). Kanuni za
 kasi zinazuia nyimbo nyingi za kasi moja kufuatana, na zinaweza kuzuia wimbo wa taratibu kufuatwa moja kwa
-moja na wa kasi.</li>
+moja na wa kasi; kanuni ya hisia (mood) inafanya hivyo kwa hisia. Clock inaweza kupendelea <b>hisia</b>
+fulani (clock ya usiku yenye nyimbo za mapenzi, kwa mfano): katika saa zake hizo zinakuja kwanza.</li>
 <li><b>Timing</b> (muda): karibu na tangazo au kipindi kijacho cha RadiQ, na ukitaka mwanzoni mwa saa,
 nyimbo zinachaguliwa ili muziki ufike kwa wakati (kwa vipande vifupi vya kujaza kama inahitajika).</li>
 </ul>

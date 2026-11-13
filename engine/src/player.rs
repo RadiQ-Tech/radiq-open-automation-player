@@ -268,8 +268,10 @@ struct Picker {
     events: Vec<(NaiveDateTime, bool, f64)>,
     /// What played and is coming, for the separation rules.
     recent: Vec<Recent>,
-    /// The tempo of the music before, in order, for the tempo rule.
+    /// The tempo of the music before, in order, for the tempo rule...
     tempos: Vec<Option<crate::songs::Tempo>>,
+    /// ...and its mood (`music::mood_key`), for the mood rule.
+    moods: Vec<Option<u64>>,
     fillers: Vec<library::Track>,
 }
 
@@ -1056,6 +1058,7 @@ impl Engine {
             files.extend(before.items.iter().filter(|i| i.voice.is_none()).map(|i| i.file.clone()));
         }
         let tempos = files.iter().map(|file| self.songs.get(file).tempo).collect();
+        let moods = files.iter().map(|file| self.songs.get(file).mood.as_deref().map(music::mood_key)).collect();
         let fillers: Vec<library::Track> = setup
             .timing
             .filler
@@ -1063,7 +1066,7 @@ impl Engine {
             .and_then(|name| setup.category(name))
             .map(|c| self.library.tracks_under(&c.folders))
             .unwrap_or_default();
-        Picker { setup: setup.clone(), events, recent, tempos, fillers }
+        Picker { setup: setup.clone(), events, recent, tempos, moods, fillers }
     }
 
     /// The scheduler's next song for `at`: from the clock's slots from `slot` round (a slot whose
@@ -1083,7 +1086,7 @@ impl Engine {
         for (k, category) in slots.iter().enumerate() {
             let Some(category) = category else { continue };
             let tracks = self.library.tracks_under(&category.folders);
-            let rules = setup.rules(Some(category), &p.tempos);
+            let rules = setup.with_moods(setup.rules(Some(category), &p.tempos), &p.moods, at);
             let Some(normal) = self.choose(&tracks, &p.recent, at, &rules) else { continue };
             // near a target: the song (or filler) that gets there on time
             let fitted = target.and_then(|target| {
@@ -1106,11 +1109,13 @@ impl Engine {
         if chosen.is_none() {
             // no clock, or its categories are empty: any song, so there is no dead air
             let tracks = self.library.tracks_under(&[]);
-            chosen = self.choose(&tracks, &p.recent, at, &setup.rules(None, &p.tempos)).map(|t| (t, None));
+            chosen = self.choose(&tracks, &p.recent, at, &setup.with_moods(setup.rules(None, &p.tempos), &p.moods, at)).map(|t| (t, None));
         }
         let (track, category) = chosen?;
         p.recent.push(Recent { key: library::key(&track.path), artist: track.artist.clone(), at });
-        p.tempos.push(self.songs.get(&track.path).tempo);
+        let song = self.songs.get(&track.path);
+        p.tempos.push(song.tempo);
+        p.moods.push(song.mood.as_deref().map(music::mood_key));
         Some((track, category))
     }
 
@@ -1354,7 +1359,7 @@ impl Engine {
             .zip(keys)
             .map(|(t, k)| {
                 let song = self.songs.get(&t.path);
-                Candidate { key: k, artist: t.artist.as_deref(), weight: song.rotation.weight(), tempo: song.tempo }
+                Candidate { key: k, artist: t.artist.as_deref(), weight: song.rotation.weight(), tempo: song.tempo, mood: song.mood.as_deref().map(music::mood_key) }
             })
             .collect()
     }
@@ -2559,6 +2564,7 @@ impl Engine {
             }
         }
         picker.tempos.extend(items[..index].iter().filter(|i| i.voice.is_none()).map(|i| self.songs.get(&i.file).tempo));
+        picker.moods.extend(items[..index].iter().filter(|i| i.voice.is_none()).map(|i| self.songs.get(&i.file).mood.as_deref().map(music::mood_key)));
         let category = item.category.as_deref().and_then(|name| setup.category(name));
         let tracks: Vec<library::Track> = self
             .library
@@ -2566,7 +2572,7 @@ impl Engine {
             .into_iter()
             .filter(|t| library::key(&t.path) != library::key(&item.file))
             .collect();
-        let rules = setup.rules(category, &picker.tempos);
+        let rules = setup.with_moods(setup.rules(category, &picker.tempos), &picker.moods, at);
         let track = self.choose(&tracks, &picker.recent, at, &rules).ok_or_else(|| (409, "no other song to pick in that category".to_string()))?;
         let title = self.library.display(&track.path).unwrap_or_else(|| deck::title_of(&track.path));
         self.log(&format!("plan of {}: item {index} picked again: {} in place of {}", plans::hour_text(hour), track.path, item.file));
@@ -2778,13 +2784,26 @@ impl Engine {
 
     /// A file's cue points: those set by hand, the mix point it would play with (also the automatic
     /// one), its length (when known) and where its fade-out begins.
-    /// A file's rotation and tempo (music scheduling).
+    /// A file's rotation, tempo and mood (music scheduling).
     pub fn song_rules(&self, file: &str) -> Value {
         let song = self.songs.get(file);
-        json!({"file": file, "rotation": song.rotation, "tempo": song.tempo})
+        json!({"file": file, "rotation": song.rotation, "tempo": song.tempo, "mood": song.mood})
     }
 
-    /// Sets `files`' `rotation` and/or `tempo` (null clears it); what isn't given stays.
+    /// The moods given to songs and those the clocks prefer, each once.
+    pub fn moods(&self) -> Value {
+        let mut moods = self.songs.moods();
+        let setup = self.music.lock().unwrap().clone();
+        for mood in setup.clocks.iter().flat_map(|c| c.moods.iter()) {
+            if !moods.iter().any(|m| m.eq_ignore_ascii_case(mood.trim())) {
+                moods.push(mood.trim().to_string());
+            }
+        }
+        moods.sort_by_key(|m| m.to_lowercase());
+        json!({"moods": moods})
+    }
+
+    /// Sets `files`' `rotation`, `tempo` and/or `mood` (null or "" clears them); what isn't given stays.
     pub fn set_song_rules(&self, body: &Value) -> ApiResult {
         let files: Vec<String> = body["files"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(String::from)).collect()).unwrap_or_default();
         if files.is_empty() {
@@ -2799,10 +2818,16 @@ impl Engine {
             Some(Value::Null) => Some(None),
             Some(v) => Some(Some(serde_json::from_value::<crate::songs::Tempo>(v.clone()).map_err(|_| bad("tempo is slow, medium, fast or null"))?)),
         };
-        if rotation.is_none() && tempo.is_none() {
-            return Err(bad("nothing to change: give rotation and/or tempo"));
+        let mood = match body.get("mood") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(m)) => Some(crate::songs::clean_mood(m).map_err(bad)?),
+            Some(_) => return Err(bad("mood is a word, or null")),
+        };
+        if rotation.is_none() && tempo.is_none() && mood.is_none() {
+            return Err(bad("nothing to change: give rotation, tempo and/or mood"));
         }
-        self.songs.set(&files, rotation, tempo);
+        self.songs.set(&files, rotation, tempo, mood);
         self.log(&format!("song rules set for {} file(s)", files.len()));
         Ok(json!({"updated": files.len()}))
     }

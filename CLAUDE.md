@@ -73,7 +73,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/program_limiter_test.py` - the program limiter (port 9378): loud music and a loud
   jingle together held at -1 dBFS, the music alone untouched, clipping with it off: 8 checks.
 - `python tools/song_rules_test.py` - per-song rules (port 9376): rested never picked, power more
-  often, slow/fast take turns with "1 in a row", the /api/songs errors, smooth tempo changes: 12 checks.
+  often, slow/fast take turns with "1 in a row", the /api/songs errors, smooth tempo changes, moods
+  (an hour's moods, 1 in a row): 18 checks.
 - `python tools/plan_test.py` - voice tracking ahead (port 9372): a plan made from the clock, refused
   hours, a voice track's times, another song, several hours at once, the hour queued from the plan
   with what's over passed: 24 checks.
@@ -113,8 +114,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   queue is topped up to `keep_queued` from the clock of the hour the song is expected to start in.
   The expected start is a timeline (`air_seconds`, `through_events`); near a target (RadiQ's next
   event, the top of the hour) `music::fit` picks what lands nearest it (`Engine::fit_to`).
-  Per-song rotation and tempo are in `songs.rs` (`songs.json`); `Setup::rules` makes the `Rules` for a
-  category (its own separations) and the tempo run; `best_tier` weighs rest by rotation.
+  Per-song rotation, tempo and mood are in `songs.rs` (`songs.json`); `Setup::rules` makes the `Rules`
+  for a category (its own separations) and the tempo run, `Setup::with_moods` adds the mood run and the
+  hour clock's moods (`music::mood_key` hashes, so `Rules` stays Copy); `best_tier` weighs rest by
+  rotation.
   `Engine::timeline` gives each queued item's expected start (`starts_at`); after a hand edit
   (`State::edited`) `Engine::refit` takes back the scheduler's trailing picks (`QueueItem::auto`).
   Picking is `Engine::picker` (what the rules remember) + `Engine::pick` (one song), used by `fill`

@@ -235,9 +235,12 @@ TEMPOS = [(None, "(none)"), ("slow", "Slow"), ("medium", "Medium"), ("fast", "Fa
 
 
 class SongRulesDialog(QDialog):
-    """Rotation and tempo of library songs (music scheduling)."""
+    """Rotation, tempo and mood of library songs (music scheduling)."""
 
-    def __init__(self, files, current, parent=None):
+    KEEP = "(leave as they are)"
+    NONE = "(none)"
+
+    def __init__(self, files, current, parent=None, moods=()):
         super().__init__(parent)
         self.setWindowTitle("Song rules")
         self.files = files
@@ -265,6 +268,19 @@ class SongRulesDialog(QDialog):
         self.tempo.setToolTip("For the rule on the Music tab: at most so many songs of one tempo in a row")
         form.addRow("Rotation", self.rotation)
         form.addRow("Tempo", self.tempo)
+        self.mood = QComboBox()
+        self.mood.setEditable(True)
+        self.mood.setMinimumWidth(200)
+        if many:
+            self.mood.addItem(self.KEEP)
+        self.mood.addItem(self.NONE)
+        self.mood.addItems(list(moods))
+        if not many:
+            self.mood.setCurrentText(current.get("mood") or self.NONE)
+        self.mood.lineEdit().setMaxLength(30)
+        self.mood.setToolTip("A word of your own (Worship, Love, Party…): pick one or type a new one. For the mood "
+                             "rules on the Music tab and the moods an hour clock prefers.")
+        form.addRow("Mood", self.mood)
         layout.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -278,6 +294,9 @@ class SongRulesDialog(QDialog):
             body["rotation"] = self.rotation.currentData()
         if self.tempo.currentData() != "keep":
             body["tempo"] = self.tempo.currentData()
+        mood = self.mood.currentText().strip()
+        if mood != self.KEEP:
+            body["mood"] = None if mood in ("", self.NONE) else mood
         return body if len(body) > 1 else None
 
 
@@ -2112,15 +2131,16 @@ class StudioWindow(QMainWindow):
         self.library_info.setObjectName("muted")
         top.addWidget(self.library_info)
         layout.addLayout(top)
-        self.library_table = QTableWidget(0, 6)
-        self.library_table.setHorizontalHeaderLabels(["Artist", "Title", "Length", "Rotation", "Tempo", "File"])
+        self.library_table = QTableWidget(0, 7)
+        self.library_table.setHorizontalHeaderLabels(["Artist", "Title", "Length", "Rotation", "Tempo", "Mood", "File"])
         header = self.library_table.horizontalHeader()
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         self.library_table.setColumnWidth(0, 220)
         self.library_table.setColumnWidth(1, 300)
         self.library_table.setColumnWidth(2, 70)
         self.library_table.setColumnWidth(3, 80)
         self.library_table.setColumnWidth(4, 70)
+        self.library_table.setColumnWidth(5, 90)
         self.library_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.library_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.library_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -2188,6 +2208,15 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
+        self.clock_moods = QLineEdit()
+        self.clock_moods.setPlaceholderText("Moods it prefers, e.g. Love, Worship (empty: any)")
+        self.clock_moods.setToolTip("In this clock's hours, songs of these moods are picked first; others only when "
+                                    "none is left. Separate them with commas (at most 8).")
+        self.clock_moods.editingFinished.connect(self.set_clock_moods)
+        moods_row = QHBoxLayout()
+        moods_row.addWidget(QLabel("Moods"))
+        moods_row.addWidget(self.clock_moods, 1)
+        inner.addLayout(moods_row)
         inner.addWidget(QLabel("Plays in turn, round and round through the hour:"))
         self.slot_list = QListWidget()
         self.slot_list.setObjectName("bordered")
@@ -2283,6 +2312,10 @@ class StudioWindow(QMainWindow):
                                        "a soft one waits")
         form.addRow("Run past it at most", self.timing_overrun)
         row.addLayout(form)
+        row.addStretch()
+        layout.addLayout(row)
+        # the tempo and mood rules
+        row = QHBoxLayout()
         form = QFormLayout()
         self.same_tempo = QSpinBox()
         self.same_tempo.setMinimumWidth(110)
@@ -2291,10 +2324,21 @@ class StudioWindow(QMainWindow):
         self.same_tempo.setToolTip("At most this many songs of one tempo in a row (set a song's tempo with "
                                    "Song rules… in the Library)")
         form.addRow("Same tempo in a row at most", self.same_tempo)
+        row.addLayout(form)
+        form = QFormLayout()
         self.smooth_tempo = QCheckBox("No slow song straight to a fast one")
         self.smooth_tempo.setToolTip("Slow to fast (or fast to slow) only through a medium song, so the tempo "
                                      "changes smoothly. Songs without a tempo don't count.")
         form.addRow("Tempo changes", self.smooth_tempo)
+        row.addLayout(form)
+        form = QFormLayout()
+        self.same_mood = QSpinBox()
+        self.same_mood.setMinimumWidth(110)
+        self.same_mood.setRange(0, 10)
+        self.same_mood.setSpecialValueText("no rule")
+        self.same_mood.setToolTip("At most this many songs of one mood in a row (set a song's mood with "
+                                  "Song rules… in the Library)")
+        form.addRow("Same mood in a row at most", self.same_mood)
         row.addLayout(form)
         row.addStretch()
         layout.addLayout(row)
@@ -2652,13 +2696,13 @@ class StudioWindow(QMainWindow):
             seconds = track.get("seconds")
             rotation = track.get("rotation") or "normal"
             cells = [artist, title, clock_text(seconds) if seconds else "", "" if rotation == "normal" else rotation.capitalize(),
-                     (track.get("tempo") or "").capitalize(), track["path"]]
+                     (track.get("tempo") or "").capitalize(), track.get("mood") or "", track["path"]]
             for column, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
                 if column == 0:
                     cell.setData(Qt.ItemDataRole.UserRole, track["path"])
-                    cell.setData(Qt.ItemDataRole.UserRole + 1, {"rotation": rotation, "tempo": track.get("tempo")})
-                if column in (3, 4):
+                    cell.setData(Qt.ItemDataRole.UserRole + 1, {"rotation": rotation, "tempo": track.get("tempo"), "mood": track.get("mood")})
+                if column in (3, 4, 5):
                     cell.setForeground(QColor(theme.TEXT_DIM if rotation != "rested" else theme.AMBER))
                 self.library_table.setItem(row, column, cell)
         shown = f"{library['total']} of {library['count']}" if library["total"] != library["count"] else f"{library['count']}"
@@ -2714,12 +2758,16 @@ class StudioWindow(QMainWindow):
             self.footer.setText("Select songs in the library first")
             return
         current = self.library_table.item(rows[0], 0).data(Qt.ItemDataRole.UserRole + 1) or {}
-        dialog = SongRulesDialog(files, current, self)
-        if dialog.exec() and dialog.body():
-            def done(answer, error):
-                self.footer.setText(f"⚠ {error}" if error else f"Song rules set for {len(files)} song(s)")
-                self.refresh_library()
-            self.api.call("POST", "/songs", dialog.body(), done)
+
+        def ask(answer, error):
+            # the moods already used, to pick from (an older engine has none)
+            dialog = SongRulesDialog(files, current, self, (answer or {}).get("moods", []))
+            if dialog.exec() and dialog.body():
+                def done(answer, error):
+                    self.footer.setText(f"⚠ {error}" if error else f"Song rules set for {len(files)} song(s)")
+                    self.refresh_library()
+                self.api.call("POST", "/songs", dialog.body(), done)
+        self.api.call("GET", "/moods", done=ask)
 
     def cue_library(self):
         files = self.selected_library_files()
@@ -2901,6 +2949,7 @@ class StudioWindow(QMainWindow):
         self.song_gap.setValue(music.get("song_separation_minutes", 180))
         self.same_tempo.setValue(music.get("max_same_tempo", 0))
         self.smooth_tempo.setChecked(bool(music.get("smooth_tempo")))
+        self.same_mood.setValue(music.get("max_same_mood", 0))
         self.artist_gap.setValue(music.get("artist_separation_minutes", 30))
         self.keep_queued.setValue(music.get("keep_queued", 2))
         timing = music.get("timing") or {}
@@ -2967,6 +3016,22 @@ class StudioWindow(QMainWindow):
         clock = self.current_clock()
         if clock:
             self.slot_list.addItems([f"{i + 1}. {s}" for i, s in enumerate(clock["slots"])])
+        self.clock_moods.setEnabled(clock is not None)
+        self.clock_moods.setText(", ".join(clock.get("moods", [])) if clock else "")
+
+    def set_clock_moods(self):
+        clock = self.current_clock()
+        if clock is None:
+            return
+        moods = []
+        for mood in self.clock_moods.text().split(","):
+            mood = mood.strip()[:30]
+            if mood and mood.lower() not in (m.lower() for m in moods):
+                moods.append(mood)
+        clock["moods"] = moods[:8]
+        if not clock["moods"]:
+            clock.pop("moods")
+        self.clock_moods.setText(", ".join(moods[:8]))
 
     def add_category(self):
         dialog = CategoryDialog(parent=self)
@@ -3054,6 +3119,7 @@ class StudioWindow(QMainWindow):
     def save_music(self):
         if not self.music:
             return
+        self.set_clock_moods()  # typed but not yet left
         default = None if self.default_clock.currentIndex() <= 0 else self.default_clock.currentText()
         self.default_name = default
         body = {
@@ -3068,6 +3134,7 @@ class StudioWindow(QMainWindow):
             "keep_queued": self.keep_queued.value(),
             "max_same_tempo": self.same_tempo.value(),
             "smooth_tempo": self.smooth_tempo.isChecked(),
+            "max_same_mood": self.same_mood.value(),
             "timing": {"to_events": self.time_events.isChecked(), "to_hour": self.time_hour.isChecked(),
                        "filler": None if self.timing_filler.currentIndex() <= 0 else self.timing_filler.currentText(),
                        "max_overrun_seconds": self.timing_overrun.value()},

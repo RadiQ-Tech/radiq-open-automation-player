@@ -153,6 +153,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
                     let song = engine.songs.get(&path);
                     track["rotation"] = json!(song.rotation);
                     track["tempo"] = json!(song.tempo);
+                    track["mood"] = json!(song.mood);
                 }
             }
             answer["loudness_pending"] = json!(engine.loudness.pending());
@@ -204,6 +205,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(engine.song_rules(&file))
         }
         (Method::Post, ["api", "songs"]) => engine.set_song_rules(&parse::<Value>(body)?),
+        (Method::Get, ["api", "moods"]) => Ok(engine.moods()),
         (Method::Get, ["api", "plans"]) => Ok(engine.plans()),
         (Method::Get, ["api", "plan"]) => engine.plan(hour_of(query)?),
         (Method::Post, ["api", "plan"]) => {

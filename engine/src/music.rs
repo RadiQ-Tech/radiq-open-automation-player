@@ -11,7 +11,10 @@
 //! - **Per song** (`songs.rs`): a rotation (rested songs are never picked; heavy ones come round
 //!   sooner, light ones later) and a tempo; `max_same_tempo` keeps more than that many songs of one
 //!   tempo from playing in a row, and `smooth_tempo` a slow song from going straight to a fast one
-//!   (or back): a medium one comes between. The rules count in this order: song, artist, tempo.
+//!   (or back): a medium one comes between. A song can have a mood: `max_same_mood` keeps more than
+//!   that many of one mood from playing in a row, and a clock's `moods` are preferred in its hours
+//!   (other songs only when none is left). The rules count in this order: song, artist, the hour's
+//!   moods, tempo, the mood run.
 //!
 //! - **Timing** (`timing`): near RadiQ's next event (and, if asked, the top of the hour) the songs are
 //!   picked so the music reaches it on time: the song, or the two songs, of the clock's next slots
@@ -42,6 +45,21 @@ pub struct HourClock {
     pub name: String,
     /// Category names, in the order they play.
     pub slots: Vec<String>,
+    /// Moods preferred in its hours (empty: any).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moods: Vec<String>,
+}
+
+/// The most moods a clock can prefer.
+pub const MAX_CLOCK_MOODS: usize = 8;
+
+/// A mood as the rules compare it: the same word in any case is one mood (never 0).
+pub fn mood_key(mood: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in mood.trim().to_lowercase().bytes() {
+        hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    hash.max(1)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -122,6 +140,9 @@ pub struct Setup {
     /// No slow song straight after a fast one, or fast after slow.
     #[serde(default)]
     pub smooth_tempo: bool,
+    /// At most this many songs of one mood in a row (0: no rule).
+    #[serde(default)]
+    pub max_same_mood: u32,
 }
 
 impl Default for Setup {
@@ -150,7 +171,16 @@ impl Setup {
         if self.max_same_tempo > 10 {
             return Err("max_same_tempo is 0 (no rule) to 10".into());
         }
+        if self.max_same_mood > 10 {
+            return Err("max_same_mood is 0 (no rule) to 10".into());
+        }
         for clock in &self.clocks {
+            if clock.moods.len() > MAX_CLOCK_MOODS {
+                return Err(format!("clock \"{}\": at most {MAX_CLOCK_MOODS} moods", clock.name));
+            }
+            if clock.moods.iter().any(|m| m.trim().is_empty() || m.chars().count() > crate::songs::MOOD_LENGTH) {
+                return Err(format!("clock \"{}\": a mood is 1 to {} letters", clock.name, crate::songs::MOOD_LENGTH));
+            }
             if let Some(slot) = clock.slots.iter().find(|s| self.category(s).is_none()) {
                 return Err(format!("clock \"{}\": there is no category \"{slot}\"", clock.name));
             }
@@ -200,7 +230,27 @@ impl Setup {
             max_same_tempo: self.max_same_tempo,
             tempo_run: run,
             smooth_tempo: self.smooth_tempo,
+            max_same_mood: 0,
+            mood_run: None,
+            hour_moods: [0; MAX_CLOCK_MOODS],
         }
+    }
+
+    /// Adds the mood rules to `rules`: the run of `moods` (what played and is queued, the latest
+    /// last) and the moods of the clock that runs at `at`.
+    pub fn with_moods(&self, mut rules: Rules, moods: &[Option<u64>], at: NaiveDateTime) -> Rules {
+        rules.max_same_mood = self.max_same_mood;
+        rules.mood_run = match moods.last() {
+            Some(Some(m)) => Some((*m, moods.iter().rev().take_while(|x| **x == Some(*m)).count() as u32)),
+            _ => None,
+        };
+        rules.hour_moods = [0; MAX_CLOCK_MOODS];
+        if let Some(clock) = self.clock_at(at) {
+            for (slot, mood) in rules.hour_moods.iter_mut().zip(&clock.moods) {
+                *slot = mood_key(mood);
+            }
+        }
+        rules
     }
 
     fn hour_clock(&self, name: &str) -> Option<&HourClock> {
@@ -223,12 +273,13 @@ impl Setup {
 /// The longest separation: a week.
 const MAX_SEPARATION: u32 = 7 * 24 * 60;
 
-/// A song that could be picked: its rotation's weight (0: rested) and tempo.
+/// A song that could be picked: its rotation's weight (0: rested), tempo and mood (`mood_key`).
 pub struct Candidate<'a> {
     pub key: &'a str,
     pub artist: Option<&'a str>,
     pub weight: f64,
     pub tempo: Option<Tempo>,
+    pub mood: Option<u64>,
 }
 
 /// The rules a pick keeps.
@@ -242,6 +293,12 @@ pub struct Rules {
     pub tempo_run: Option<(Tempo, u32)>,
     /// No jump from slow to fast or back.
     pub smooth_tempo: bool,
+    /// At most this many of one mood in a row (0: no rule)...
+    pub max_same_mood: u32,
+    /// ...and the mood of the last songs (`mood_key`), how many in a row.
+    pub mood_run: Option<(u64, u32)>,
+    /// The hour's preferred moods (`mood_key`; 0 = none): none at all means any.
+    pub hour_moods: [u64; MAX_CLOCK_MOODS],
 }
 
 /// What played (or is queued) recently: a file's key, its artist and when.
@@ -268,7 +325,7 @@ pub fn pick(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime, rule
 }
 
 /// The candidates (not rested) that keep the most rules: breaking the song rule counts most, then
-/// the artist rule, then the tempo rule. Never played first, then the longest rested: the minutes
+/// the artist rule, the hour's moods, the tempo rule and the mood run. Never played first, then the longest rested: the minutes
 /// since each last played times its rotation's weight.
 pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime, rules: &Rules) -> Vec<usize> {
     let (song_minutes, artist_minutes) = (rules.song_minutes, rules.artist_minutes);
@@ -307,7 +364,13 @@ pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime,
                 }
                 _ => true,
             };
-            let broken = 4 * u8::from(!song_ok) + 2 * u8::from(!artist_ok) + u8::from(!tempo_ok);
+            let any_mood = rules.hour_moods.iter().all(|m| *m == 0);
+            let hour_ok = any_mood || c.mood.is_some_and(|m| rules.hour_moods.contains(&m));
+            let run_ok = match (c.mood, rules.mood_run) {
+                (Some(m), Some((run, count))) => rules.max_same_mood == 0 || m != run || count < rules.max_same_mood,
+                _ => true,
+            };
+            let broken = 16 * u8::from(!song_ok) + 8 * u8::from(!artist_ok) + 4 * u8::from(!hour_ok) + 2 * u8::from(!tempo_ok) + u8::from(!run_ok);
             let rested = song.map(|t| (at - *t).num_seconds().max(0) as f64 / 60.0 * c.weight);
             (broken, rested, i)
         })
@@ -453,11 +516,11 @@ mod tests {
     }
 
     fn song<'a>(key: &'a str, artist: &'a str) -> Candidate<'a> {
-        Candidate { key, artist: Some(artist), weight: 1.0, tempo: None }
+        Candidate { key, artist: Some(artist), weight: 1.0, tempo: None, mood: None }
     }
 
     fn rules(song_minutes: u32, artist_minutes: u32) -> Rules {
-        Rules { song_minutes, artist_minutes, max_same_tempo: 0, tempo_run: None, smooth_tempo: false }
+        Rules { song_minutes, artist_minutes, max_same_tempo: 0, tempo_run: None, smooth_tempo: false, max_same_mood: 0, mood_run: None, hour_moods: [0; MAX_CLOCK_MOODS] }
     }
 
     #[test]
@@ -515,7 +578,7 @@ mod tests {
     fn smooth_tempo_changes() {
         // a slow, a medium, a fast song and one without a tempo, none played
         let keys = ["s", "m", "f", "n"];
-        let mut c: Vec<Candidate> = keys.iter().map(|k| Candidate { key: k, artist: None, weight: 1.0, tempo: None }).collect();
+        let mut c: Vec<Candidate> = keys.iter().map(|k| Candidate { key: k, artist: None, weight: 1.0, tempo: None, mood: None }).collect();
         (c[0].tempo, c[1].tempo, c[2].tempo) = (Some(Tempo::Slow), Some(Tempo::Medium), Some(Tempo::Fast));
         let smooth = Rules { smooth_tempo: true, tempo_run: Some((Tempo::Slow, 1)), ..rules(0, 0) };
         // after a slow song: not the fast one
@@ -530,6 +593,42 @@ mod tests {
         let both = Rules { max_same_tempo: 2, tempo_run: Some((Tempo::Slow, 2)), ..smooth };
         assert_eq!(best_tier(&c, &[], at(9, 0), &both), vec![1, 3]);
         assert!(Setup { smooth_tempo: true, ..Setup::default() }.rules(None, &[]).smooth_tempo);
+    }
+
+    #[test]
+    fn moods() {
+        let (love, party) = (Some(mood_key("Love")), Some(mood_key("party")));
+        assert_eq!(mood_key(" LOVE "), mood_key("love"));
+        // two love songs, a party one and one without a mood, none played
+        let keys = ["l1", "l2", "p", "n"];
+        let mut c: Vec<Candidate> = keys.iter().map(|k| Candidate { key: k, artist: None, weight: 1.0, tempo: None, mood: None }).collect();
+        (c[0].mood, c[1].mood, c[2].mood) = (love, love, party);
+        // at most 2 of one mood in a row: after two love songs, not a third
+        let setup = Setup { max_same_mood: 2, ..Setup::default() };
+        let run = setup.with_moods(rules(0, 0), &[party, love, love], at(9, 0));
+        assert_eq!(run.mood_run, Some((mood_key("love"), 2)));
+        assert_eq!(best_tier(&c, &[], at(9, 0), &run), vec![2, 3]);
+        assert_eq!(best_tier(&c, &[], at(9, 0), &setup.with_moods(run, &[love], at(9, 0))), vec![0, 1, 2, 3]);
+        // a clock preferring love songs at night: those first, the others when none is left
+        let night: Setup = serde_json::from_value(serde_json::json!({
+            "clocks": [{"name": "Night", "slots": [], "moods": ["love"]}],
+            "grid": [{"hours": [22, 23], "clock": "Night"}]
+        })).unwrap();
+        assert_eq!(night.validate(), Ok(()));
+        let late = night.with_moods(rules(0, 0), &[], at(22, 30));
+        assert_eq!(best_tier(&c, &[], at(22, 30), &late), vec![0, 1]);
+        assert_eq!(best_tier(&c[2..], &[], at(22, 30), &late), vec![0, 1]);
+        assert_eq!(best_tier(&c, &[], at(10, 0), &night.with_moods(rules(0, 0), &[], at(10, 0))), vec![0, 1, 2, 3]);
+        // the song rule still counts more than the hour's mood
+        let r = [recent("l1", "A", at(22, 0)), recent("l2", "B", at(22, 10))];
+        assert_eq!(best_tier(&c, &r, at(22, 30), &Rules { song_minutes: 60, ..late }), vec![2, 3]);
+        // ...and the hour's mood more than the mood run
+        let both = Setup { max_same_mood: 1, ..night.clone() }.with_moods(rules(0, 0), &[love], at(22, 30));
+        assert_eq!(best_tier(&c, &[], at(22, 30), &both), vec![0, 1]);
+        let mut wrong = night.clone();
+        wrong.clocks[0].moods = vec!["x".into(); MAX_CLOCK_MOODS + 1];
+        assert!(wrong.validate().is_err());
+        assert!(Setup { max_same_mood: 11, ..Setup::default() }.validate().is_err());
     }
 
     #[test]
