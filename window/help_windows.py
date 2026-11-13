@@ -130,7 +130,8 @@ from Google Account › Security › App passwords). The <b>SMS</b> tab sends th
     ("options", "Options", """
 <p><i>Settings › Options…</i> (Ctrl+,) has:</p>
 <ul>
-<li><b>General</b>: start with Windows, play on after a restart, the splash, asking before closing.</li>
+<li><b>General</b>: start with Windows, play on after a restart, the splash, asking before closing, and
+checking for a new version once a day (shown at the bottom right; also <i>Help › Check for updates…</i>).</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
 <li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for
 hearing songs while you prepare (it never goes on air). A new card or delay is used once the engine starts

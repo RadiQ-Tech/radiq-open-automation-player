@@ -83,6 +83,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/plan_test.py` - voice tracking ahead (port 9372): a plan made from the clock, refused
   hours, a voice track's times, another song, several hours at once, the hour queued from the plan
   with what's over passed: 24 checks.
+- `python tools/update_test.py` - check for updates (no engine; a local server on 9364; the window's
+  settings in a temp APPDATA): versions, GitHub's release and our own JSON, 404 (a private repo), the
+  daily check: 12 checks.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.

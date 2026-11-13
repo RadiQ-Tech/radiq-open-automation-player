@@ -122,7 +122,8 @@ zote.</p>"""),
 <p><i>Settings › Options…</i> (Ctrl+,) ina:</p>
 <ul>
 <li><b>General</b>: kuanza na Windows, kuendelea kupiga baada ya kuwashwa upya, picha ya mwanzo, kuuliza kabla
-ya kufunga.</li>
+ya kufunga, na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
+<i>Help › Check for updates…</i>).</li>
 <li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
 <li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo
 unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine ikiwashwa upya

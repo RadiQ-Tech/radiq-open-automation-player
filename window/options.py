@@ -12,12 +12,14 @@ from pathlib import Path
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QScrollArea, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
-                             QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
+                             QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
                              QStackedWidget, QVBoxLayout, QWidget)
 
 import theme
+import updates
 
-WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en"}
+WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en",
+                   "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": ""}
 
 
 def load_window_settings(path):
@@ -221,6 +223,11 @@ class OptionsDialog(QDialog):
         self.resume = QCheckBox("Play on after a restart, a crash or a power cut, if it was playing")
         self.show_splash = QCheckBox("Show the splash while the window starts")
         self.ask_close = QCheckBox("Ask before closing the window")
+        self.check_updates = QCheckBox("Check for a new version once a day")
+        self.update_address = QLineEdit()
+        self.update_address.setPlaceholderText(updates.DEFAULT_ADDRESS)
+        self.update_address.setToolTip("GitHub's latest release (api.github.com/repos/OWNER/REPO/releases/latest), "
+                                       "or a JSON file: {\"version\": \"0.17.0\", \"url\": \"https://…\", \"notes\": \"…\"}")
         return page(
             group("Starting", self.start_with_windows,
                   hint("Recommended on an on-air PC: the station plays as soon as Windows logs in. "
@@ -228,7 +235,10 @@ class OptionsDialog(QDialog):
                   self.resume, self.show_splash),
             group("Closing", self.ask_close,
                   hint("Closing the window never stops the music: the engine plays on. "
-                       "To stop it too, use File › Shut down the engine.")))
+                       "To stop it too, use File › Shut down the engine.")),
+            group("Updates", self.check_updates, ("Address", self.update_address),
+                  hint("A new version is only shown (at the bottom of the window, and in Help › Check for updates…); "
+                       "nothing is downloaded or installed by itself. The download opens in the browser.")))
 
     def build_appearance(self):
         self.theme_box = QComboBox()
@@ -319,6 +329,9 @@ class OptionsDialog(QDialog):
         self.start_with_windows.setEnabled(self.window.start_with_windows.isEnabled())
         self.show_splash.setChecked(bool(settings["show_splash"]))
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
+        self.check_updates.setChecked(bool(settings["check_updates"]))
+        address = settings["update_address"] or ""
+        self.update_address.setText("" if address == updates.DEFAULT_ADDRESS else address)
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
         for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.trim_level,
                        self.normalize, self.target, self.limiter, self.processor, self.auto_mix, self.auto_mix_db):
@@ -395,7 +408,8 @@ class OptionsDialog(QDialog):
     def apply(self, close):
         settings = dict(self.window.window_settings)
         settings.update(show_splash=self.show_splash.isChecked(), ask_before_close=self.ask_close.isChecked(),
-                        theme=self.theme_box.currentData())
+                        theme=self.theme_box.currentData(), check_updates=self.check_updates.isChecked(),
+                        update_address=self.update_address.text().strip() or updates.DEFAULT_ADDRESS)
         theme_changed = settings["theme"] != self.saved_window["theme"]
         self.window.save_window_settings(settings)
         self.saved_window = dict(settings)
