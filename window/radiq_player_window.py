@@ -121,10 +121,10 @@ class Api:
         # callback (it and its reply refer to each other) before Qt calls it, which crashed the window
         self.pending = {}
 
-    def call(self, method, path, body=None, done=None):
+    def call(self, method, path, body=None, done=None, timeout=3000):
         request = QNetworkRequest(QUrl(self.base + path))
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
-        request.setTransferTimeout(3000)
+        request.setTransferTimeout(timeout)
         if self.key:
             request.setRawHeader(b"X-RadiQ-Key", self.key.encode())
         data = QByteArray(json.dumps(body).encode()) if body is not None else QByteArray()
@@ -1834,13 +1834,20 @@ class StreamServersDialog(QDialog):
 
 
 class SilenceDialog(QDialog):
-    """The dead-air alarm: when the station is silent while it should be playing."""
+    """The dead-air alarm: when the station is silent while it should be playing (on this PC's output,
+    or on the public stream), and who is told (a webhook, e-mail, SMS)."""
 
-    def __init__(self, alert, parent=None):
+    def __init__(self, alert, parent=None, api=None):
         super().__init__(parent)
         self.setWindowTitle("Silence alarm")
-        self.resize(620, 300)
-        form = QFormLayout(self)
+        self.resize(640, 420)
+        self.api = api
+        layout = QVBoxLayout(self)
+        tabs = QTabWidget()
+        layout.addWidget(tabs, 1)
+
+        page = QWidget()
+        form = QFormLayout(page)
         self.enabled = QCheckBox("Watch for dead air while playing")
         self.enabled.setChecked(alert.get("enabled", True))
         form.addRow(self.enabled)
@@ -1868,13 +1875,101 @@ class SilenceDialog(QDialog):
             button.clicked.connect(lambda _, folder=folder: self.choose(folder))
             row.addWidget(button)
         form.addRow("Fallback", row)
+        self.listen_url = QLineEdit(alert.get("listen_url") or "")
+        self.listen_url.setPlaceholderText("http://… the station's public stream (optional)")
+        self.listen_url.setToolTip("Listened to like a listener does: silence there, or the stream down, raises the alarm too "
+                                   "(it only tells; this PC's output may be fine)")
+        form.addRow("Listen to the stream", self.listen_url)
         self.webhook = QLineEdit(alert.get("webhook") or "")
         self.webhook.setPlaceholderText("https://… (POST of JSON; or a GET with {message} in it, e.g. a Telegram bot)")
         form.addRow("Tell this address", self.webhook)
+        tabs.addTab(page, "Dead air")
+
+        email = alert.get("email") or {}
+        page = QWidget()
+        form = QFormLayout(page)
+        self.smtp_server = QLineEdit(email.get("server") or "")
+        self.smtp_server.setPlaceholderText("smtp.gmail.com")
+        form.addRow("SMTP server", self.smtp_server)
+        row = QHBoxLayout()
+        self.smtp_port = QSpinBox()
+        self.smtp_port.setRange(1, 65535)
+        self.smtp_port.setValue(int(email.get("port") or 587))
+        self.smtp_port.setMinimumWidth(90)
+        row.addWidget(self.smtp_port)
+        self.smtp_security = QComboBox()
+        for name, label in (("starttls", "STARTTLS (port 587)"), ("ssl", "SSL (port 465)"), ("none", "None (a server on the station's network)")):
+            self.smtp_security.addItem(label, name)
+        self.smtp_security.setCurrentIndex(max(0, self.smtp_security.findData(email.get("security") or "starttls")))
+        self.smtp_security.currentIndexChanged.connect(self.security_changed)
+        row.addWidget(self.smtp_security, 1)
+        form.addRow("Port", row)
+        self.smtp_user = QLineEdit(email.get("user") or "")
+        self.smtp_user.setPlaceholderText("the account, e.g. station@gmail.com")
+        form.addRow("User", self.smtp_user)
+        self.smtp_password = QLineEdit()
+        self.smtp_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.smtp_password.setPlaceholderText("(kept as it is)" if email.get("has_password") else "for Gmail, an app password")
+        form.addRow("Password", self.smtp_password)
+        self.smtp_from = QLineEdit(email.get("from") or "")
+        self.smtp_from.setPlaceholderText("the user, when empty")
+        form.addRow("From", self.smtp_from)
+        self.smtp_to = QLineEdit(", ".join(email.get("to") or []))
+        self.smtp_to.setPlaceholderText("who is told: addresses, separated by commas")
+        form.addRow("Send to", self.smtp_to)
+        form.addRow(self.note("Gmail: turn on 2-step verification, then make an app password (Google Account › Security › "
+                              "App passwords) and use it here. The password stays on this PC."))
+        tabs.addTab(page, "E-mail")
+
+        sms = alert.get("sms") or {}
+        page = QWidget()
+        form = QFormLayout(page)
+        self.sms_user = QLineEdit(sms.get("username") or "")
+        self.sms_user.setPlaceholderText("the Africa's Talking app's username (sandbox to try it)")
+        form.addRow("Username", self.sms_user)
+        self.sms_key = QLineEdit()
+        self.sms_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.sms_key.setPlaceholderText("(kept as it is)" if sms.get("has_api_key") else "the app's API key")
+        form.addRow("API key", self.sms_key)
+        self.sms_to = QLineEdit(", ".join(sms.get("to") or []))
+        self.sms_to.setPlaceholderText("+255712345678, +255…")
+        form.addRow("Send to", self.sms_to)
+        self.sms_sender = QLineEdit(sms.get("sender_id") or "")
+        self.sms_sender.setMaxLength(11)
+        self.sms_sender.setPlaceholderText("the sender name, if the account has one")
+        form.addRow("Sender name", self.sms_sender)
+        self.sms_url = sms.get("url")
+        form.addRow(self.note("SMS goes through Africa's Talking (africastalking.com): an account with credit; each "
+                              "alert is one SMS to each number. The key stays on this PC."))
+        tabs.addTab(page, "SMS")
+
+        bottom = QHBoxLayout()
+        self.test = make_button("Send a test alert")
+        self.test.setToolTip("Saves this setup, then sends a test to the webhook, the e-mail addresses and the phones")
+        self.test.clicked.connect(self.send_test)
+        self.test.setEnabled(api is not None)
+        bottom.addWidget(self.test)
+        self.test_result = QLabel("")
+        self.test_result.setObjectName("muted")
+        self.test_result.setWordWrap(True)
+        bottom.addWidget(self.test_result, 1)
+        layout.addLayout(bottom)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        layout.addWidget(buttons)
+
+    @staticmethod
+    def note(text):
+        label = QLabel(text)
+        label.setObjectName("muted")
+        label.setWordWrap(True)
+        return label
+
+    def security_changed(self):
+        port = {"starttls": 587, "ssl": 465}.get(self.smtp_security.currentData())
+        if port and self.smtp_port.value() in (25, 465, 587):
+            self.smtp_port.setValue(port)
 
     def choose(self, folder):
         if folder:
@@ -1884,9 +1979,45 @@ class SilenceDialog(QDialog):
         if path:
             self.fallback.setText(os.path.normpath(path))
 
+    @staticmethod
+    def split(text):
+        return [part.strip() for part in text.replace(";", ",").split(",") if part.strip()]
+
     def alert(self):
+        email = {"server": self.smtp_server.text().strip(), "port": self.smtp_port.value(), "security": self.smtp_security.currentData(),
+                 "user": self.smtp_user.text().strip(), "from": self.smtp_from.text().strip(), "to": self.split(self.smtp_to.text())}
+        if self.smtp_password.text():
+            email["password"] = self.smtp_password.text()
+        sms = {"username": self.sms_user.text().strip(), "to": self.split(self.sms_to.text()),
+               "sender_id": self.sms_sender.text().strip() or None, "url": self.sms_url}
+        if self.sms_key.text().strip():
+            sms["api_key"] = self.sms_key.text().strip()
         return {"enabled": self.enabled.isChecked(), "seconds": self.seconds.value(), "threshold_db": self.threshold.value(),
-                "skip": self.skip.isChecked(), "fallback": self.fallback.text().strip() or None, "webhook": self.webhook.text().strip() or None}
+                "skip": self.skip.isChecked(), "fallback": self.fallback.text().strip() or None, "webhook": self.webhook.text().strip() or None,
+                "listen_url": self.listen_url.text().strip() or None, "email": email, "sms": sms}
+
+    def send_test(self):
+        self.test.setEnabled(False)
+        self.test_result.setText("Saving and sending…")
+
+        def tested(answer, error):
+            self.test.setEnabled(True)
+            if error:
+                self.test_result.setText(f"⚠ {error}")
+                return
+            lines = [f"{name}: {'✓ sent' if result == 'sent' else '⚠ ' + str(result)}"
+                     for name, result in (("Webhook", answer.get("webhook")), ("E-mail", answer.get("email")), ("SMS", answer.get("sms")))
+                     if result is not None]
+            self.test_result.setText("\n".join(lines) or "Nothing to send to: set up a webhook, e-mail or SMS first.")
+
+        def saved(_answer, error):
+            if error:
+                self.test.setEnabled(True)
+                self.test_result.setText(f"⚠ {error}")
+                return
+            self.api.call("POST", "/silence/test", None, tested, timeout=45000)
+
+        self.api.call("POST", "/silence", self.alert(), saved)
 
 
 def clock_at(music, day, hour):
@@ -2926,8 +3057,12 @@ class StudioWindow(QMainWindow):
             self.load_carts()
         self.carts_playing = playing
         state = status.get("state", "")
-        if (status.get("silence") or {}).get("alarm"):
-            self.state.setText("DEAD AIR")
+        silence = status.get("silence") or {}
+        stream_alarm = (silence.get("stream") or {}).get("alarm")
+        self.state.setToolTip("Listeners hear nothing on the stream (or it is down); this PC's output is fine "
+                              "(Tools › Silence alarm)." if stream_alarm and not silence.get("alarm") else "")
+        if silence.get("alarm") or stream_alarm:
+            self.state.setText("DEAD AIR" if silence.get("alarm") else "STREAM SILENT")
             self.state.setStyleSheet("background: #B91C1C; color: #FFFFFF;")
         else:
             self.state.setText(f"●  {state.upper()}" if state == "playing" else state.upper())
@@ -3131,7 +3266,7 @@ class StudioWindow(QMainWindow):
             if error:
                 QMessageBox.warning(self, "Silence alarm", error)
                 return
-            dialog = SilenceDialog(alert or {}, self)
+            dialog = SilenceDialog(alert or {}, self, self.api)
             if dialog.exec():
                 self.api.call("POST", "/silence", dialog.alert(), self.silence_saved)
         self.api.call("GET", "/silence", done=got)

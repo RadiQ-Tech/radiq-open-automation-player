@@ -253,6 +253,7 @@ struct State {
     music_slot: usize,
     carts_playing: Vec<CartPlaying>,
     silence: SilenceWatch,
+    stream_watch: StreamWatch,
     /// The queue was changed by hand since the last tick (see `refit`).
     edited: bool,
     /// Songs taken out of the queue by hand, and when: the scheduler leaves them out for a while.
@@ -273,6 +274,15 @@ struct Picker {
     /// ...and its mood (`music::mood_key`), for the mood rule.
     moods: Vec<Option<u64>>,
     fillers: Vec<library::Track>,
+}
+
+/// The public stream's watch (see SilenceAlert::listen_url).
+#[derive(Default)]
+struct StreamWatch {
+    /// Watching since (playing, with a stream to listen to).
+    from: Option<Instant>,
+    /// The alarm: when it was raised, and how long it had been quiet then.
+    alarm: Option<(Instant, StdDuration)>,
 }
 
 pub struct Engine {
@@ -299,6 +309,8 @@ pub struct Engine {
     /// Each streaming server's state (as many as are set up) and the threads of those turned on.
     stream_shared: Mutex<Vec<Arc<crate::stream::StreamShared>>>,
     streamers: Mutex<Vec<crate::stream::Streamer>>,
+    /// Listening to the station's public stream: the address, the threshold and the listener.
+    listener: Mutex<Option<(String, f64, Arc<crate::alerts::Listening>)>>,
     /// The title on air, for the streams (a server that connects later gets it too).
     on_air_title: Mutex<Option<String>>,
     /// How fast the wall clock runs against the steady clock the sound card is timed by.
@@ -397,6 +409,7 @@ impl Engine {
             started_output,
             stream_shared: Mutex::new(Vec::new()),
             streamers: Mutex::new(Vec::new()),
+            listener: Mutex::new(None),
             on_air_title: Mutex::new(None),
             input: Mutex::new(input),
             more_inputs,
@@ -432,6 +445,7 @@ impl Engine {
                 music_slot: 0,
                 carts_playing: Vec::new(),
                 silence: SilenceWatch::default(),
+                stream_watch: StreamWatch::default(),
                 edited: false,
                 removed: VecDeque::new(),
                 plans,
@@ -463,6 +477,7 @@ impl Engine {
         // the input: started now, and again when it fails (every 2 s)
         self.start_input();
         self.start_stream();
+        self.update_listener();
         let watcher = self.clone();
         let _ = std::thread::Builder::new().name("radiq-input-watch".into()).spawn(move || loop {
             std::thread::sleep(StdDuration::from_secs(2));
@@ -676,6 +691,7 @@ impl Engine {
             self.advance(&mut st);
         }
         self.watch_silence(&mut st);
+        self.watch_stream(&mut st);
         if st.saved_play != Some(st.play) {
             st.saved_play = Some(st.play);
             let playing = st.play == PlayState::Playing;
@@ -885,7 +901,7 @@ impl Engine {
                 let message = format!("silence: nothing on air for {:.0} s", self.clock.seconds(silent));
                 self.log(&message);
                 st.last_error = Some(message.clone());
-                self.call_webhook(&alert, "silence", &message, self.clock.seconds(silent));
+                self.send_alerts(&alert, "silence", &message, self.clock.seconds(silent));
                 self.act_on_silence(st, &alert);
             }
             Some(since) if last > since => {
@@ -896,7 +912,7 @@ impl Engine {
                 if st.last_error.as_deref().is_some_and(|e| e.starts_with("silence")) {
                     st.last_error = None;
                 }
-                self.call_webhook(&alert, "sound_back", &message, seconds);
+                self.send_alerts(&alert, "sound_back", &message, seconds);
             }
             Some(_) if now.saturating_sub(st.silence.acted) >= limit => {
                 st.silence.acted = now;
@@ -944,19 +960,147 @@ impl Engine {
         Some(pool[(music::seed() % pool.len() as u64) as usize].clone())
     }
 
-    /// Calls the webhook in the background (curl, 10 s at most).
-    fn call_webhook(&self, alert: &crate::config::SilenceAlert, event: &str, message: &str, seconds: f64) {
-        let Some(hook) = alert.webhook.clone().filter(|h| !h.trim().is_empty()) else { return };
+    /// The stream listener follows the setup: started, restarted or stopped.
+    fn update_listener(&self) {
+        let alert = self.config.lock().map(|c| c.silence_alert.clone()).unwrap_or_default();
+        let wanted = alert.listen_url.as_deref().map(str::trim).filter(|u| alert.enabled && !u.is_empty()).map(|u| (u.to_string(), alert.threshold_db));
+        let mut listener = self.listener.lock().unwrap();
+        if listener.as_ref().map(|(u, t, _)| (u.clone(), *t)) == wanted {
+            return;
+        }
+        if let Some((_, _, old)) = listener.take() {
+            old.stop();
+        }
+        if let Some((url, threshold)) = wanted {
+            self.log(&format!("listening to the stream {}", url.split('?').next().unwrap_or_default()));
+            let data_dir = self.data_dir.clone();
+            *listener = Some((url.clone(), threshold, crate::alerts::listen(url, threshold, move |m| log_line(&data_dir, m))));
+        }
+    }
+
+    /// The public stream: raises the alarm when listeners hear silence (or nothing: the stream is
+    /// down) for the alarm's seconds while playing; only alerts (the engine's own output is fine).
+    fn watch_stream(&self, st: &mut State) {
+        let listening = self.listener.lock().unwrap().as_ref().map(|(_, _, l)| l.clone());
+        let alert = self.config.lock().map(|c| c.silence_alert.clone()).unwrap_or_default();
+        let (Some(listening), true) = (listening, st.play == PlayState::Playing && alert.enabled) else {
+            st.stream_watch.from = None;
+            if st.stream_watch.alarm.take().is_some() {
+                self.log("stream alarm off (not playing)");
+            }
+            return;
+        };
+        let from = *st.stream_watch.from.get_or_insert_with(Instant::now);
+        let quiet = listening.since_loud().map_or(from.elapsed(), |d| d.min(from.elapsed()));
+        match st.stream_watch.alarm {
+            None if quiet.as_secs_f64() >= alert.seconds => {
+                st.stream_watch.alarm = Some((Instant::now(), quiet));
+                let message = if listening.connected.load(Ordering::Acquire) {
+                    format!("stream silent: listeners hear nothing for {:.0} s", quiet.as_secs_f64())
+                } else {
+                    let why = listening.error.lock().unwrap().clone().unwrap_or_else(|| "no answer".into());
+                    format!("stream down: it can't be heard for {:.0} s ({why})", quiet.as_secs_f64())
+                };
+                self.log(&message);
+                st.last_error = Some(message.clone());
+                self.send_alerts(&alert, "stream_silence", &message, quiet.as_secs_f64());
+            }
+            // heard loud again since the alarm was raised
+            Some((raised, before)) if listening.since_loud().is_some_and(|d| d < raised.elapsed()) => {
+                let seconds = (before + raised.elapsed()).saturating_sub(quiet).as_secs_f64();
+                st.stream_watch.alarm = None;
+                let message = format!("sound back on the stream after {seconds:.0} s");
+                self.log(&message);
+                if st.last_error.as_deref().is_some_and(|e| e.starts_with("stream silent") || e.starts_with("stream down")) {
+                    st.last_error = None;
+                }
+                self.send_alerts(&alert, "stream_back", &message, seconds);
+            }
+            _ => {}
+        }
+    }
+
+    fn stream_watch_state(&self, st: &State) -> Value {
+        let listener = self.listener.lock().unwrap();
+        let Some((_, _, l)) = listener.as_ref() else { return json!({"listening": false}) };
+        let quiet = match (st.stream_watch.from, l.since_loud()) {
+            (Some(from), loud) => loud.map_or(from.elapsed(), |d| d.min(from.elapsed())).as_secs_f64(),
+            _ => 0.0,
+        };
+        json!({"listening": true, "connected": l.connected.load(Ordering::Acquire), "level_db": l.level_db(),
+               "error": l.error.lock().unwrap().clone(), "alarm": st.stream_watch.alarm.is_some(),
+               "silent_seconds": (quiet * 10.0).round() / 10.0})
+    }
+
+    /// An alert's text: the PC named.
+    fn alert_text(message: &str) -> (String, String) {
         let pc = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
         let text = if pc.is_empty() { format!("RadiQ Player: {message}") } else { format!("RadiQ Player ({pc}): {message}") };
+        (text, pc)
+    }
+
+    /// Sends an alert everywhere it is set up (the webhook, e-mail, SMS), in the background.
+    fn send_alerts(&self, alert: &crate::config::SilenceAlert, event: &str, message: &str, seconds: f64) {
+        let (text, pc) = Self::alert_text(message);
+        let data_dir = self.data_dir.clone();
+        if alert.webhook.as_deref().is_some_and(|h| !h.trim().is_empty()) {
+            let (alert, event, text, pc, data_dir) = (alert.clone(), event.to_string(), text.clone(), pc.clone(), data_dir.clone());
+            let _ = std::thread::Builder::new().name("radiq-webhook".into()).spawn(move || {
+                if let Err(e) = Self::call_webhook(&alert, &event, &text, &pc, seconds) {
+                    log_line(&data_dir, &format!("webhook: {e}"));
+                }
+            });
+        }
+        if alert.email.is_set() {
+            let (email, text, data_dir) = (alert.email.clone(), text.clone(), data_dir.clone());
+            let _ = std::thread::Builder::new().name("radiq-email".into()).spawn(move || {
+                if let Err(e) = crate::alerts::send_email(&email, &text, &text) {
+                    log_line(&data_dir, &format!("alert e-mail: {e}"));
+                }
+            });
+        }
+        if alert.sms.is_set() {
+            let (sms, data_dir) = (alert.sms.clone(), data_dir.clone());
+            let _ = std::thread::Builder::new().name("radiq-sms".into()).spawn(move || {
+                if let Err(e) = crate::alerts::send_sms(&sms, &text) {
+                    log_line(&data_dir, &format!("alert SMS: {e}"));
+                }
+            });
+        }
+    }
+
+    /// Sends a test alert everywhere it is set up and waits for each: "sent" or what went wrong.
+    pub fn test_alerts(&self) -> Value {
+        let alert = self.config.lock().map(|c| c.silence_alert.clone()).unwrap_or_default();
+        let (text, pc) = Self::alert_text("a test alert (the silence alarm's setup works)");
+        let outcome = |r: Result<(), String>| match r {
+            Ok(()) => json!("sent"),
+            Err(e) => json!(e),
+        };
+        std::thread::scope(|scope| {
+            let hook = alert.webhook.as_deref().is_some_and(|h| !h.trim().is_empty()).then(|| scope.spawn(|| Self::call_webhook(&alert, "test", &text, &pc, 0.0)));
+            let email = alert.email.is_set().then(|| scope.spawn(|| crate::alerts::send_email(&alert.email, &text, &text)));
+            let sms = alert.sms.is_set().then(|| scope.spawn(|| crate::alerts::send_sms(&alert.sms, &text)));
+            let join = |h: Option<std::thread::ScopedJoinHandle<Result<(), String>>>| match h {
+                None => Value::Null,
+                Some(h) => outcome(h.join().unwrap_or_else(|_| Err("failed".into()))),
+            };
+            let answer = json!({"webhook": join(hook), "email": join(email), "sms": join(sms)});
+            self.log(&format!("test alert: {answer}"));
+            answer
+        })
+    }
+
+    /// Calls the webhook (curl, 10 s at most).
+    fn call_webhook(alert: &crate::config::SilenceAlert, event: &str, text: &str, pc: &str, seconds: f64) -> Result<(), String> {
+        let hook = alert.webhook.clone().unwrap_or_default();
         let body = json!({"event": event, "message": text, "seconds": (seconds * 10.0).round() / 10.0,
                           "time": Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(), "pc": pc}).to_string();
-        let data_dir = self.data_dir.clone();
-        let _ = std::thread::Builder::new().name("radiq-webhook".into()).spawn(move || {
+        {
             let mut command = std::process::Command::new("curl");
             command.args(["-s", "-S", "-m", "10", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-w", "%{http_code}"]);
             if hook.contains("{message}") {
-                command.arg(hook.replace("{message}", &url_encode(&text)));
+                command.arg(hook.replace("{message}", &url_encode(text)));
             } else {
                 command.args(["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", &body, &hook]);
             }
@@ -969,13 +1113,15 @@ impl Engine {
             match command.output() {
                 Ok(out) => {
                     let code = String::from_utf8_lossy(&out.stdout).to_string();
-                    if !code.starts_with('2') {
-                        log_line(&data_dir, &format!("webhook {shown}: answer {code} {}", String::from_utf8_lossy(&out.stderr).trim()));
+                    if code.starts_with('2') {
+                        Ok(())
+                    } else {
+                        Err(format!("{shown}: answer {code} {}", String::from_utf8_lossy(&out.stderr).trim()).trim().to_string())
                     }
                 }
-                Err(e) => log_line(&data_dir, &format!("webhook {shown}: can't run curl: {e}")),
+                Err(e) => Err(format!("{shown}: can't run curl: {e}")),
             }
-        });
+        }
     }
 
     /// Music scheduling: tops the queue up to `keep_queued` songs from the clock of the hour each
@@ -1712,6 +1858,11 @@ impl Engine {
     pub fn silence(&self) -> Value {
         let alert = self.config.lock().unwrap().silence_alert.clone();
         let mut answer = serde_json::to_value(&alert).unwrap_or_default();
+        // the password and the API key stay in config.json
+        answer["email"]["has_password"] = json!(!alert.email.password.is_empty());
+        answer["email"].as_object_mut().map(|o| o.remove("password"));
+        answer["sms"]["has_api_key"] = json!(!alert.sms.api_key.is_empty());
+        answer["sms"].as_object_mut().map(|o| o.remove("api_key"));
         answer["state"] = self.silence_state(&self.lock());
         answer
     }
@@ -1719,18 +1870,27 @@ impl Engine {
     fn silence_state(&self, st: &State) -> Value {
         let now = self.clock.now_frame();
         let silent = if st.silence.watching { now.saturating_sub(self.clock.last_loud().max(st.silence.from)) } else { 0 };
-        json!({"alarm": st.silence.since.is_some(), "silent_seconds": (self.clock.seconds(silent) * 10.0).round() / 10.0})
+        json!({"alarm": st.silence.since.is_some(), "silent_seconds": (self.clock.seconds(silent) * 10.0).round() / 10.0,
+               "stream": self.stream_watch_state(st)})
     }
 
-    pub fn set_silence(&self, alert: crate::config::SilenceAlert) -> ApiResult {
+    pub fn set_silence(&self, mut alert: crate::config::SilenceAlert) -> ApiResult {
         alert.validate().map_err(bad)?;
         self.clock.set_silence_db(alert.threshold_db);
         {
             let mut config = self.config.lock().unwrap();
+            // not sent (the API doesn't give them back): kept
+            if alert.email.password.is_empty() {
+                alert.email.password = config.silence_alert.email.password.clone();
+            }
+            if alert.sms.api_key.is_empty() {
+                alert.sms.api_key = config.silence_alert.sms.api_key.clone();
+            }
             config.silence_alert = alert;
             config.save(&self.data_dir);
         }
         self.log("silence alert setup changed");
+        self.update_listener();
         Ok(self.silence())
     }
 
