@@ -2600,6 +2600,7 @@ impl Engine {
             "error": input.error,
             "recording": input.recorder.is_some(),
             "compressor_db": input.shared.reduction_db(),
+            "de_esser_db": input.shared.deessing_db(),
             "gate_open": input.shared.gate_open.load(Ordering::Relaxed),
         })
     }

@@ -25,8 +25,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/library?search=&offset=0&limit=200` | | `{total, count, tracks: [{path, title, artist, album, seconds, display, loudness}], scanning, scanned, last_scan, folders, loudness_pending}`; `search` matches every word in artist, title, album or path |
 | `POST /api/library/scan` | `{}` | rescans the music folders in the background (unchanged files aren't read again) |
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
-| `GET /api/input` | | the mic/line setup (below), `state` (`open`, `level_db`, `input`, `error`, `compressor_db`, `gate_open`) and `devices` (this PC's inputs, and "test-tone") |
-| `POST /api/input` | `{"device": "Microphone", "gain_db": 0, "duck_db": -12, "gate_db": -45, "compressor": "medium", "low_cut_hz": 80, "presence_db": 3}` | the equalizer: `low_cut_hz` 40-300 (null = off), `presence_db` 0-9 (around 3 kHz). Saves it in config.json (`input`) and (re)starts the input; `device` null = no input, "" = the default input |
+| `GET /api/input` | | the mic/line setup (below), `state` (`open`, `level_db`, `input`, `error`, `compressor_db`, `de_esser_db`, `gate_open`) and `devices` (this PC's inputs, and "test-tone") |
+| `POST /api/input` | `{"device": "Microphone", "gain_db": 0, "duck_db": -12, "gate_db": -45, "compressor": "medium", "low_cut_hz": 80, "presence_db": 3}` | the equalizer: `low_cut_hz` 40-300 (null = off), `presence_db` 0-9 (around 3 kHz); `de_esser` off, light, medium or strong. Saves it in config.json (`input`) and (re)starts the input; `device` null = no input, "" = the default input |
 | `POST /api/input/open` | `{"value": true}` | opens or closes the mic (409 when there is no input) |
 | `GET /api/voicetracks` | | `{recording: file or null, files: [{file, name, seconds}]}` (newest first) |
 | `POST /api/voicetracks/record` | `{"name": "Into the news"}` | starts recording the input to `voicetracks\<date time> <name>.wav` in the data folder (409 if there is no input or it records already) |
@@ -159,6 +159,10 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   "medium" 3:1 from -22, "strong" 5:1 from -26; 5 ms attack, 0.2 s release) with a make-up gain of half
   what it takes off a full-scale voice. The status shows `mic.compressor_db` (how far it turns down)
   and `mic.gate_open`. Voice-track recordings are processed the same way.
+- Before the gate, after the equalizer, a **de-esser** (`de_esser`): a crossover at 5 kHz
+  (Linkwitz-Riley, so the two bands add up to the voice), and the band above it turned down while it
+  is louder than a threshold: "light" from -30 dBFS 3:1 up to 6 dB, "medium" from -34 4:1 up to 9 dB,
+  "strong" from -38 6:1 up to 12 dB (1 ms attack, 60 ms release). `mic.de_esser_db` shows it working.
 
 ## Voice tracks
 

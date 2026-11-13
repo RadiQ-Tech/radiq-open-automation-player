@@ -37,9 +37,12 @@ pub struct LiveShared {
     /// The equalizer: the bass cut (Hz, f32 bits; 0 = off) and the presence lift (dB, f32 bits).
     pub low_cut: AtomicU32,
     pub presence: AtomicU32,
-    /// What the processing is doing: the compressor's most recent reduction (dB, f32 bits) and
-    /// whether the gate is open.
+    /// The de-esser (an index in `micfx::DE_ESSERS`; 0 = off).
+    pub de_esser: AtomicU32,
+    /// What the processing is doing: the compressor's and the de-esser's most recent reductions (dB,
+    /// f32 bits) and whether the gate is open.
     pub reduction: AtomicU32,
+    pub deessing: AtomicU32,
     pub gate_open: AtomicBool,
 }
 
@@ -56,7 +59,9 @@ impl LiveShared {
             compressor: AtomicU32::new(0),
             low_cut: AtomicU32::new(0),
             presence: AtomicU32::new(0),
+            de_esser: AtomicU32::new(0),
             reduction: AtomicU32::new(0),
+            deessing: AtomicU32::new(0),
             gate_open: AtomicBool::new(true),
         };
         shared.set(gain_db, duck_db);
@@ -76,6 +81,8 @@ impl LiveShared {
         self.compressor.store(index as u32, Ordering::Relaxed);
         self.low_cut.store((c.low_cut_hz.unwrap_or(0.0) as f32).to_bits(), Ordering::Relaxed);
         self.presence.store((c.presence_db as f32).to_bits(), Ordering::Relaxed);
+        let index = crate::micfx::DE_ESSERS.iter().position(|n| *n == c.de_esser).unwrap_or(0);
+        self.de_esser.store(index as u32, Ordering::Relaxed);
     }
 
     /// The processing settings and the gain (linear), read once per block of input.
@@ -88,6 +95,7 @@ impl LiveShared {
             compressor: crate::micfx::compressor(name),
             low_cut: (low_cut > 0.0).then_some(low_cut),
             presence_db: f32::from_bits(self.presence.load(Ordering::Relaxed)).max(0.0),
+            de_esser: crate::micfx::DE_ESSERS.get(self.de_esser.load(Ordering::Relaxed) as usize).and_then(|n| crate::micfx::de_esser(n)),
         };
         (settings, f32::from_bits(self.gain.load(Ordering::Relaxed)))
     }
@@ -96,10 +104,17 @@ impl LiveShared {
     fn processed(&self, fx: &mut crate::micfx::Processor) {
         self.reduction.store(fx.reduction_db.to_bits(), Ordering::Relaxed);
         fx.reduction_db = 0.0;
+        self.deessing.store(fx.deess_db.to_bits(), Ordering::Relaxed);
+        fx.deess_db = 0.0;
         self.gate_open.store(fx.gate_open(), Ordering::Relaxed);
     }
 
     /// How far the compressor is turning the voice down (dB, 0 or below).
+    /// How much the de-esser turned the "s" sounds down in the last block (dB, 0 or less).
+    pub fn deessing_db(&self) -> f64 {
+        -((f32::from_bits(self.deessing.load(Ordering::Relaxed)) as f64 * 10.0).round() / 10.0) + 0.0
+    }
+
     pub fn reduction_db(&self) -> f64 {
         -((f32::from_bits(self.reduction.load(Ordering::Relaxed)) as f64 * 10.0).round() / 10.0) + 0.0
     }

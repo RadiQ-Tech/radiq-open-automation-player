@@ -80,7 +80,7 @@ papo hapo.</p>"""),
 <p><i>Tools › Mic / line input…</i> inachagua chanzo cha sauti (mic au line out ya mixer), gain yake na muziki
 ushuke kiasi gani chini yake. Kitufe cha <b>Mic</b> (Ctrl+M) kinaifungua na kuifunga. Sauti inaweza
 kusafishwa hapo: <b>bass cut</b> dhidi ya mngurumo na milipuko ya "p", <b>presence</b> kwa sauti iliyo wazi
-zaidi, <b>noise gate</b> inayopunguza kelele za chumba kati ya maneno na <b>compressor</b> inayosawazisha
+zaidi, <b>de-esser</b> inayolainisha sauti kali za "s", <b>noise gate</b> inayopunguza kelele za chumba kati ya maneno na <b>compressor</b> inayosawazisha
 sauti.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) inarekodi kiunganishi (link) kutoka kwenye mic na kukiweka baada ya
 wimbo: kinaanza juu ya mwisho wa wimbo na wimbo unaofuata unaanza kinapoisha. <b>Edit…</b> inakata

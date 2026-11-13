@@ -348,6 +348,12 @@ class InputDialog(QDialog):
         self.compressor.setCurrentIndex(max(0, self.compressor.findData(info.get("compressor", "off"))))
         self.compressor.setToolTip("Evens the voice out: loud words are turned down and the voice as a whole a little up")
         form.addRow("Compressor", self.compressor)
+        self.de_esser = QComboBox()
+        for value, text in (("off", "Off"), ("light", "Light (up to 6 dB)"), ("medium", "Medium (up to 9 dB)"), ("strong", "Strong (up to 12 dB)")):
+            self.de_esser.addItem(text, value)
+        self.de_esser.setCurrentIndex(max(0, self.de_esser.findData(info.get("de_esser", "off"))))
+        self.de_esser.setToolTip("Turns down sharp \"s\" and \"sh\" sounds (above 5 kHz) while they are loud; the voice itself is left alone")
+        form.addRow("De-esser", self.de_esser)
         self.low_cut = QComboBox()
         for hz in (None, 60, 80, 100, 120, 150, 200):
             self.low_cut.addItem("Off" if hz is None else f"Below {hz} Hz", hz)
@@ -382,7 +388,7 @@ class InputDialog(QDialog):
     def config(self):
         return {"device": self.device.currentData(), "gain_db": self.gain.value(), "duck_db": -self.duck.value(),
                 "gate_db": None if self.gate.value() < -80 else self.gate.value(), "compressor": self.compressor.currentData(),
-                "low_cut_hz": self.low_cut.currentData(), "presence_db": self.presence.value()}
+                "low_cut_hz": self.low_cut.currentData(), "presence_db": self.presence.value(), "de_esser": self.de_esser.currentData()}
 
 
 class RecordsLinks:
@@ -2620,6 +2626,8 @@ class StudioWindow(QMainWindow):
         tip = mic.get("input") or mic.get("error") or "Settings → Mic / line input…"
         if mic.get("open") and mic.get("compressor_db"):
             tip += f"\ncompressor {mic['compressor_db']:.1f} dB"
+        if mic.get("open") and mic.get("de_esser_db"):
+            tip += f"\nde-esser {mic['de_esser_db']:.1f} dB"
         if mic.get("open") and mic.get("gate_open") is False:
             tip += "\nnoise gate closed"
         self.mic_label.setToolTip(tip)

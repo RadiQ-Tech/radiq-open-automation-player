@@ -104,6 +104,9 @@ pub struct InputConfig {
     pub low_cut_hz: Option<f64>,
     #[serde(default)]
     pub presence_db: f64,
+    /// The de-esser: "off", "light", "medium" or "strong".
+    #[serde(default = "default_compressor")]
+    pub de_esser: String,
 }
 
 fn default_compressor() -> String {
@@ -140,6 +143,9 @@ impl InputConfig {
         }
         if !(0.0..=crate::micfx::PRESENCE_MAX_DB).contains(&self.presence_db) {
             return Err(format!("presence_db is 0 to {}", crate::micfx::PRESENCE_MAX_DB));
+        }
+        if !crate::micfx::DE_ESSERS.contains(&self.de_esser.as_str()) {
+            return Err("de_esser is off, light, medium or strong".into());
         }
         Ok(())
     }

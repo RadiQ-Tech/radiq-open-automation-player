@@ -126,6 +126,15 @@ def main():
         results.append(check("a 6 dB presence lift (3 kHz) lifts 1 kHz by 0.8 dB", abs(lifted - (-20 + 0.76)) < 0.3, f"{lifted} dBFS"))
         info = call("GET", "/input")[1]
         results.append(check("the equalizer is saved", info.get("low_cut_hz") == 200 and info.get("presence_db") == 6, {k: info.get(k) for k in ("low_cut_hz", "presence_db")}))
+        # the de-esser turns down only loud sound above 5 kHz: the 1 kHz voice goes through as it is
+        code, answer = call("POST", "/input", {**base, "de_esser": "huge"})
+        results.append(check("a de-esser that doesn't exist is refused", code == 400 and "de_esser" in answer.get("error", ""), answer.get("error")))
+        call("POST", "/input", {**base, "de_esser": "strong"})
+        time.sleep(1.0)
+        status = call("GET", "/status")[1]
+        results.append(check("the strong de-esser leaves the voice (1 kHz) as it is", abs(max(status["level_db"]) + 20) < 0.3
+                             and status["mic"].get("de_esser_db") == 0 and call("GET", "/input")[1].get("de_esser") == "strong",
+                             f"{max(status['level_db'])} dBFS, de-esser {status['mic'].get('de_esser_db')} dB"))
         call("POST", "/input", {"device": "test-tone", "gain_db": 0, "duck_db": -12})
         call("POST", "/input/open", {"value": False})
         time.sleep(4.0)
