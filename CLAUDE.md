@@ -71,6 +71,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   jingle together held at -1 dBFS, the music alone untouched, clipping with it off: 7 checks.
 - `python tools/song_rules_test.py` - per-song rules (port 9376): rested never picked, power more
   often, slow/fast take turns with "1 in a row", the /api/songs errors: 10 checks.
+- `python tools/plan_test.py` - voice tracking ahead (port 9372): a plan made from the clock, refused
+  hours, a voice track's times, the hour queued from the plan with what's over passed: 18 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -108,6 +110,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   category (its own separations) and the tempo run; `best_tier` weighs rest by rotation.
   `Engine::timeline` gives each queued item's expected start (`starts_at`); after a hand edit
   (`State::edited`) `Engine::refit` takes back the scheduler's trailing picks (`QueueItem::auto`).
+  Picking is `Engine::picker` (what the rules remember) + `Engine::pick` (one song), used by `fill`
+  and by `make_plan`. Plans (`plans.rs`, `State::plans`, `plans.json`): an hour's items made ahead;
+  `fill` takes them (`take_planned`, `Plan::taken`) when the expected start is in that hour.
 - The window's `Api` holds each network reply and its callback in `pending` until it is done (else
   the garbage collector could free the callback first: an access violation in `finished`).
 - Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer

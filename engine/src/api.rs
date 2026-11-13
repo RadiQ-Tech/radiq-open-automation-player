@@ -61,6 +61,11 @@ fn parse<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, (u16, String)> {
     serde_json::from_str(body).map_err(|e| (400, format!("bad JSON: {e}")))
 }
 
+fn hour_of(query: &str) -> Result<chrono::NaiveDateTime, (u16, String)> {
+    let text = query_value(query, "hour").map(url_decode).ok_or((400, "hour= is missing".to_string()))?;
+    crate::plans::parse_hour(&text).map_err(|e| (400, e))
+}
+
 fn id_of(segment: &str) -> Result<u64, (u16, String)> {
     segment.parse().map_err(|_| (400, format!("\"{segment}\" is not an id")))
 }
@@ -196,6 +201,19 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(engine.song_rules(&file))
         }
         (Method::Post, ["api", "songs"]) => engine.set_song_rules(&parse::<Value>(body)?),
+        (Method::Get, ["api", "plans"]) => Ok(engine.plans()),
+        (Method::Get, ["api", "plan"]) => engine.plan(hour_of(query)?),
+        (Method::Post, ["api", "plan"]) => {
+            let body: Value = parse(body)?;
+            let hour = crate::plans::parse_hour(body["hour"].as_str().unwrap_or_default()).map_err(|e| (400, e))?;
+            if body["make"].as_bool().unwrap_or(false) {
+                engine.make_plan(hour, body["replace"].as_bool().unwrap_or(false))
+            } else {
+                let items = serde_json::from_value(body["items"].clone()).map_err(|e| (400, format!("items: {e}")))?;
+                engine.save_plan(hour, items)
+            }
+        }
+        (Method::Delete, ["api", "plan"]) => engine.delete_plan(hour_of(query)?),
         (Method::Get, ["api", "library", "folders"]) => Ok(engine.library_folders()),
         (Method::Post, ["api", "library", "folders"]) => engine.set_library_folders(parse::<Folders>(body)?.folders),
         _ => Err((404, format!("no {} {}", method, path))),

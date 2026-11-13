@@ -271,14 +271,19 @@ pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime,
     let mut last_song: std::collections::HashMap<&str, NaiveDateTime> = std::collections::HashMap::new();
     let mut last_artist: std::collections::HashMap<String, NaiveDateTime> = std::collections::HashMap::new();
     for r in recent {
-        let song = last_song.entry(r.key.as_str()).or_insert(r.at);
-        *song = (*song).max(r.at);
+        // the time nearest `at` (planned songs can be after it)
+        let nearer = |t: &mut NaiveDateTime| {
+            if (at - r.at).abs() < (at - *t).abs() {
+                *t = r.at;
+            }
+        };
+        nearer(last_song.entry(r.key.as_str()).or_insert(r.at));
         if let Some(artist) = &r.artist {
-            let seen = last_artist.entry(artist_key(artist)).or_insert(r.at);
-            *seen = (*seen).max(r.at);
+            nearer(last_artist.entry(artist_key(artist)).or_insert(r.at));
         }
     }
-    let minutes_since = |t: Option<&NaiveDateTime>| t.map(|t| (at - *t).num_minutes());
+    // before or after `at` (a song planned for later counts as near too)
+    let minutes_since = |t: Option<&NaiveDateTime>| t.map(|t| (at - *t).num_minutes().abs());
     // (rules broken, rested: None for never played, else minutes x weight, index)
     let scored: Vec<(u8, Option<f64>, usize)> = candidates
         .iter()
@@ -287,7 +292,7 @@ pub fn best_tier(candidates: &[Candidate], recent: &[Recent], at: NaiveDateTime,
         .map(|(i, c)| {
             let song = last_song.get(c.key);
             let song_ok = minutes_since(song).is_none_or(|m| m >= song_minutes as i64);
-            let artist_ok = c.artist.map(artist_key).filter(|a| !a.is_empty()).and_then(|a| last_artist.get(&a).copied()).is_none_or(|t| (at - t).num_minutes() >= artist_minutes as i64);
+            let artist_ok = c.artist.map(artist_key).filter(|a| !a.is_empty()).and_then(|a| last_artist.get(&a).copied()).is_none_or(|t| (at - t).num_minutes().abs() >= artist_minutes as i64);
             let tempo_ok = match (c.tempo, rules.tempo_run) {
                 (Some(t), Some((run, count))) if rules.max_same_tempo > 0 => t != run || count < rules.max_same_tempo,
                 _ => true,

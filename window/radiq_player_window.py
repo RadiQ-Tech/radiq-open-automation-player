@@ -14,15 +14,15 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
-from PyQt6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QByteArray, QDate, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-                             QFrame, QGridLayout, QMenu, QToolBar,
+                             QDateEdit, QFrame, QGridLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
                              QPushButton, QSlider, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QTimeEdit,
@@ -490,6 +490,341 @@ class VoiceTrackDialog(QDialog):
                 self.window.footer.setText(f"Voice track put after {title}")
             self.window.refresh_lists()
         self.api.call("POST", "/queue", body, done)
+
+    def closeEvent(self, event):
+        if self.record.isChecked():
+            self.api.call("POST", "/voicetracks/stop", {})
+        self.poll.stop()
+        super().closeEvent(event)
+
+
+class PlanDialog(QDialog):
+    """Voice tracking ahead: the music planned for a coming hour, with links recorded between its songs
+    before it is on air. When the hour comes the engine plays the plan (music scheduling on)."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.api = window.api
+        self.items = []
+        self.on_air = False
+        self.started = None
+        self.setWindowTitle("Voice tracking ahead")
+        self.resize(820, 600)
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Hour"))
+        coming = datetime.now().replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        self.day = QDateEdit(QDate(coming.year, coming.month, coming.day))
+        self.day.setCalendarPopup(True)
+        self.day.setDisplayFormat("ddd d MMM yyyy")
+        self.day.dateChanged.connect(self.load)
+        row.addWidget(self.day)
+        self.hour = QComboBox()
+        self.hour.addItems([f"{h:02d}:00" for h in range(24)])
+        self.hour.setCurrentIndex(coming.hour)
+        self.hour.currentIndexChanged.connect(self.load)
+        row.addWidget(self.hour)
+        row.addSpacing(10)
+        self.make = make_button("Make plan", self.make_plan, "primary")
+        self.make.setToolTip("Pick the hour's songs now, as the music scheduler would (its clock and rules)")
+        row.addWidget(self.make)
+        self.delete = make_button("Delete plan", self.delete_plan)
+        row.addWidget(self.delete)
+        row.addStretch()
+        layout.addLayout(row)
+        self.summary = QLabel("")
+        self.summary.setObjectName("muted")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Starts", "Title", "Length", "From"])
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.table.setColumnWidth(0, 80)
+        self.table.setColumnWidth(2, 70)
+        self.table.setColumnWidth(3, 150)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.setAlternatingRowColors(True)
+        self.table.itemSelectionChanged.connect(self.show_place)
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.table, activated=self.remove,
+                  context=Qt.ShortcutContext.WidgetShortcut)
+        layout.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        self.remove_button = make_button("Remove", self.remove)
+        self.remove_button.setToolTip("Take the selected song or voice track out of the plan")
+        row.addWidget(self.remove_button)
+        self.up = make_button("Up", lambda: self.move(-1))
+        self.down = make_button("Down", lambda: self.move(1))
+        row.addWidget(self.up)
+        row.addWidget(self.down)
+        self.edit_button = make_button("Edit…", self.edit)
+        self.edit_button.setToolTip("Trim the selected voice track on its waveform and set its level")
+        row.addWidget(self.edit_button)
+        row.addStretch()
+        layout.addLayout(row)
+
+        box = QGroupBox("Link after the selected song")
+        grid = QVBoxLayout(box)
+        row = QHBoxLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Name (e.g. Into the news)")
+        row.addWidget(self.name, 1)
+        self.record = QPushButton("●  Record")
+        self.record.setObjectName("mic")
+        self.record.setCheckable(True)
+        self.record.setToolTip("Record from the input set in Mic/line…; when you stop, it goes after the selected song")
+        self.record.clicked.connect(self.toggle)
+        row.addWidget(self.record)
+        self.timer_label = QLabel("0:00")
+        self.timer_label.setMinimumWidth(50)
+        row.addWidget(self.timer_label)
+        self.meter = QProgressBar()
+        self.meter.setObjectName("meter")
+        self.meter.setRange(0, 600)
+        self.meter.setTextVisible(False)
+        self.meter.setFixedSize(90, 8)
+        row.addWidget(self.meter)
+        grid.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Or a recording"))
+        self.recordings = QComboBox()
+        self.recordings.setMinimumWidth(260)
+        row.addWidget(self.recordings, 1)
+        self.put = make_button("Put after", self.put_recording)
+        row.addWidget(self.put)
+        grid.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Starts before the song ends"))
+        self.before = QDoubleSpinBox()
+        self.before.setRange(0, 30)
+        self.before.setSingleStep(0.5)
+        self.before.setSuffix(" s")
+        self.before.setValue(2.0)
+        self.before.setMinimumWidth(90)
+        row.addWidget(self.before)
+        row.addSpacing(12)
+        row.addWidget(QLabel("Next song starts before it ends"))
+        self.after = QDoubleSpinBox()
+        self.after.setRange(0, 30)
+        self.after.setSingleStep(0.5)
+        self.after.setSuffix(" s")
+        self.after.setMinimumWidth(90)
+        row.addWidget(self.after)
+        row.addStretch()
+        grid.addLayout(row)
+        self.place = QLabel("")
+        self.place.setObjectName("muted")
+        grid.addWidget(self.place)
+        layout.addWidget(box)
+        row = QHBoxLayout()
+        note = QLabel("The plan plays when its hour comes, with music scheduling on.")
+        note.setObjectName("muted")
+        row.addWidget(note, 1)
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        row.addWidget(close)
+        layout.addLayout(row)
+
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.tick)
+        self.poll.start(250)
+        self.load_recordings()
+        self.load()
+
+    def hour_text(self):
+        day = self.day.date()
+        return f"{day.year():04d}-{day.month():02d}-{day.day():02d}T{self.hour.currentIndex():02d}:00"
+
+    def tick(self):
+        mic = self.window.status.get("mic") or {}
+        self.meter.setValue(int(max(0, min(600, ((mic.get("level_db") or -100) + 60) * 10))))
+        if self.started is not None:
+            self.timer_label.setText(clock_text((datetime.now() - self.started).total_seconds()))
+
+    # --- the plan ---
+
+    def load(self):
+        hour = self.hour_text()
+
+        def got(answer, error):
+            if hour != self.hour_text():
+                return  # another hour was chosen meanwhile
+            self.show_plan(answer if not error else None, None if not error or "no plan" in error else error)
+        self.api.call("GET", f"/plan?hour={quote(hour)}", done=got)
+
+    def show_plan(self, plan, error=None):
+        self.items = (plan or {}).get("items", [])
+        self.on_air = bool((plan or {}).get("on_air"))
+        selected = self.selected()
+        self.table.setRowCount(len(self.items))
+        for r, item in enumerate(self.items):
+            starts = item.get("starts_at", "")[11:19]
+            voice = item.get("voice")
+            title = QTableWidgetItem(item.get("title") or item.get("file"))
+            title.setToolTip(item.get("file"))
+            if voice:
+                title.setIcon(theme.icon("voice", theme.CYAN))
+            if item.get("artist") and not voice and " - " not in title.text():
+                title.setText(f"{item['artist']} - {title.text()}")
+            cells = [QTableWidgetItem(starts), title, QTableWidgetItem(clock_text(item.get("length"))),
+                     QTableWidgetItem("Voice track" if voice else item.get("category") or "")]
+            for c, cell in enumerate(cells):
+                if item.get("taken"):
+                    cell.setForeground(QColor(theme.TEXT_FAINT))
+                self.table.setItem(r, c, cell)
+        if selected is not None and selected < len(self.items):
+            self.table.selectRow(selected)
+        if error:
+            self.summary.setText(f"⚠ {error}")
+        elif not plan:
+            self.summary.setText("No plan for this hour yet. Make plan picks its songs now (from the hour's clock), "
+                                 "so you can record the links between them.")
+        else:
+            songs = sum(1 for i in self.items if not i.get("voice"))
+            links = len(self.items) - songs
+            over = plan.get("over_by") or 0
+            ends = plan.get("ends_at", "")[11:19]
+            fit = f"{over:+.0f} s past the hour" if over > 0 else f"{-over:.0f} s before the hour" if over < 0 else "on the hour"
+            made = plan.get("made", "")[:16].replace("T", " ")
+            state = "On air: it can't be changed now. " if self.on_air else ""
+            self.summary.setText(f"{state}{songs} songs, {links} voice track{'s' if links != 1 else ''}; ends {ends} "
+                                 f"({fit}). Made {made}.")
+        editable = bool(plan) and not self.on_air
+        for widget in (self.remove_button, self.up, self.down, self.record, self.put):
+            widget.setEnabled(editable or (widget is self.record and self.record.isChecked()))
+        self.delete.setEnabled(bool(plan))
+        self.make.setText("Make again" if plan else "Make plan")
+        self.make.setEnabled(not self.on_air)
+        self.show_place()
+
+    def selected(self):
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
+        return rows[0].row() if rows else None
+
+    def show_place(self):
+        row = self.selected()
+        if row is None or row >= len(self.items):
+            self.place.setText("Select the song the link goes after")
+        else:
+            item = self.items[row]
+            self.place.setText(f"Goes after: {item.get('title')} (starts {item.get('starts_at', '')[11:19]})")
+        voice = row is not None and row < len(self.items) and bool(self.items[row].get("voice"))
+        self.edit_button.setEnabled(voice)
+
+    def make_plan(self):
+        if self.items:
+            answer = QMessageBox.question(self, "Voice tracking ahead",
+                                          "Pick this hour's songs again? Its voice tracks are taken out of the plan "
+                                          "(the recordings are kept).")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.api.call("POST", "/plan", {"hour": self.hour_text(), "make": True, "replace": bool(self.items)}, self.saved)
+
+    def delete_plan(self):
+        if QMessageBox.question(self, "Voice tracking ahead", "Delete this hour's plan? The hour's music will be "
+                                "picked as it plays.") != QMessageBox.StandardButton.Yes:
+            return
+        self.api.call("DELETE", f"/plan?hour={quote(self.hour_text())}", done=lambda _a, e: self.show_plan(None, e))
+
+    def saved(self, answer, error):
+        if error:
+            QMessageBox.warning(self, "Voice tracking ahead", error)
+            self.load()
+            return
+        self.show_plan(answer)
+
+    def send(self, items, select=None):
+        body = [{k: i[k] for k in ("file", "title", "category", "voice") if i.get(k) is not None} for i in items]
+
+        def done(answer, error):
+            self.saved(answer, error)
+            if not error and select is not None:
+                self.table.selectRow(select)
+        self.api.call("POST", "/plan", {"hour": self.hour_text(), "items": body}, done)
+
+    def remove(self):
+        row = self.selected()
+        if row is None or self.on_air:
+            return
+        self.send(self.items[:row] + self.items[row + 1:], min(row, len(self.items) - 2))
+
+    def move(self, step):
+        row = self.selected()
+        if row is None or self.on_air or not 0 <= row + step < len(self.items):
+            return
+        items = list(self.items)
+        items[row], items[row + step] = items[row + step], items[row]
+        self.send(items, row + step)
+
+    def edit(self):
+        row = self.selected()
+        if row is not None and self.items[row].get("voice"):
+            CueDialog(self.window, self.items[row]["file"]).exec()
+            self.load()
+
+    # --- the links ---
+
+    def load_recordings(self, select=None):
+        def got(answer, error):
+            if error or not answer:
+                return
+            self.recordings.clear()
+            for track in answer.get("files", []):
+                seconds = track.get("seconds")
+                self.recordings.addItem(f"{track.get('name')}  ·  {clock_text(seconds) if seconds else '?'}", track["file"])
+            if select:
+                self.recordings.setCurrentIndex(max(0, self.recordings.findData(select)))
+        self.api.call("GET", "/voicetracks", done=got)
+
+    def insert_after(self, file):
+        row = self.selected()
+        if row is None or self.on_air:
+            self.window.footer.setText("Select the song the link goes after")
+            return
+        link = {"file": file, "voice": {"overlap_before": self.before.value(), "overlap_after": self.after.value()}}
+        # the song after the link is selected next, ready for the next link
+        self.send(self.items[:row + 1] + [link] + self.items[row + 1:], min(row + 2, len(self.items)))
+
+    def put_recording(self):
+        file = self.recordings.currentData()
+        if file:
+            self.insert_after(file)
+
+    def toggle(self, on):
+        if on:
+            if self.selected() is None:
+                self.record.setChecked(False)
+                QMessageBox.information(self, "Voice tracking ahead", "Select the song the link goes after first.")
+                return
+
+            def started(_answer, error):
+                if error:
+                    self.record.setChecked(False)
+                    QMessageBox.warning(self, "Voice tracking ahead", error)
+                    return
+                self.started = datetime.now()
+                self.record.setText("■  Stop")
+            name = self.name.text().strip() or f"Link {self.hour_text()[11:13]}h"
+            self.api.call("POST", "/voicetracks/record", {"name": name}, started)
+        else:
+            def stopped(answer, error):
+                self.started = None
+                self.record.setText("●  Record")
+                if error:
+                    QMessageBox.warning(self, "Voice tracking ahead", error)
+                    return
+                self.name.clear()
+                self.load_recordings(answer.get("file"))
+                self.insert_after(answer.get("file"))
+            self.api.call("POST", "/voicetracks/stop", {}, stopped)
 
     def closeEvent(self, event):
         if self.record.isChecked():
@@ -1325,6 +1660,8 @@ class StudioWindow(QMainWindow):
         menu.addAction(a["rescan"])
         menu = bar.addMenu("&Tools")
         menu.addAction(a["voice"])
+        menu.addAction(self.action("Voice tracking ahead…", "calendar", self.plan_ahead, None,
+                                   "Plan a coming hour's music and record the links between its songs"))
         menu.addAction(self.action("Music scheduling", "music", lambda: self.tabs.setCurrentIndex(2), None,
                                    "Categories, hour clocks and the week"))
         menu.addAction(self.action("Jingle buttons", "grid", lambda: self.tabs.setCurrentIndex(3)))
@@ -2114,6 +2451,11 @@ class StudioWindow(QMainWindow):
             self.footer.setText("Select a song in the library first")
             return
         self.cue_points(files[0])
+
+    def plan_ahead(self):
+        dialog = PlanDialog(self)
+        dialog.setModal(False)
+        dialog.show()
 
     def voice_tracks(self):
         dialog = VoiceTrackDialog(self)
