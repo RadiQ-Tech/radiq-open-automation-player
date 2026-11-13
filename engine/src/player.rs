@@ -150,6 +150,9 @@ pub struct QueueItem {
     /// The music category it was picked from (music scheduling).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// Picked by the music scheduler (not added by hand).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 /// How a voice track sits between two songs.
@@ -222,6 +225,10 @@ struct State {
     music_slot: usize,
     carts_playing: Vec<CartPlaying>,
     silence: SilenceWatch,
+    /// The queue was changed by hand since the last tick (see `refit`).
+    edited: bool,
+    /// Songs taken out of the queue by hand, and when: the scheduler leaves them out for a while.
+    removed: VecDeque<(String, NaiveDateTime)>,
 }
 
 pub struct Engine {
@@ -248,6 +255,8 @@ pub struct Engine {
     wall: Mutex<WallRate>,
     /// Cue points set by hand.
     pub cues: crate::cues::Cues,
+    /// Lengths of files outside the library (read once), in seconds.
+    lengths: Mutex<HashMap<String, f64>>,
     state: Mutex<State>,
 }
 
@@ -341,6 +350,7 @@ impl Engine {
             config: Mutex::new(config),
             wall: Mutex::new(WallRate::new()),
             cues,
+            lengths: Mutex::new(HashMap::new()),
             state: Mutex::new(State {
                 play: PlayState::Stopped,
                 queue,
@@ -357,6 +367,8 @@ impl Engine {
                 music_slot: 0,
                 carts_playing: Vec::new(),
                 silence: SilenceWatch::default(),
+                edited: false,
+                removed: VecDeque::new(),
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -562,6 +574,7 @@ impl Engine {
             event_name: event.map(|e| e.name.clone()),
             category: None,
             voice: None,
+            auto: false,
         }
     }
 
@@ -573,6 +586,7 @@ impl Engine {
         self.drain_notes(&mut st);
         self.run_schedule(&mut st);
         if st.play == PlayState::Playing {
+            self.refit(&mut st);
             self.fill(&mut st);
             self.advance(&mut st);
         }
@@ -886,22 +900,8 @@ impl Engine {
         let now = Local::now().naive_local();
         // RadiQ's events of the next hours, for the timeline and as targets
         let events = self.upcoming_events(st, now, now + Duration::hours(3));
-        // when the next song added would start: after what's on air and what's queued (each until the
-        // next item starts), with the events that come between
-        let mut at = now;
-        if let Some(a) = st.active.iter().rev().find(|a| !a.outgoing) {
-            let start = a.deck.started_at().unwrap_or(a.at);
-            let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
-            let next = match a.mix.zip(a.deck.first_frame()) {
-                Some((mix, first)) => start + mix.saturating_sub(first),
-                None => (start + length).saturating_sub(self.crossfade_frames().min(length / 2)),
-            };
-            let ends = self.time_of(next).naive_local().max(now);
-            at = through_events(now, seconds_between(now, ends), &events);
-        }
-        for q in &st.queue {
-            at = through_events(at, self.air_seconds(&q.file), &events);
-        }
+        // when the next song added would start: after what's on air and what's queued
+        let (_, mut at) = self.timeline(st, now, &events);
         // what played and what's waiting, for the separation rules
         let longest = setup.song_separation_minutes.max(setup.artist_separation_minutes) as i64;
         let since = at - Duration::minutes(longest);
@@ -916,6 +916,11 @@ impl Engine {
             .collect();
         for file in st.active.iter().map(|a| &a.item.file).chain(st.queue.iter().map(|q| &q.file)) {
             recent.push(Recent { key: library::key(file), artist: artist_of(file), at: now });
+        }
+        // songs taken out by hand count as just played (they don't come straight back)
+        st.removed.retain(|(_, t)| *t >= now - Duration::minutes(longest.max(60)));
+        for (key, _) in &st.removed {
+            recent.push(Recent { key: key.clone(), artist: None, at: now });
         }
         let fillers: Vec<library::Track> = setup
             .timing
@@ -974,10 +979,75 @@ impl Engine {
             at = through_events(at, self.air_seconds(&track.path), &events);
             let mut item = self.item(st, &track.path, None);
             item.category = category;
+            item.auto = true;
             self.loudness.request(std::slice::from_ref(&track.path), true);
             st.queue.push_back(item);
             self.save_queue(st);
         }
+    }
+
+    /// When each queued item is expected to start, and when an item added after them would: after what
+    /// is on air (until the next starts: its mix point, or its end less the crossfade or a voice
+    /// track's overlap), each item in turn, and RadiQ's `events` between (hard ones cut, soft ones
+    /// follow; one set for an item's start plays before it).
+    fn timeline(&self, st: &State, now: NaiveDateTime, events: &[(NaiveDateTime, bool, f64)]) -> (Vec<NaiveDateTime>, NaiveDateTime) {
+        let mut at = now;
+        if let Some(a) = st.active.iter().rev().find(|a| !a.outgoing) {
+            let start = a.deck.started_at().unwrap_or(a.at);
+            let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
+            let end = start + length;
+            let overlap = |seconds: f64| end.saturating_sub(self.clock.frames(seconds).min(length));
+            let next = match (st.queue.front().and_then(|q| q.voice), a.item.voice, a.mix.zip(a.deck.first_frame())) {
+                (Some(v), _, _) => overlap(v.overlap_before),
+                (None, Some(v), _) => overlap(v.overlap_after),
+                (None, None, Some((mix, first))) => start + mix.saturating_sub(first),
+                (None, None, None) => end.saturating_sub(self.crossfade_frames().min(length / 2)),
+            };
+            let ends = self.time_of(next).naive_local().max(now);
+            at = through_events(now, seconds_between(now, ends), events);
+        }
+        let mut starts = Vec::with_capacity(st.queue.len());
+        for (i, q) in st.queue.iter().enumerate() {
+            starts.push(start_after_events(at, events));
+            let next_voice = st.queue.get(i + 1).and_then(|n| n.voice);
+            at = through_events(at, self.air(&q.file, q.voice, next_voice), events);
+        }
+        (starts, at)
+    }
+
+    /// After the queue was changed by hand: when a target (RadiQ's next event, the top of the hour)
+    /// is near, the songs the scheduler picked at the end of the queue are taken back, so `fill`
+    /// picks them again to reach it on time.
+    fn refit(&self, st: &mut State) {
+        if !std::mem::take(&mut st.edited) {
+            return;
+        }
+        let timing = match self.music.lock() {
+            Ok(setup) if setup.enabled && (setup.timing.to_events || setup.timing.to_hour) => setup.timing.clone(),
+            _ => return,
+        };
+        let picked = st.queue.iter().rev().take_while(|q| q.auto).count();
+        if picked == 0 {
+            return;
+        }
+        let now = Local::now().naive_local();
+        let events = self.upcoming_events(st, now, now + Duration::hours(3));
+        let (starts, _) = self.timeline(st, now, &events);
+        let first = starts[st.queue.len() - picked];
+        let Some(target) = self.target_after(first, &timing, &events) else { return };
+        if seconds_between(first, target) > 2.0 * FIT_REACH_SECONDS {
+            return;
+        }
+        for _ in 0..picked {
+            // the clock goes back a slot for each song (fillers didn't move it on)
+            if let Some(q) = st.queue.pop_back() {
+                if q.category != timing.filler {
+                    st.music_slot = st.music_slot.saturating_sub(1);
+                }
+            }
+        }
+        self.log(&format!("queue changed by hand: {picked} picked item(s) taken back to time the music to {}", target.format("%H:%M:%S")));
+        self.save_queue(st);
     }
 
     /// The next moment the music must reach on time after `at` (seconds away): RadiQ's next event
@@ -1033,21 +1103,39 @@ impl Engine {
     /// Seconds from when `file` starts until the next item starts: to its mix point, or to its end
     /// (cue out) less the crossfade.
     fn air_seconds(&self, file: &str) -> f64 {
-        let length = self
-            .library
-            .track(file)
-            .and_then(|t| t.seconds)
-            .or_else(|| deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64)))
-            .unwrap_or(210.0);
+        self.air(file, None, None)
+    }
+
+    /// `air_seconds` for a queued item: when it is a voice track (`own`), the next item starts its
+    /// `overlap_after` before it ends; before one (`next`), that one starts `overlap_before` before
+    /// it ends (no crossfade, no mix point, as `advance` does).
+    fn air(&self, file: &str, own: Option<VoiceTrack>, next: Option<VoiceTrack>) -> f64 {
+        let length = self.length_of(file);
         let (how, mix) = self.how_to_open(file);
-        let crossfade = self.config.lock().map(|c| c.crossfade_seconds).unwrap_or(0.0);
         let end = how.cue_out.unwrap_or(length).min(length);
         let start = how.cue_in.min(end);
+        if let Some(overlap) = next.map(|v| v.overlap_before).or(own.map(|v| v.overlap_after)) {
+            return (end - start - overlap).max(0.0);
+        }
+        let crossfade = self.config.lock().map(|c| c.crossfade_seconds).unwrap_or(0.0);
         let fade = crossfade.min((end - start) / 2.0);
         match mix {
             Some(m) if m + fade < end => (m - start).max(0.0),
             _ => (end - start - fade).max(0.0),
         }
+    }
+
+    /// A file's length in seconds: the library's, or read from the file once (210 s when it can't be).
+    fn length_of(&self, file: &str) -> f64 {
+        if let Some(seconds) = self.library.track(file).and_then(|t| t.seconds) {
+            return seconds;
+        }
+        if let Some(seconds) = self.lengths.lock().unwrap().get(file) {
+            return *seconds;
+        }
+        let seconds = deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64)).unwrap_or(210.0);
+        self.lengths.lock().unwrap().insert(file.to_string(), seconds);
+        seconds
     }
 
     /// RadiQ's events that play something, from `from` to `until`, not run yet: (when, hard, seconds
@@ -1417,9 +1505,27 @@ impl Engine {
         Ok(self.silence())
     }
 
+    /// The queue; while playing, each item with `starts_at`, when it is expected on air.
     pub fn queue(&self) -> Value {
         let st = self.lock();
-        json!(st.queue)
+        let now = Local::now().naive_local();
+        let starts = (st.play == PlayState::Playing).then(|| {
+            let events = self.upcoming_events(&st, now, now + Duration::hours(3));
+            self.timeline(&st, now, &events).0
+        });
+        let items: Vec<Value> = st
+            .queue
+            .iter()
+            .enumerate()
+            .map(|(i, q)| {
+                let mut item = json!(q);
+                if let Some(at) = starts.as_ref().and_then(|s| s.get(i)) {
+                    item["starts_at"] = json!(at.format("%Y-%m-%dT%H:%M:%S%.3f").to_string());
+                }
+                item
+            })
+            .collect();
+        json!(items)
     }
 
     /// Adds files (playlists are opened) at the end, or next when `next` is set.
@@ -1468,6 +1574,7 @@ impl Engine {
             for (k, item) in items.into_iter().enumerate() {
                 st.queue.insert(position + k, item);
             }
+            st.edited = true;
             self.save_queue(&st);
             return Ok(json!({"added": count}));
         }
@@ -1479,17 +1586,23 @@ impl Engine {
         } else {
             st.queue.extend(items);
         }
+        st.edited = true;
         self.save_queue(&st);
         Ok(json!({"added": count}))
     }
 
     pub fn queue_remove(&self, id: u64) -> ApiResult {
         let mut st = self.lock();
-        let before = st.queue.len();
-        st.queue.retain(|i| i.id != id);
-        if st.queue.len() == before {
+        let Some(i) = st.queue.iter().position(|q| q.id == id) else {
             return Err((404, "not in the queue".into()));
+        };
+        if let Some(item) = st.queue.remove(i) {
+            st.removed.push_back((library::key(&item.file), Local::now().naive_local()));
+            if st.removed.len() > 50 {
+                st.removed.pop_front();
+            }
         }
+        st.edited = true;
         self.save_queue(&st);
         Ok(json!({"removed": id}))
     }
@@ -2194,6 +2307,17 @@ fn through_events(at: NaiveDateTime, air: f64, events: &[(NaiveDateTime, bool, f
         }
     }
     end
+}
+
+/// When an item due at `at` really starts: after RadiQ's events set for that moment.
+fn start_after_events(at: NaiveDateTime, events: &[(NaiveDateTime, bool, f64)]) -> NaiveDateTime {
+    let mut start = at;
+    for &(when, _, seconds) in events {
+        if when >= start && when <= start + Duration::milliseconds(5) {
+            start = when + Duration::milliseconds((seconds * 1000.0).round() as i64);
+        }
+    }
+    start
 }
 
 pub fn stamp(at: chrono::DateTime<Local>) -> String {

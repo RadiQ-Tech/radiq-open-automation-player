@@ -9,7 +9,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/status` | | engine state, `version`, `pid`, what's on air (`now_playing`: title, file, started, position, duration, remaining, event, gain_db), `next`, `next_event`, `queue_length`, `volume`, `crossfade_seconds`, `output`, `output_lost`, `output_delay_ms`, `sample_rate`, `underruns`, `last_error`, `music` (`enabled`, `clock`), `silence` (`alarm`, `silent_seconds`), `mic` (`open`, `level_db`, `input`, `error`, `recording`), `stream` (`enabled`, `connected`, `since`, `bytes`, `error`), `carts_playing` (buttons), `level_db` (output peak, left and right, dBFS; -100 = silence) |
 | `POST /api/play` / `pause` / `stop` / `next` | `{}` | the new state |
 | `POST /api/quit` | `{}` | ends the engine (its watchdog too); if it was playing it plays on at its next start |
-| `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?}]` (`category`: picked by music scheduling) |
+| `GET /api/queue` | | `[{id, file, title, event_id?, event_name?, category?, auto?, starts_at?}]` (`category`: the music category; `auto: true`: picked by music scheduling; `starts_at`: while playing, when it is expected on air, local time to the ms, from the timeline below) |
 | `POST /api/queue` | `{"files": ["D:\\a.mp3", "D:\\break.m3u"], "next": false}` | `{"added": n}`; playlists are opened; `next: true` puts them first; `"after": id` after that queued or playing item (404 if it isn't there); `"voice_track": {"overlap_before": 2, "overlap_after": 0}` adds them as voice tracks |
 | `DELETE /api/queue/{id}` | | `{"removed": id}` |
 | `POST /api/queue/clear` | `{}` | |
@@ -211,6 +211,9 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   `filler` category, ends nearest the target. The music may run past it by `max_overrun_seconds` (0-60,
   default 10): a hard event fades it out on time, a soft one waits; ending early counts three times as
   much (what follows would start and be cut, or the event would wait). Fillers don't move the clock on.
+- When the queue is changed by hand (added to, or a song removed) and a target is within 30 minutes, the
+  songs the scheduler picked at the end of the queue are taken back and picked again to reach it. A
+  song removed by hand counts as just played, so it doesn't come straight back.
 - A soft event due less than 1 s after the next item would start plays instead of it (RadiQ takes a
   play up to 120 s early), so a song doesn't start a moment before it and keep it waiting.
 

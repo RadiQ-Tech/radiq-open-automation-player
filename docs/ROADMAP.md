@@ -199,8 +199,18 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (the fitting, the timeline through events) and `tools/timing_test.py` (8 checks:
   the music before a hard event ended 0.2-0.33 s past it with a filler, the event on the millisecond; a
   soft event started at +0.00 s instead of after a whole song).
-- Not done: re-fitting when the queue is changed by hand near the target, showing the expected start of
-  each queued item in the window, stretching or squeezing a song (time-stretch).
+- Not done then: re-fitting when the queue is changed by hand, the expected start of each queued item
+  in the window (both done in 0.14.0), stretching or squeezing a song (time-stretch).
+
+## Start times in the queue (0.14.0, 2026-11-13)
+
+- The queue tab has a *Starts* column: while playing, when each item is expected on air, allowing for
+  mix points, cue points, crossfades, voice-track overlaps and RadiQ's events (`starts_at` in
+  `GET /api/queue`). In the test they matched the play log to the millisecond.
+- Changing the queue by hand near an event (or the top of the hour, if timed) takes back the songs the
+  scheduler picked after it and picks them again, so the music still reaches the event on time. A
+  song removed by hand isn't picked again straight away.
+- Tests: `tools/timing_test.py` (12 checks).
 
 ## Next
 

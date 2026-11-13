@@ -63,7 +63,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/cue_test.py` - cue and mix points (port 9384): refused points, cue in/out to the ms,
   a mix point by hand, the automatic one at a library song's fade-out: 16 checks.
 - `python tools/timing_test.py` - timing the music to events (port 9379): the music before a hard
-  event ends on time (fillers), the event on the ms, a soft event on time: 8 checks.
+  event ends on time (fillers), the event on the ms, a soft event on time, the queue's expected
+  starts vs the play log, re-fitting after a song is added by hand: 12 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -95,6 +96,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   queue is topped up to `keep_queued` from the clock of the hour the song is expected to start in.
   The expected start is a timeline (`air_seconds`, `through_events`); near a target (RadiQ's next
   event, the top of the hour) `music::fit` picks what lands nearest it (`Engine::fit_to`).
+  `Engine::timeline` gives each queued item's expected start (`starts_at`); after a hand edit
+  (`State::edited`) `Engine::refit` takes back the scheduler's trailing picks (`QueueItem::auto`).
 - The window's `Api` holds each network reply and its callback in `pending` until it is done (else
   the garbage collector could free the callback first: an access violation in `finished`).
 - Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer
