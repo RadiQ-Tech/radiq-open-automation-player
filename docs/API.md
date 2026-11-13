@@ -45,7 +45,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/stream` | | the streaming setup (below; the password left out, `password_set` instead) and `state` |
 | `GET /api/streams` | | `{"servers": [...]}`: every streaming server's setup (as `GET /api/stream`, no passwords) with its `state` |
 | `POST /api/streams` | `{"servers": [{"enabled": true, "kind": "icecast", "host": "...", ...}, {"enabled": true, "kind": "shoutcast", ...}]}` | saves 1 to 4 servers (the first is config.json's `stream`, the others `more_streams`) and reconnects them; a server without `password` keeps the one saved for the same server (kind, host, port, mount), else for its place in the list; 400 says which server is wrong |
-| `POST /api/stream` | `{"enabled": true, "kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live", "user": "source", "password": "...", "bitrate": 128, "name": "RadiQ FM", "genre": "", "description": "", "url": "", "public": false}` | saves it in config.json (`stream`) and reconnects; without `password` the saved one is kept; 400 on a bad setup |
+| `POST /api/stream` | `{"enabled": true, "kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live", "user": "source", "password": "...", "bitrate": 128, "name": "RadiQ FM", "genre": "", "description": "", "url": "", "public": false, "format": "mp3", "stream_id": 1}` | saves it in config.json (`stream`) and reconnects; without `password` the saved one is kept; 400 on a bad setup |
 | `GET /api/silence` | | the silence alarm setup (below) and `state` (`alarm`, `silent_seconds`) |
 | `POST /api/silence` | `{"enabled": true, "seconds": 10, "threshold_db": -50, "skip": true, "fallback": "D:\\Fallback", "webhook": null}` | saves it in config.json (`silence_alert`) |
 | `GET /api/carts` | | `{duck_db, carts: [{button, name, file, color?, playing, position?, remaining?}]}` |
@@ -170,14 +170,20 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 ## Streaming
 
-- The program (music, jingles, mic, voice tracks) as MP3 to up to 4 Icecast or Shoutcast v1 servers
+- The program (music, jingles, mic, voice tracks) as MP3 or Ogg Vorbis to up to 4 Icecast or Shoutcast servers
   at once (e.g. a main server and a backup, or a low-quality stream), each with its own copy of the
   program, encoder, quality and connection: one server lost doesn't touch the others. At the engine's
   rate, before the master volume: turning the PC down doesn't change the stream. `/api/stream` is the
   first server; the status has `stream` (the first) and `streams` (each, with `server`: host:port/mount).
   At 64 kbps and below LAME may send at a lower sample rate (MPEG-2).
 - `kind` "icecast": `SOURCE` on `mount` with `user`/`password`. "shoutcast": the password on
-  `port` + 1 (v1 / v2 in v1 mode; `mount` and `user` are not used).
+  `port` + 1 (v1 / v2 in v1 mode; `mount` and `user` are not used). `stream_id` (1-999, default 1):
+  which stream of a Shoutcast 2 server (the password is sent as `password:#2` and the titles with
+  `sid=2`); 1 works with Shoutcast 1 too.
+- `format`: "mp3" (default) or "ogg" (Ogg Vorbis, Icecast only: `Content-Type: audio/ogg`, an average
+  bitrate). An Ogg stream carries the title itself: each new title ends the Ogg stream and starts a new
+  one with it (a chained stream; players show it), so nothing is sent to `/admin/metadata`. AAC is not
+  offered (no encoder that may be shipped freely). The status's `streams` items have `format`.
 - `bitrate`: 64, 96, 112, 128, 160, 192, 256 or 320 kbps.
 - When the connection fails or drops it is tried again every 5 s (`stream.error` says why). While
   paused the stream carries silence, so listeners stay connected.

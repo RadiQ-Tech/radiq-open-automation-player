@@ -2001,7 +2001,8 @@ impl Engine {
                 let state = shared.get(i).filter(|_| config.enabled);
                 json!({
                     "enabled": config.enabled,
-                    "server": format!("{}:{}{}", config.host, config.port, if config.kind == "icecast" { config.mount.as_str() } else { "" }),
+                    "server": config.server(),
+                    "format": config.format,
                     "connected": state.is_some_and(|s| s.connected.load(Ordering::Acquire)),
                     "since": state.and_then(|s| s.since.lock().unwrap().clone()),
                     "bytes": state.map(|s| s.bytes.load(Ordering::Relaxed)).unwrap_or(0),

@@ -1,7 +1,10 @@
-//! Streaming: the station sent to an Icecast or Shoutcast server as MP3, with the song titles.
+//! Streaming: the station sent to an Icecast or Shoutcast server as MP3 or Ogg Vorbis, with the song
+//! titles.
 //!
 //! The mixer copies the program (before the volume, so the PC's volume doesn't change the stream)
-//! into a ring (`Cmd::Tap`); this thread encodes it with LAME and sends it. When the program stops
+//! into a ring (`Cmd::Tap`); this thread encodes it (LAME, or libvorbis) and sends it. An Ogg stream
+//! gets a new title by starting a new Ogg stream with it (a "chained" stream, as Icecast and
+//! players expect). When the program stops
 //! coming (the sound card is gone) it sends silence, so listeners stay connected. A lost connection
 //! is tried again every 5 s.
 
@@ -30,6 +33,12 @@ fn default_bitrate() -> u32 {
 fn default_kind() -> String {
     "icecast".into()
 }
+fn default_format() -> String {
+    "mp3".into()
+}
+fn default_stream_id() -> u32 {
+    1
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct StreamConfig {
@@ -38,6 +47,12 @@ pub struct StreamConfig {
     /// "icecast" or "shoutcast" (the v1 protocol, which Shoutcast 2 servers accept too).
     #[serde(default = "default_kind")]
     pub kind: String,
+    /// "mp3" or "ogg" (Ogg Vorbis; Icecast only).
+    #[serde(default = "default_format")]
+    pub format: String,
+    /// Shoutcast 2 only: which of the server's streams (1 = the first, as v1 servers have).
+    #[serde(default = "default_stream_id")]
+    pub stream_id: u32,
     #[serde(default)]
     pub host: String,
     #[serde(default = "default_port")]
@@ -66,6 +81,26 @@ pub struct StreamConfig {
     pub public: bool,
 }
 
+impl StreamConfig {
+    /// Where it streams to, for the log and the status.
+    pub fn server(&self) -> String {
+        match self.kind.as_str() {
+            "icecast" => format!("{}:{}{}", self.host, self.port, self.mount),
+            _ if self.stream_id > 1 => format!("{}:{} #{}", self.host, self.port, self.stream_id),
+            _ => format!("{}:{}", self.host, self.port),
+        }
+    }
+
+    /// Shoutcast's source password: Shoutcast 2 takes "password:#2" for its second stream.
+    fn source_password(&self) -> String {
+        if self.stream_id > 1 { format!("{}:#{}", self.password, self.stream_id) } else { self.password.clone() }
+    }
+
+    fn content_type(&self) -> &'static str {
+        if self.format == "ogg" { "audio/ogg" } else { "audio/mpeg" }
+    }
+}
+
 impl Default for StreamConfig {
     fn default() -> Self {
         serde_json::from_str("{}").expect("defaults")
@@ -76,6 +111,15 @@ impl StreamConfig {
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(self.kind.as_str(), "icecast" | "shoutcast") {
             return Err("kind is icecast or shoutcast".into());
+        }
+        if !matches!(self.format.as_str(), "mp3" | "ogg") {
+            return Err("format is mp3 or ogg".into());
+        }
+        if self.format == "ogg" && self.kind == "shoutcast" {
+            return Err("Shoutcast takes MP3, not Ogg: use mp3, or an Icecast server".into());
+        }
+        if !(1..=999).contains(&self.stream_id) {
+            return Err("stream_id is 1 to 999".into());
         }
         if bitrate(self.bitrate).is_none() {
             return Err("bitrate is 64, 96, 112, 128, 160, 192, 224, 256 or 320".into());
@@ -173,7 +217,7 @@ fn run(config: StreamConfig, rate: u32, mut ring: rtrb::Consumer<f32>, shared: A
                 *shared.error.lock().unwrap() = None;
                 *shared.since.lock().unwrap() = Some(chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string());
                 shared.connected.store(true, Ordering::Release);
-                log(&format!("stream: connected to {}:{}{}", config.host, config.port, if config.kind == "icecast" { config.mount.as_str() } else { "" }));
+                log(&format!("stream: connected to {} ({})", config.server(), config.format));
                 if shared.title.lock().unwrap().is_none() {
                     *shared.title.lock().unwrap() = Some(config.name.clone()).filter(|n| !n.is_empty());
                 }
@@ -261,7 +305,7 @@ fn connect(config: &StreamConfig, rate: u32) -> Result<TcpStream, String> {
     if config.kind == "shoutcast" {
         // Shoutcast v1: the password on the port after the listeners' one, then the stream's headers
         let mut socket = open(&config.host, config.port + 1)?;
-        socket.write_all(format!("{}\r\n", config.password).as_bytes()).map_err(|e| e.to_string())?;
+        socket.write_all(format!("{}\r\n", config.source_password()).as_bytes()).map_err(|e| e.to_string())?;
         let mut first = [0u8; 64];
         let n = socket.read(&mut first).map_err(|e| format!("no answer from the server: {e}"))?;
         let answer = String::from_utf8_lossy(&first[..n]).to_string();
@@ -269,8 +313,8 @@ fn connect(config: &StreamConfig, rate: u32) -> Result<TcpStream, String> {
             return Err(format!("the server refused: {}", answer.lines().next().unwrap_or("").trim()));
         }
         let headers = format!(
-            "icy-name:{}\r\nicy-genre:{}\r\nicy-url:{}\r\nicy-pub:{}\r\nicy-br:{}\r\ncontent-type:audio/mpeg\r\n\r\n",
-            config.name, config.genre, config.url, config.public as u8, config.bitrate
+            "icy-name:{}\r\nicy-genre:{}\r\nicy-url:{}\r\nicy-pub:{}\r\nicy-br:{}\r\ncontent-type:{}\r\n\r\n",
+            config.name, config.genre, config.url, config.public as u8, config.bitrate, config.content_type()
         );
         socket.write_all(headers.as_bytes()).map_err(|e| e.to_string())?;
         return Ok(socket);
@@ -278,10 +322,10 @@ fn connect(config: &StreamConfig, rate: u32) -> Result<TcpStream, String> {
     let mut socket = open(&config.host, config.port)?;
     let auth = base64(format!("{}:{}", config.user, config.password).as_bytes());
     let request = format!(
-        "SOURCE {} HTTP/1.0\r\nHost: {}:{}\r\nAuthorization: Basic {auth}\r\nUser-Agent: {agent}\r\nContent-Type: audio/mpeg\r\n\
+        "SOURCE {} HTTP/1.0\r\nHost: {}:{}\r\nAuthorization: Basic {auth}\r\nUser-Agent: {agent}\r\nContent-Type: {}\r\n\
          Ice-Name: {}\r\nIce-Description: {}\r\nIce-Genre: {}\r\nIce-Url: {}\r\nIce-Public: {}\r\nIce-Bitrate: {}\r\n\
          Ice-Audio-Info: ice-bitrate={};ice-channels=2;ice-samplerate={rate}\r\n\r\n",
-        config.mount, config.host, config.port, config.name, config.description, config.genre, config.url, config.public as u8, config.bitrate, config.bitrate
+        config.mount, config.host, config.port, config.content_type(), config.name, config.description, config.genre, config.url, config.public as u8, config.bitrate, config.bitrate
     );
     socket.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
     let answer = read_answer(&socket)?;
@@ -296,7 +340,8 @@ fn connect(config: &StreamConfig, rate: u32) -> Result<TcpStream, String> {
 fn send_title(config: &StreamConfig, title: &str) -> Result<(), String> {
     let mut socket = open(&config.host, config.port)?;
     let request = if config.kind == "shoutcast" {
-        format!("GET /admin.cgi?pass={}&mode=updinfo&song={} HTTP/1.0\r\nUser-Agent: Mozilla/5.0 (RadiQ Player)\r\n\r\n", url_encode(&config.password), url_encode(title))
+        let sid = if config.stream_id > 1 { format!("sid={}&", config.stream_id) } else { String::new() };
+        format!("GET /admin.cgi?{sid}pass={}&mode=updinfo&song={} HTTP/1.0\r\nUser-Agent: Mozilla/5.0 (RadiQ Player)\r\n\r\n", url_encode(&config.password), url_encode(title))
     } else {
         let auth = base64(format!("{}:{}", config.user, config.password).as_bytes());
         format!(
@@ -310,22 +355,113 @@ fn send_title(config: &StreamConfig, title: &str) -> Result<(), String> {
     if status.contains(" 200") { Ok(()) } else { Err(format!("title not taken: {}", status.trim())) }
 }
 
+/// Where libvorbis writes its pages; the streaming thread takes them from here.
+#[derive(Clone, Default)]
+struct Pages(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl Write for Pages {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+enum Encoder {
+    Mp3 { lame: mp3lame_encoder::Encoder, pcm: Vec<i16> },
+    Ogg { vorbis: Option<vorbis_rs::VorbisEncoder<Pages>>, pages: Pages, rate: u32, kbps: u32, serial: i32, planar: [Vec<f32>; 2] },
+}
+
+impl Encoder {
+    fn new(config: &StreamConfig, rate: u32, title: Option<&str>) -> Result<Encoder, String> {
+        if config.format == "ogg" {
+            let serial = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1) & 0x7fff_ffff) as i32;
+            let mut encoder = Encoder::Ogg { vorbis: None, pages: Pages::default(), rate, kbps: config.bitrate, serial, planar: [Vec::new(), Vec::new()] };
+            encoder.chain(title)?;
+            return Ok(encoder);
+        }
+        let lame = mp3lame_encoder::Builder::new().ok_or("LAME didn't start".to_string()).and_then(|mut b| {
+            b.set_num_channels(2).map_err(|e| format!("{e:?}"))?;
+            b.set_sample_rate(rate).map_err(|e| format!("{e:?}"))?;
+            b.set_brate(bitrate(config.bitrate).unwrap_or(mp3lame_encoder::Bitrate::Kbps128)).map_err(|e| format!("{e:?}"))?;
+            b.set_quality(mp3lame_encoder::Quality::Good).map_err(|e| format!("{e:?}"))?;
+            b.build().map_err(|e| format!("{e:?}"))
+        });
+        Ok(Encoder::Mp3 { lame: lame.map_err(|e| format!("the MP3 encoder: {e}"))?, pcm: Vec::new() })
+    }
+
+    /// Ogg: ends the Ogg stream (if one is going) and starts the next with this title.
+    fn chain(&mut self, title: Option<&str>) -> Result<(), String> {
+        let Encoder::Ogg { vorbis, pages, rate, kbps, serial, .. } = self else { return Ok(()) };
+        if let Some(old) = vorbis.take() {
+            old.finish().map_err(|e| format!("the Ogg encoder: {e}"))?;
+        }
+        *serial = serial.wrapping_add(1) & 0x7fff_ffff;
+        let mut builder = vorbis_rs::VorbisEncoderBuilder::new_with_serial(
+            std::num::NonZeroU32::new(*rate).ok_or("no rate")?,
+            std::num::NonZeroU8::new(2).expect("2"),
+            pages.clone(),
+            *serial,
+        );
+        builder.bitrate_management_strategy(vorbis_rs::VorbisBitrateManagementStrategy::Abr {
+            average_bitrate: std::num::NonZeroU32::new(*kbps * 1000).expect("bitrate"),
+        });
+        builder.comment_tag("ENCODER", format!("RadiQ Player {}", env!("CARGO_PKG_VERSION"))).map_err(|e| format!("the Ogg encoder: {e}"))?;
+        if let Some(title) = title.filter(|t| !t.is_empty()) {
+            builder.comment_tag("TITLE", title.to_string()).map_err(|e| format!("the Ogg encoder: {e}"))?;
+        }
+        *vorbis = Some(builder.build().map_err(|e| format!("the Ogg encoder: {e}"))?);
+        Ok(())
+    }
+
+    /// Encodes interleaved stereo; what is ready to send is added to `out`.
+    fn encode(&mut self, samples: &[f32], out: &mut Vec<u8>) -> Result<(), String> {
+        match self {
+            Encoder::Mp3 { lame, pcm } => {
+                pcm.clear();
+                pcm.extend(samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16));
+                out.reserve(mp3lame_encoder::max_required_buffer_size(pcm.len() / CHANNELS));
+                lame.encode_to_vec(mp3lame_encoder::InterleavedPcm(&pcm[..]), out).map(|_| ()).map_err(|e| format!("the MP3 encoder: {e:?}"))
+            }
+            Encoder::Ogg { vorbis, pages, planar, .. } => {
+                let [left, right] = planar;
+                left.clear();
+                right.clear();
+                for frame in samples.chunks_exact(CHANNELS) {
+                    left.push(frame[0].clamp(-1.0, 1.0));
+                    right.push(frame[1].clamp(-1.0, 1.0));
+                }
+                // blocks of at most 4096 frames (libvorbis slows down with big ones)
+                if let Some(vorbis) = vorbis.as_mut() {
+                    for (l, r) in left.chunks(4096).zip(right.chunks(4096)) {
+                        vorbis.encode_audio_block([l, r]).map_err(|e| format!("the Ogg encoder: {e}"))?;
+                    }
+                }
+                out.append(&mut *pages.0.borrow_mut());
+                Ok(())
+            }
+        }
+    }
+
+    /// Ogg carries the title in the stream; MP3 servers are sent it apart.
+    fn in_stream_titles(&self) -> bool {
+        matches!(self, Encoder::Ogg { .. })
+    }
+}
+
 /// Encodes and sends until the connection fails (the reason) or the stream is stopped.
 fn send(config: &StreamConfig, rate: u32, mut socket: TcpStream, ring: &mut rtrb::Consumer<f32>, shared: &StreamShared) -> String {
-    let encoder = mp3lame_encoder::Builder::new().ok_or("LAME didn't start".to_string()).and_then(|mut b| {
-        b.set_num_channels(2).map_err(|e| format!("{e:?}"))?;
-        b.set_sample_rate(rate).map_err(|e| format!("{e:?}"))?;
-        b.set_brate(bitrate(config.bitrate).unwrap_or(mp3lame_encoder::Bitrate::Kbps128)).map_err(|e| format!("{e:?}"))?;
-        b.set_quality(mp3lame_encoder::Quality::Good).map_err(|e| format!("{e:?}"))?;
-        b.build().map_err(|e| format!("{e:?}"))
-    });
-    let mut encoder = match encoder {
+    // an Ogg stream starts with the title on air in its first header
+    let first_title = if config.format == "ogg" { shared.title.lock().unwrap().take() } else { None };
+    let mut encoder = match Encoder::new(config, rate, first_title.as_deref()) {
         Ok(e) => e,
-        Err(e) => return format!("the MP3 encoder: {e}"),
+        Err(e) => return e,
     };
     // all that is waiting (up to 1 s), so a late wake-up (macOS stretches sleeps to save power) catches up
     let most = rate as usize * CHANNELS;
-    let mut pcm: Vec<i16> = Vec::with_capacity(most);
+    let mut pcm: Vec<f32> = Vec::with_capacity(most);
     let mut mp3: Vec<u8> = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(most));
     let mut starved_since: Option<Instant> = None;
     let mut last_sound = Instant::now();
@@ -334,7 +470,7 @@ fn send(config: &StreamConfig, rate: u32, mut socket: TcpStream, ring: &mut rtrb
         pcm.clear();
         while pcm.len() < most {
             match ring.pop() {
-                Ok(s) => pcm.push((s.clamp(-1.0, 1.0) * 32767.0) as i16),
+                Ok(s) => pcm.push(s),
                 Err(_) => break,
             }
         }
@@ -346,17 +482,24 @@ fn send(config: &StreamConfig, rate: u32, mut socket: TcpStream, ring: &mut rtrb
             let since = *starved_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= Duration::from_millis(300) {
                 let frames = (last_sound.elapsed().as_secs_f64() * rate as f64) as usize;
-                pcm.resize(frames.min(rate as usize) * CHANNELS, 0);
+                pcm.resize(frames.min(rate as usize) * CHANNELS, 0.0);
                 last_sound = Instant::now();
             }
         }
         pcm.truncate(pcm.len() / CHANNELS * CHANNELS);
-        if !pcm.is_empty() {
-            mp3.clear();
-            mp3.reserve(mp3lame_encoder::max_required_buffer_size(pcm.len() / CHANNELS));
-            if let Err(e) = encoder.encode_to_vec(mp3lame_encoder::InterleavedPcm(&pcm[..]), &mut mp3) {
-                return format!("the MP3 encoder: {e:?}");
+        let title = shared.title.lock().unwrap().take();
+        if let (Some(title), true) = (title.as_ref(), encoder.in_stream_titles()) {
+            if let Err(e) = encoder.chain(Some(title)) {
+                return e;
             }
+        }
+        mp3.clear();
+        if !pcm.is_empty() {
+            if let Err(e) = encoder.encode(&pcm, &mut mp3) {
+                return e;
+            }
+        }
+        {
             if !mp3.is_empty() {
                 if let Err(e) = socket.write_all(&mp3) {
                     return format!("the connection was lost: {e}");
@@ -364,8 +507,7 @@ fn send(config: &StreamConfig, rate: u32, mut socket: TcpStream, ring: &mut rtrb
                 shared.bytes.fetch_add(mp3.len() as u64, Ordering::Relaxed);
             }
         }
-        let title = shared.title.lock().unwrap().take();
-        if let Some(title) = title {
+        if let (Some(title), false) = (title, encoder.in_stream_titles()) {
             if let Err(e) = send_title(config, &title) {
                 *shared.error.lock().unwrap() = Some(e);
             }

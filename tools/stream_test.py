@@ -1,8 +1,8 @@
 """Streaming against the engine (--device null, port 9383, a temp data folder) with fake Icecast and
 Shoutcast servers on this PC (ports 9380-9382): the source login, MP3 at the bitrate, the program's
 level whatever the PC's volume, song titles, a dropped connection taken up again, a wrong password,
-the Shoutcast v1 protocol, and two servers at once (Shoutcast and Icecast on 9382, each at its own
-bitrate).
+the Shoutcast v1 protocol, two servers at once (Shoutcast and Icecast on 9382, each at its own
+bitrate), Ogg Vorbis to Icecast (titles in the stream) and a Shoutcast 2 stream ID.
 
     python tools/stream_test.py [--log]
 """
@@ -46,6 +46,7 @@ class FakeServer:
     def __init__(self, port, kind="icecast"):
         self.kind, self.port = kind, port
         self.sources, self.titles, self.data = [], [], bytearray()
+        self.sid = None
         self.current = None
         self.listeners = [self.listen(port, self.serve_icecast)]
         if kind == "shoutcast":
@@ -114,7 +115,9 @@ class FakeServer:
         password = b""
         while not password.endswith(b"\r\n"):
             password += conn.recv(1)
-        if password.strip().decode() != ICE_PASSWORD:
+        password, _, sid = password.strip().decode().partition(":#")
+        self.sid = int(sid) if sid else None
+        if password != ICE_PASSWORD:
             conn.sendall(b"invalid password\r\n")
             conn.close()
             return
@@ -157,6 +160,35 @@ def mp3_stream(data):
         else:
             i = data.find(b"\xff", i + 1)
     return count, kbps, seconds
+
+
+def ogg_pages(data):
+    """[(serial, granule, header_type)] of the Ogg pages in data, and the Vorbis identification headers
+    [(rate, nominal bitrate)]."""
+    pages, ids, i = [], [], data.find(b"OggS")
+    while 0 <= i and i + 27 <= len(data):
+        kind = data[i + 5]
+        granule = int.from_bytes(data[i + 6:i + 14], "little", signed=True)
+        serial = int.from_bytes(data[i + 14:i + 18], "little")
+        segments = data[i + 26]
+        table = data[i + 27:i + 27 + segments]
+        body = i + 27 + segments
+        if body + sum(table) > len(data):
+            break
+        if data[body:body + 7] == b"vorbis":
+            ids.append((int.from_bytes(data[body + 12:body + 16], "little"), int.from_bytes(data[body + 20:body + 24], "little")))
+        pages.append((serial, granule, kind))
+        i = data.find(b"OggS", body + sum(table))
+    return pages, ids
+
+
+def ogg_seconds(data, rate=48000):
+    """The audio in an Ogg stream: the last granule of each logical stream, added up."""
+    last = {}
+    for serial, granule, _ in ogg_pages(data)[0]:
+        if granule >= 0:
+            last[serial] = granule
+    return sum(last.values()) / rate
 
 
 def mp3_frames(data):
@@ -293,6 +325,56 @@ def main():
         state = call("GET", "/status")[1]["stream"]
         results.append(check("turned off: disconnected", state["enabled"] is False and state["connected"] is False
                              and len(call("GET", "/streams")[1]["servers"]) == 1, state))
+
+        # Ogg Vorbis to Icecast: titles go in the stream (a new chained Ogg stream each)
+        code, answer = call("POST", "/streams", {"servers": [{**setup, "kind": "shoutcast", "format": "ogg", "password": ICE_PASSWORD}]})
+        results.append(check("Ogg to Shoutcast is refused", code == 400 and "Shoutcast" in answer.get("error", ""), answer.get("error")))
+        vorbis = FakeServer(SECOND_PORT)
+        try:
+            code, answer = call("POST", "/streams", {"servers": [{**setup, "port": SECOND_PORT, "mount": "/radiq.ogg", "format": "ogg", "bitrate": 96, "password": ICE_PASSWORD}]})
+            state = wait_connected()
+            head = vorbis.sources[0] if vorbis.sources else ""
+            results.append(check("Ogg: it connects with Content-Type audio/ogg", code == 200 and state["connected"] and "Content-Type: audio/ogg" in head
+                                 and call("GET", "/status")[1]["streams"][0].get("format") == "ogg", head.split("\r\n")[:5]))
+            time.sleep(1.0)
+            t0, s0 = time.time(), ogg_seconds(bytes(vorbis.data))
+            bytes0 = len(vorbis.data)
+            time.sleep(5.0)
+            t1, s1 = time.time(), ogg_seconds(bytes(vorbis.data))
+            first = bytes(vorbis.data)
+            pages, ids = ogg_pages(first)
+            kbps = (len(first) - bytes0) * 8 / (t1 - t0) / 1000
+            results.append(check("Ogg Vorbis at 48 kHz, 96 kbps, at real time", ids[:1] == [(48000, 96000)] and abs((s1 - s0) - (t1 - t0)) < 0.6 and 48 < kbps < 120,
+                                 f"{ids[:1]}, {s1 - s0:.2f} s in {t1 - t0:.2f} s, {kbps:.0f} kbps"))
+            results.append(check("...with the song's title in the stream, none sent to /admin", b"TITLE=music" in first and not vorbis.titles, vorbis.titles))
+            (work / "stream.ogg").write_bytes(first)
+            loud = measured(work / "stream.ogg")
+            results.append(check("...and it plays: the program at its level", loud and source and abs(loud["lufs"] - source["lufs"]) < 1.0,
+                                 f"stream {loud and loud['lufs']} LUFS, file {source['lufs']} LUFS"))
+            tone(work / "second.wav", 30.0, rate=48000, freq=660)
+            call("POST", "/queue", {"files": [str(work / "second.wav")], "next": True})
+            call("POST", "/next")
+            time.sleep(3.0)
+            pages, ids = ogg_pages(bytes(vorbis.data))
+            serials = list(dict.fromkeys(p[0] for p in pages))
+            ended = [p[0] for p in pages if p[2] & 4]
+            results.append(check("a new title: the Ogg stream ends and a new one starts with it", len(serials) >= 2 and serials[0] in ended
+                                 and b"TITLE=second" in bytes(vorbis.data) and len(ids) == len(serials), (len(serials), ended[:2])))
+        finally:
+            vorbis.close()
+        # Shoutcast 2: the second stream of a server
+        cast.sources.clear()
+        code, answer = call("POST", "/streams", {"servers": [{**setup, "kind": "shoutcast", "password": ICE_PASSWORD, "stream_id": 2}]})
+        state = wait_connected()
+        cast.titles.clear()
+        call("POST", "/next")
+        time.sleep(1.5)
+        server = call("GET", "/status")[1]["streams"][0]["server"]
+        results.append(check("Shoutcast 2 stream ID 2: \"password:#2\" and sid=2 for the titles", state["connected"] and cast.sid == 2 and server.endswith("#2")
+                             and any("sid=2&" in t for t in cast.titles), (cast.sid, server, cast.titles)))
+        code, answer = call("POST", "/streams", {"servers": [{**setup, "kind": "shoutcast", "stream_id": 0}]})
+        results.append(check("stream ID 0 is refused", code == 400, answer.get("error")))
+        call("POST", "/streams", {"servers": [{**setup, "enabled": False}]})
         results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
     finally:
         engine.terminate()

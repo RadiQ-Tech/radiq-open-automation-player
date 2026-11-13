@@ -108,7 +108,8 @@ removed or moved.</p>
 reaches the hour late, what was planned to be over is passed.</p>"""),
     ("stream", "Streaming", """
 <p><i>Tools › Streaming…</i> sends the station to up to four Icecast or Shoutcast servers at once, each at
-its own bitrate, as MP3 with the song titles. Each reconnects by itself; the status bar shows ● Streaming or
+its own bitrate, as MP3 (or Ogg Vorbis to Icecast) with the song titles. For a Shoutcast 2 server with
+several streams, set the <b>Stream ID</b>. Each reconnects by itself; the status bar shows ● Streaming or
 ● Stream down.</p>"""),
     ("silence", "Silence alarm", """
 <p><i>Tools › Silence alarm…</i> watches for dead air while playing (10 s under -50 dBFS by default). It can
