@@ -56,7 +56,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/input_test.py` - mic/line input (port 9387) with the built-in "test-tone" input:
   talk-over dip, gain, dead air, errors, the compressor and noise gate, the equalizer, the
-  de-esser, this PC's default input opened (not played): 26 checks.
+  de-esser, several mics (each its own dip), this PC's default input opened (not played): 33 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
   put after the song on air, overlaps to the millisecond, trimmed and turned up, hearing the songs on
   the headphones ("null" preview output) with the talk point and the song after: 29 checks.
@@ -132,7 +132,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   volume); `Engine::watch_silence` (each tick) counts from it only while playing with the card there.
   Webhooks go through curl in a thread. Don't point a test's webhook at a real service.
 - Mic/line input (`input.rs`): a thread holds the cpal input stream; its callback resamples into a
-  ring the mixer reads (`audio::Live`, swapped with `Cmd::Live`). Settings are atomics in
+  ring the mixer reads (`audio::Live`, swapped with `Cmd::Live(index, ..)`; up to `MAX_INPUTS`: mic 1 is
+  `Engine::input`, the others `more_inputs`, `Engine::side(i)`; voice tracks only from mic 1). Settings are atomics in
   `LiveShared`. The engine never holds the input lock and the state lock at once. The mic processing
   (`micfx.rs`: equalizer, de-esser, noise gate, compressor) runs in that callback; the mixer still applies
   the gain and the fade, so `Processor::process` returns the input times the processing only.

@@ -5,6 +5,7 @@ plays it, closing it, the mic counts against dead air, the gain, and the PC's ow
     python tools/input_test.py [--log]
 """
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -140,6 +141,50 @@ def main():
         time.sleep(4.0)
         status = call("GET", "/status")[1]
         results.append(check("...closing it with nothing playing is", status["silence"]["alarm"] is True, status["silence"]))
+
+        # several mics: a guest's mic (mic 2) opened on its own, the music dipping by the most of the open ones
+        mic1 = {"device": "test-tone", "gain_db": -20, "duck_db": -12}
+        guest = {"name": "Guest", "device": "test-tone", "gain_db": -20, "duck_db": -20}
+        # the peak of the dipped music and the mic's tone (-40 dBFS) together
+        dipped = lambda db: 20 * math.log10(10 ** ((MUSIC_DB + db) / 20) + 0.01)
+        code, answer = call("POST", "/inputs", {"inputs": [mic1, guest] * 3})
+        code2, answer2 = call("POST", "/inputs", {"inputs": [mic1, {**guest, "gain_db": 99}]})
+        results.append(check("more than 4 mics, or a wrong one, are refused (saying which)", code == 400 and code2 == 400 and "mic 2" in answer2.get("error", ""),
+                             (answer.get("error"), answer2.get("error"))))
+        code, answer = call("POST", "/inputs", {"inputs": [mic1, guest]})
+        time.sleep(0.8)
+        mics = call("GET", "/status")[1].get("mics", [])
+        results.append(check("two mics are set up and running, closed", code == 200 and [m.get("name") for m in mics] == ["Mic 1", "Guest"]
+                             and all(m["input"] == "test-tone" and m["open"] is False for m in mics), mics))
+        call("POST", "/queue", {"files": [str(work / "music.wav")]})
+        call("POST", "/play")
+        time.sleep(1.0)
+        call("POST", "/input/open", {"value": True, "mic": 2})
+        time.sleep(1.5)
+        status = call("GET", "/status")[1]
+        results.append(check("the guest's mic open: the music dips by its 20 dB, mic 1 stays closed", abs(max(status["level_db"]) - dipped(-20)) < 0.7
+                             and status["mics"][1]["open"] is True and status["mic"]["open"] is False, f"{max(status['level_db'])} dBFS"))
+        call("POST", "/input/open", {"value": True})
+        call("POST", "/input/open", {"value": False, "mic": 2})
+        time.sleep(1.5)
+        status = call("GET", "/status")[1]
+        results.append(check("mic 1 open and the guest's closed: the music dips by mic 1's 12 dB", abs(max(status["level_db"]) - dipped(-12)) < 0.7
+                             and status["mics"][1]["open"] is False and status["mic"]["open"] is True, f"{max(status['level_db'])} dBFS"))
+        code, answer = call("POST", "/input/open", {"value": True, "mic": 3})
+        results.append(check("a mic that isn't set up can't open", code == 404, answer.get("error")))
+        call("POST", "/input/open", {"value": True, "mic": 2})
+        code, answer = call("POST", "/inputs", {"inputs": [mic1]})
+        time.sleep(0.5)
+        status = call("GET", "/status")[1]
+        saved = json.loads((data / "config.json").read_text(encoding="utf-8"))
+        results.append(check("a mic taken away is closed and stopped; the setup is saved", len(status["mics"]) == 1 and len(answer["inputs"]) == 1
+                             and "more_inputs" not in saved, status["mics"]))
+        call("POST", "/inputs", {"inputs": [mic1, guest]})
+        saved = json.loads((data / "config.json").read_text(encoding="utf-8"))
+        results.append(check("...and put back, it starts closed", saved.get("more_inputs", [{}])[0].get("name") == "Guest"
+                             and call("GET", "/status")[1]["mics"][1]["open"] is False))
+        call("POST", "/input/open", {"value": False})
+        call("POST", "/stop")
 
         code, answer = call("POST", "/input", {"device": None})
         code, answer = call("POST", "/input/open", {"value": True})

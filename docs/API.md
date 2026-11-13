@@ -27,7 +27,9 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET` / `POST /api/library/folders` | `{"folders": ["D:\\Music"]}` | the music folders (with subfolders); setting them saves `music_folders` in config.json and rescans |
 | `GET /api/input` | | the mic/line setup (below), `state` (`open`, `level_db`, `input`, `error`, `compressor_db`, `de_esser_db`, `gate_open`) and `devices` (this PC's inputs, and "test-tone") |
 | `POST /api/input` | `{"device": "Microphone", "gain_db": 0, "duck_db": -12, "gate_db": -45, "compressor": "medium", "low_cut_hz": 80, "presence_db": 3}` | the equalizer: `low_cut_hz` 40-300 (null = off), `presence_db` 0-9 (around 3 kHz); `de_esser` off, light, medium or strong. Saves it in config.json (`input`) and (re)starts the input; `device` null = no input, "" = the default input |
-| `POST /api/input/open` | `{"value": true}` | opens or closes the mic (409 when there is no input) |
+| `POST /api/input/open` | `{"value": true, "mic": 2}` | opens or closes a mic (`mic` 1-4, default 1; 404 when it isn't set up, 409 when it has no input) |
+| `GET /api/inputs` | | `{"inputs": [...], "devices": [...]}`: every mic set up (as `GET /api/input`, each with `mic`: its number, and `state`) |
+| `POST /api/inputs` | `{"inputs": [{"device": "Microphone"}, {"name": "Guest", "device": "USB", "duck_db": -15}]}` | saves 1 to 4 mics (the first is mic 1, config.json's `input`; the others `more_inputs`), starts those whose input changed and uses the rest's settings at once; a mic taken away is closed; 400 says which mic is wrong |
 | `GET /api/voicetracks` | | `{recording: file or null, files: [{file, name, seconds}]}` (newest first) |
 | `POST /api/voicetracks/record` | `{"name": "Into the news"}` | starts recording the input to `voicetracks\<date time> <name>.wav` in the data folder (409 if there is no input or it records already) |
 | `POST /api/voicetracks/record` | `{"name": "Into the news", "before": "D:\\a.mp3", "after": "D:\\b.mp3", "lead": 10, "overlap_before": 2}` | with `before`: hearing the songs on the headphones (`preview_device`). The last `lead` seconds of `before` play there and recording starts `overlap_before` before it ends: `{waiting: true, talk_in}` (the status' `mic.recording` turns true then); 409 when no headphones output is set |
@@ -142,6 +144,11 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   before. Jingle buttons use cue in and out.
 
 ## Mic / line input
+
+- Up to 4 inputs at once (`/api/inputs`): mic 1 and, say, a guest's mic or a phone line. Each has its
+  own `name` (up to 30 letters; empty: "Mic 2"...), input, gain, dip and processing, and is opened on
+  its own; the music dips by the most of those open. Voice tracks are recorded from mic 1. The status
+  has `mic` (mic 1) and `mics` (each set up: `mic`, `name` and its state).
 
 - `input.device` (part of its name) is captured all the time but heard only while the mic is open;
   it is closed at every start. Opening fades it in over 50 ms and dips the music by `duck_db`
