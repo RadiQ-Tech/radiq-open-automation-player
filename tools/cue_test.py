@@ -96,7 +96,7 @@ def main():
     data = work / "data"
     data.mkdir()
     (data / "config.json").write_text(json.dumps({"music_folders": [str(music)], "crossfade_seconds": 0, "trim_silence": False,
-                                                  "normalize_loudness": False, "resume_on_start": False}), encoding="utf-8")
+                                                  "normalize_loudness": False, "resume_on_start": False, "preview_device": "null"}), encoding="utf-8")
     engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     results = []
@@ -199,6 +199,22 @@ def main():
                              f"{wave_info.get('seconds')} s, {len(peaks)} points: {peaks[:2]} ... {peaks[20:22]} ... {peaks[90:91]} ... {peaks[-1:]}"))
         code, answer = call("GET", f"/waveform?file={urllib.parse.quote(str(media / 'nowhere.wav'))}")
         results.append(check("...a file that isn't there is a 404", code == 404, answer.get("error")))
+
+        # listening around the points on the headphones ("null": timed, no sound): c.wav, cue in at 4 s
+        c = str(media / "c.wav")
+        call("POST", "/cues", {"file": c, "cue_in": 4.0})
+        code, answer = call("POST", "/preview", {"file": c, "from": 1.0, "seconds": 2})
+        results.append(check("as on air, it starts at the cue in at the earliest", code == 200 and answer.get("from") == 4.0, answer))
+        code, answer = call("POST", "/preview", {"file": c, "from": 1.0, "seconds": 2, "raw": True})
+        time.sleep(1.0)
+        heard = (call("GET", "/status")[1].get("preview") or {}).get("before")
+        results.append(check("raw: from before the cue in (what is cut is heard)", code == 200 and answer.get("from") == 1.0 and heard is not None and 0.8 < heard < 1.2,
+                             (answer.get("from"), heard)))
+        time.sleep(1.5)
+        results.append(check("...for the seconds asked (2 s), then it stops", (call("GET", "/status")[1].get("preview") or {}).get("before") is None))
+        code, answer = call("POST", "/preview", {"file": c, "seconds": 0})
+        results.append(check("0 seconds is refused", code == 400, answer.get("error")))
+        call("POST", "/cues", {"file": c})
         status = call("GET", "/status")[1]
         results.append(check("no underruns", status.get("underruns") == 0, status.get("underruns")))
     finally:

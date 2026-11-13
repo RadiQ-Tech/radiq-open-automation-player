@@ -2142,10 +2142,21 @@ impl Engine {
     }
 
     /// Plays `file` from `from` seconds in the file (at least its cue in) in a slot of the preview
-    /// output, with its cue points and loudness as on air.
-    fn preview_file(&self, side: &mut PreviewSide, slot: usize, file: &str, from: f64) -> Result<(), (u16, String)> {
+    /// output, with its cue points and loudness as on air; `raw`: from `from` whatever the cue points
+    /// and with nothing trimmed (to hear around them). `seconds`: only that long.
+    fn preview_file(&self, side: &mut PreviewSide, slot: usize, file: &str, from: f64, raw: bool, seconds: Option<f64>) -> Result<(), (u16, String)> {
         let (mut how, _) = self.how_to_open(file);
-        how.cue_in = how.cue_in.max(from);
+        if raw {
+            how.cue_in = from.max(0.0);
+            how.cue_out = None;
+            how.silence = None;
+        } else {
+            how.cue_in = how.cue_in.max(from);
+        }
+        if let Some(seconds) = seconds {
+            let until = how.cue_in + seconds;
+            how.cue_out = Some(how.cue_out.map_or(until, |out| out.min(until)));
+        }
         how.seek = true;
         let preview = self.preview_out(side)?;
         let (deck, ring) = deck::open(0, file, preview.rate, how).map_err(|e| (404, e))?;
@@ -2158,13 +2169,23 @@ impl Engine {
         self.cues.get(file).cue_out.unwrap_or(length).min(length)
     }
 
-    /// POST /api/preview: plays a file on the headphones (`from` seconds; negative: before its end).
+    /// POST /api/preview: plays a file on the headphones (`from` seconds; negative: before its end;
+    /// `raw`: whatever its cue points; `seconds`: only that long).
     pub fn preview(&self, body: &Value) -> ApiResult {
         let file = body["file"].as_str().filter(|f| !f.is_empty()).ok_or_else(|| bad("file is missing"))?.to_string();
         let from = body["from"].as_f64().unwrap_or(0.0);
-        let start = if from < 0.0 { (self.end_of(&file) + from).max(0.0) } else { from };
+        let raw = body["raw"].as_bool().unwrap_or(false);
+        let seconds = match &body["seconds"] {
+            Value::Null => None,
+            v => Some(v.as_f64().filter(|s| *s > 0.0 && *s <= 600.0).ok_or_else(|| bad("seconds is more than 0, at most 600"))?),
+        };
+        let end = if raw { self.length_of(&file) } else { self.end_of(&file) };
+        let mut start = if from < 0.0 { (end + from).max(0.0) } else { from };
+        if !raw {
+            start = start.max(self.cues.get(&file).cue_in.unwrap_or(0.0));
+        }
         let mut side = self.preview.lock().unwrap();
-        self.preview_file(&mut side, crate::preview::BEFORE, &file, start)?;
+        self.preview_file(&mut side, crate::preview::BEFORE, &file, start, raw, seconds)?;
         Ok(json!({"file": file, "from": (start * 1000.0).round() / 1000.0}))
     }
 
@@ -2231,7 +2252,7 @@ impl Engine {
             return Err((409, "not recording yet".into()));
         }
         let (how, _) = self.how_to_open(&file);
-        self.preview_file(&mut side, crate::preview::AFTER, &file, how.cue_in)?;
+        self.preview_file(&mut side, crate::preview::AFTER, &file, how.cue_in, false, None)?;
         side.next_started = Some(Instant::now());
         Ok(json!({"playing": file}))
     }
@@ -2271,7 +2292,7 @@ impl Engine {
         if side.talk.is_some() {
             return Err((409, "already waiting to record".into()));
         }
-        self.preview_file(&mut side, crate::preview::BEFORE, &before, from)?;
+        self.preview_file(&mut side, crate::preview::BEFORE, &before, from, false, None)?;
         side.talk = Some(Talk { at, name, deadline: Instant::now() + StdDuration::from_secs_f64(at + 3.0) });
         side.after = after;
         side.rec_started = None;

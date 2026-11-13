@@ -955,6 +955,7 @@ class Waveform(QWidget):
     in seconds); the mouse wheel zooms in and out around the pointer."""
 
     clicked = pyqtSignal(float)
+    listen = pyqtSignal(float)
     COLORS = {"cue_in": theme.GREEN, "mix": theme.AMBER, "cue_out": theme.RED}
     LABELS = {"cue_in": "in", "mix": "mix", "cue_out": "out"}
 
@@ -967,6 +968,7 @@ class Waveform(QWidget):
         self.points, self.auto_mix = {}, None
         self.view = (0.0, 0.0)
         self.hover = None
+        self.playhead = None
         self.note = "Reading the waveform…"
 
     def set_wave(self, seconds, peaks):
@@ -1044,6 +1046,10 @@ class Waveform(QWidget):
             p.setPen(QPen(QColor(color), 2))
             p.drawLine(int(x), 0, int(x), h - ruler)
             p.drawText(QPointF(x + 3, 12 if key != "mix" else 26), self.LABELS[key])
+        if self.playhead is not None and start <= self.playhead <= end:
+            p.setPen(QPen(QColor(theme.TEXT_STRONG), 2))
+            x = self.x_of(self.playhead)
+            p.drawLine(int(x), 0, int(x), h - ruler)
         if self.hover is not None:
             p.setPen(QColor(theme.TEXT_SOFT))
             x = self.x_of(self.hover)
@@ -1054,6 +1060,13 @@ class Waveform(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.peaks:
             self.clicked.emit(round(self.t_of(event.position().x()), 2))
+        elif event.button() == Qt.MouseButton.RightButton and self.peaks:
+            self.listen.emit(round(self.t_of(event.position().x()), 2))
+
+    def set_playhead(self, seconds):
+        if seconds != self.playhead:
+            self.playhead = seconds
+            self.update()
 
     def mouseMoveEvent(self, event):
         if not self.peaks:
@@ -1093,7 +1106,7 @@ class CueDialog(QDialog):
         self.window = window
         self.file = file
         self.setWindowTitle("Cue points and level")
-        self.resize(780, 560)
+        self.resize(780, 600)
         layout = QVBoxLayout(self)
         name = QLabel(Path(file).name)
         name.setObjectName("section")
@@ -1105,7 +1118,25 @@ class CueDialog(QDialog):
         layout.addWidget(self.about)
         self.wave = Waveform()
         self.wave.clicked.connect(self.wave_clicked)
+        self.wave.listen.connect(lambda at: self.listen(at, 8.0))
         layout.addWidget(self.wave, 1)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Listen (headphones)"))
+        for text, slot, tip in (("Around cue in", self.listen_in, "From 3 s before the cue in to 3 s after it"),
+                                ("Around mix", self.listen_mix, "From 4 s before the mix point (set or automatic) to 4 s after it"),
+                                ("Around cue out", self.listen_out, "The last 5 s before the cue out (or the end) and 2 s past it")):
+            button = make_button(text, slot)
+            button.setToolTip(tip + ". Right-click the waveform to listen from anywhere.")
+            button.setAutoDefault(False)
+            row.addWidget(button)
+        stop = make_button("Stop", self.stop_listening)
+        stop.setAutoDefault(False)
+        row.addWidget(stop)
+        row.addStretch()
+        layout.addLayout(row)
+        self.listen_from = None
+        self.playing = QTimer(self)
+        self.playing.timeout.connect(self.follow)
         row = QHBoxLayout()
         row.addWidget(QLabel("Clicking the waveform sets"))
         self.click_sets = QComboBox()
@@ -1174,6 +1205,56 @@ class CueDialog(QDialog):
         layout.addLayout(buttons)
         self.window.api.call("GET", "/cues?file=" + quote(file), done=self.loaded)
         self.window.api.call("GET", f"/waveform?points=4000&file={quote(file)}", done=self.got_wave)
+
+    # --- listening on the headphones, whatever the cue points (to hear what is cut) ---
+
+    def point(self, key):
+        use, box, _ = self.fields[key]
+        return box.value() if use.isChecked() else None
+
+    def listen_in(self):
+        self.listen(max(0.0, (self.point("cue_in") or 0.0) - 3.0), 6.0)
+
+    def listen_mix(self):
+        mix = self.point("mix") if self.point("mix") is not None else self.auto_mix
+        if mix is None:
+            self.about.setText("No mix point: set one, or listen around the cue out.")
+            return
+        self.listen(max(0.0, mix - 4.0), 8.0)
+
+    def listen_out(self):
+        out = self.point("cue_out")
+        end = out if out is not None else self.wave.seconds
+        self.listen(max(0.0, end - 5.0), 7.0)
+
+    def listen(self, at, seconds):
+        def started(answer, error):
+            if error:
+                self.about.setText(f"⚠ {error}")
+                return
+            self.listen_from = answer.get("from", at)
+            self.playing.start(100)
+        self.window.api.call("POST", "/preview", {"file": self.file, "from": round(at, 3), "seconds": seconds, "raw": True}, started)
+
+    def follow(self):
+        def got(status, error):
+            heard = None if error or not status else (status.get("preview") or {}).get("before")
+            if heard is None or self.listen_from is None:
+                self.playing.stop()
+                self.wave.set_playhead(None)
+            else:
+                self.wave.set_playhead(self.listen_from + heard)
+        self.window.api.call("GET", "/status", done=got)
+
+    def stop_listening(self):
+        self.window.api.call("POST", "/preview/stop", {})
+        self.listen_from = None
+
+    def done(self, result):
+        if self.listen_from is not None:
+            self.stop_listening()
+        self.playing.stop()
+        super().done(result)
 
     def got_wave(self, answer, error):
         if error or not isinstance(answer, dict):
