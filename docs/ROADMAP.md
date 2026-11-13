@@ -271,8 +271,8 @@ air, or with headphones, before a station uses it.
   around the pointer (down to 2 s across), and the time under the pointer is shown.
 - Tests: `tools/cue_test.py` (18 checks; new: a file's waveform - length, leading silence, level, the
   fade - and a missing file).
-- Not done: listening around the points (it needs a second output, a "cue" channel), mix points that
-  depend on the next song's intro.
+- Not done then: listening around the points (done after 0.16.0, on the headphones output), mix
+  points that depend on the next song's intro.
 
 ## Voice-track editing (after 0.16.0, not released yet)
 
@@ -295,7 +295,7 @@ air, or with headphones, before a station uses it.
   plan on air can't be changed. The scheduler keeps planned songs apart from the music it picks
   around them (a song planned for later counts as near too).
 - Tests: `tools/plan_test.py` (18 checks).
-- Not done: hearing the songs around a link while recording, re-picking one song of a plan, plans
+- Not done then: hearing the songs around a link while recording (done after 0.16.0), re-picking one song of a plan, plans
   for several hours at once.
 
 ## Hearing the songs while recording (after 0.16.0, not released yet)
@@ -336,6 +336,15 @@ air, or with headphones, before a station uses it.
   (given way to first when nothing else fits), and works with "Same tempo in a row at most".
 - Tests: a unit test and `tools/song_rules_test.py` (12 checks; new: saved, ~45 songs played with no
   slow-fast jump).
+
+## Listening around cue points (after 0.16.0, not released yet)
+
+- Cue points and level… → **Listen (headphones)**: *Around cue in* (3 s each side), *Around mix* (the
+  set or automatic one, 4 s each side), *Around cue out* (5 s before, 2 s past), *Stop*; a right-click
+  on the waveform plays 8 s from there. It plays raw (whatever the cue points: what is cut is heard),
+  with a playhead on the waveform. `POST /api/preview` got `raw` and `seconds`.
+- Tests: `tools/cue_test.py` (22 checks; new: as on air from the cue in, raw from before it, the
+  length asked, 0 s refused).
 
 ## Next
 
