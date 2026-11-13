@@ -46,7 +46,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/e2e_test.py [--log]` - runs the release engine with `--device null` on port 9399 and a
   temp data folder: crossfade gaps exact, hard event within 2 ms (it is 0 ms), soft event, missing file,
   play log, no underruns, events close together, sound card lost and back (`--debug`), silence
-  trimming, the library (a generated ID3-tagged MP3), loudness. 36 checks.
+  trimming, the library (a generated ID3-tagged MP3), loudness, the limiter. 38 checks.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
   song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
@@ -79,6 +79,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `DeckShared::end_frames` (the last audible frame) stops the mixer and gives `final_length`.
 - Loudness (`loudness.rs`): one worker thread measures files (`deck::measure`) into `loudness.json`;
   the gain is fixed when a deck opens and applied in `Pusher::emit` (the decoder thread, not the mixer).
+  The limiter (`limiter.rs`) follows it there: it holds frames back inside but puts out as many as
+  go in, in step (`finish` at the file's end), so lengths and starts stay exact.
+- Wall clock vs frames: `Engine::frame_of`/`time_of` allow for the wall clock's measured rate
+  (`WallRate`, sampled each tick), so events stay on time while the system slews its clock.
 - Music scheduling (`music.rs` the rules, `Engine::fill` in player.rs): each tick while playing, the
   queue is topped up to `keep_queued` from the clock of the hour the song is expected to start in.
 - The window's `Api` holds each network reply and its callback in `pending` until it is done (else

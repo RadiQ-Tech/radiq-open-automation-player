@@ -264,6 +264,7 @@ class OptionsDialog(QDialog):
         self.target.setRange(-30, -6)
         self.target.setDecimals(1)
         self.target.setSuffix(" LUFS")
+        self.limiter = QCheckBox("Limiter: nothing louder than -1 dBFS")
         self.trim.toggled.connect(self.trim_level.setEnabled)
         self.normalize.toggled.connect(self.target.setEnabled)
         self.trim_level.setMaximumWidth(160)
@@ -271,9 +272,10 @@ class OptionsDialog(QDialog):
         return page(
             group("Silence", self.trim, ("Quieter than", self.trim_level),
                   hint("Songs, ads and RadiQ's breaks then follow each other tightly.")),
-            group("Loudness", self.normalize, ("Target", self.target),
+            group("Loudness", self.normalize, ("Target", self.target), self.limiter,
                   hint("Each file is measured once (EBU R128). -16 LUFS suits most stations; a file is turned "
-                       "up by at most 10 dB.")))
+                       "up by at most 10 dB. The limiter turns down the loudest moments smoothly, so quiet "
+                       "songs can be turned up further and loud MP3s don't distort.")))
 
     # --- loading ---
 
@@ -285,7 +287,7 @@ class OptionsDialog(QDialog):
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
         for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.trim_level,
-                       self.normalize, self.target):
+                       self.normalize, self.target, self.limiter):
             widget.setEnabled(False)
 
     def engine_loaded(self, settings, error):
@@ -293,7 +295,7 @@ class OptionsDialog(QDialog):
             self.note.setText(f"⚠ The engine's settings couldn't be read: {error or 'no answer'}")
             return
         self.engine = settings
-        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.normalize):
+        for widget in (self.resume, self.device_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter):
             widget.setEnabled(True)
         self.resume.setChecked(bool(settings.get("resume_on_start")))
         self.delay.setValue(int(round(settings.get("output_delay_ms") or 0)))
@@ -304,6 +306,7 @@ class OptionsDialog(QDialog):
         self.normalize.setChecked(bool(settings.get("normalize_loudness")))
         self.target.setValue(float(settings.get("loudness_target") or -16))
         self.target.setEnabled(self.normalize.isChecked())
+        self.limiter.setChecked(settings.get("limiter", True) is not False)
         self.show_restart(settings.get("restart_needed"))
         self.fill_devices()
 
@@ -366,7 +369,8 @@ class OptionsDialog(QDialog):
             body = {"resume_on_start": self.resume.isChecked(), "device": self.device_box.currentData(),
                     "output_delay_ms": self.delay.value(), "crossfade_seconds": self.crossfade.value(),
                     "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
-                    "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value()}
+                    "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),
+                    "limiter": self.limiter.isChecked()}
             self.window.api.call("POST", "/settings", body, after)
         else:
             after({}, None)

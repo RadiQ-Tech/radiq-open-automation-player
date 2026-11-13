@@ -45,8 +45,8 @@ box sets how much songs overlap (0 = gapless). The volume is this PC's output on
 <p>The queue is what plays next, top first. <i>File › Add files…</i> (Ctrl+O) adds to the end,
 <i>Play next…</i> (Ctrl+Shift+O) puts files first. Playlists (.m3u, .m3u8, .pls) are opened into their
 songs. Select rows and press Delete to remove them.</p>
-<p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness
-(<a href="page:options">Options › Sound › Files</a>).</p>"""),
+<p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness, with a
+limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>).</p>"""),
     ("library", "Library", """
 <p>The Library tab lists every audio file in the music folders and their subfolders, with the tags. Type
 words in the search to find songs by artist, title, album or folder; then <i>Add to queue</i> or
@@ -319,6 +319,10 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.11.0", "2026-11-13", ["A limiter: nothing louder than -1 dBFS, so quiet songs can be turned up further and "
+                              "loud MP3s don't distort (Options › Files).",
+                              "Streaming keeps up when the PC is busy; events stay on time while it corrects its clock.",
+                              "Builds for Windows, Linux and macOS."]),
     ("0.10.0", "2026-11-11", ["Streaming to Icecast and Shoutcast (MP3), with song titles; reconnects by itself.",
                               "A RadiQ look: splash, menus, icon bar, on-air panel, level meters, status bar.",
                               "Settings › Options (start-up, theme, sound card, trimming, loudness); Tools menu; "

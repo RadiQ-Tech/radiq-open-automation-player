@@ -49,6 +49,10 @@ pub struct Config {
     /// Play every file at the same loudness (each is measured once, EBU R128).
     #[serde(default = "yes")]
     pub normalize_loudness: bool,
+    /// No sample above -1 dBFS (a look-ahead limiter on every file), so quiet files can be turned up
+    /// further and loud MP3s don't clip.
+    #[serde(default = "yes")]
+    pub limiter: bool,
     /// The loudness files are brought to, in LUFS.
     #[serde(default = "default_loudness_target")]
     pub loudness_target: f64,
@@ -165,7 +169,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default() }
+        Config { listen: default_listen(), device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), input: InputConfig::default(), stream: crate::stream::StreamConfig::default() }
     }
 }
 

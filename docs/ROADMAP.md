@@ -71,8 +71,7 @@ air, or with headphones, before a station uses it.
   `loudness.json`; events and the queue first, then the library. Played at -16 LUFS by default.
 - Boost limited to +10 dB and by the peak (-1 dBFS); loud masters (D:\music: median -10 LUFS) are
   turned down about 6 dB.
-- Not done: a limiter (needed to boost quiet files further without clipping), and settings in the
-  window (config.json only for now).
+- Not done then: a limiter (done in 0.11.0), and settings in the window (done: Options › Files).
 
 ## Music scheduling (0.5.0, 2026-11-11)
 
@@ -159,6 +158,19 @@ air, or with headphones, before a station uses it.
   ahead started 2 ms late. The engine now measures the wall clock's rate over the last ~10 s and allows
   for it; a jump (the time set by hand) starts the measure again. The end-to-end test compares song
   gaps with the wall clock's measured rate (a song plays at the card's clock).
+
+## Limiter (0.11.0, 2026-11-13)
+
+- A look-ahead peak limiter on every file, in its decoder after the loudness gain (the mixer is
+  untouched): nothing above -1 dBFS. 5 ms look-ahead, the gain glides down before a peak and back up
+  over ~150 ms; no delay overall, so lengths and starts stay exact to the frame.
+- Quiet files may now be turned up 6 dB past their peak (still at most +10 dB); loud MP3s that decode
+  above full scale are limited instead of clipped. On by default; Options › Files, `/api/settings`.
+- Tests: `cargo test` (frames out = frames in, in step; peaks under the ceiling, a smooth glide; a file
+  that starts or ends on a peak) and two e2e checks (a quiet file with loud clicks turned up 5.8 dB
+  past its peak; its clicks held at -1 dBFS on the level meter). 38 e2e checks.
+- Not done: a limiter on the whole program (the sum of a crossfade, jingles and the mic can still go
+  above -1 dBFS; the output is clipped at full scale), multiband processing.
 
 ## Next
 

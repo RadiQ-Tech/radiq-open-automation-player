@@ -69,6 +69,21 @@ def padded(path, before, seconds, after, rate=48000, freq=500.0):
         w.writeframes(bytes(frames))
 
 
+def peaky(path, seconds, rate=48000):
+    # a quiet tone (-27 dBFS) with a 1 ms click near full scale (-0.8 dBFS) twice a second: its
+    # loudness asks for a boost, its peaks allow none without a limiter
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        frames = bytearray()
+        for i in range(int(seconds * rate)):
+            click = i % (rate // 2) < rate // 1000
+            v = (30000 if (i // 24) % 2 else -30000) if click else int(1500 * math.sin(2 * math.pi * 1000 * i / rate))
+            frames += struct.pack("<h", v) * 2
+        w.writeframes(bytes(frames))
+
+
 def tagged_mp3(path, title, artist, seconds=1.0):
     # an MP3 of silent frames (MPEG-1 Layer III, 128 kbit/s, 44.1 kHz) with an ID3v2.3 title and artist.
     # (Symphonia 0.6 drops WAV INFO tags, so MP3, the usual radio format, is what is tested.)
@@ -115,6 +130,7 @@ def main():
     padded(media / "padded.wav", 1.5, 2.0, 2.0)
     tone(media / "loud.wav", 3.0, freq=1000, amp=16000)
     tone(media / "quiet.wav", 3.0, freq=1000, amp=4000)  # 12 dB quieter
+    peaky(media / "peaky.wav", 4.0)
     music = work / "music"
     (music / "Bongo").mkdir(parents=True)
     tagged_mp3(music / "Bongo" / "track01.mp3", "Kamwambie", "Diamond")
@@ -309,6 +325,32 @@ def main():
         time.sleep(0.5)
         now = call("GET", "/status").get("now_playing") or {}
         results.append(check("the quiet file plays turned up", abs((now.get("gain_db") or 0) - quiet.get("gain_db", 99)) < 0.05, now.get("gain_db")))
+        call("POST", "/queue/clear", {})
+
+        # 10b. the limiter: a quiet file with loud clicks is turned up past its peak, and nothing that
+        # plays goes above -1 dBFS (the meter is after the volume)
+        call("POST", "/stop")
+        path = urllib.parse.quote(str(media / "peaky.wav"))
+        peaks = {}
+        for _ in range(40):
+            peaks = call("GET", f"/loudness?file={path}").get("loudness") or {}
+            if peaks:
+                break
+            time.sleep(0.25)
+        peak_db = 20 * math.log10(peaks.get("peak") or 1e-9)
+        results.append(check("the limiter lets a quiet file with loud clicks be turned up past its peak",
+                             (peaks.get("gain_db") or 0) > -1.0 - peak_db + 3.0, f"gain {peaks.get('gain_db')} dB, peak {peak_db:.1f} dBFS"))
+        call("POST", "/queue", {"files": [str(media / "peaky.wav")]})
+        call("POST", "/play")
+        time.sleep(0.3)
+        loudest = -100.0
+        for _ in range(50):
+            loudest = max(loudest, *call("GET", "/status").get("level_db", [-100.0]))
+            time.sleep(0.05)
+        ceiling = -1.0 + 20 * math.log10(VOLUME / 100)
+        results.append(check(f"...and its clicks are held at -1 dBFS ({ceiling:.1f} dB at volume {VOLUME})",
+                             ceiling - 1.5 < loudest <= ceiling + 0.1, f"loudest {loudest:.1f} dB"))
+        call("POST", "/stop")
         call("POST", "/queue/clear", {})
 
         # 11. stop, the log on disk, underruns
