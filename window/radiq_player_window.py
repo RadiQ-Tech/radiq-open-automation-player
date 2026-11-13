@@ -18,9 +18,9 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from PyQt6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl
+from PyQt6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                              QFrame, QGridLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
@@ -496,6 +496,136 @@ def seconds_text(seconds):
     return f"{int(minutes)}:{rest:05.2f}"
 
 
+class Waveform(QWidget):
+    """A file's waveform with its cue points. Clicking or dragging sets the chosen point (`clicked`,
+    in seconds); the mouse wheel zooms in and out around the pointer."""
+
+    clicked = pyqtSignal(float)
+    COLORS = {"cue_in": theme.GREEN, "mix": theme.AMBER, "cue_out": theme.RED}
+    LABELS = {"cue_in": "in", "mix": "mix", "cue_out": "out"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(130)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.peaks, self.seconds = [], 0.0
+        self.points, self.auto_mix = {}, None
+        self.view = (0.0, 0.0)
+        self.hover = None
+        self.note = "Reading the waveform…"
+
+    def set_wave(self, seconds, peaks):
+        self.seconds, self.peaks = max(seconds, 0.001), peaks
+        self.view = (0.0, self.seconds)
+        self.note = "" if peaks else "No waveform"
+        self.update()
+
+    def set_points(self, points, auto_mix=None):
+        self.points, self.auto_mix = dict(points), auto_mix
+        self.update()
+
+    def x_of(self, t):
+        start, end = self.view
+        return (t - start) / max(end - start, 1e-6) * self.width()
+
+    def t_of(self, x):
+        start, end = self.view
+        return min(max(start + x / max(self.width(), 1) * (end - start), 0.0), self.seconds)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QColor(theme.FIELD))
+        p.setPen(QColor(theme.BORDER))
+        p.drawRect(0, 0, w - 1, h - 1)
+        ruler = 16
+        mid = (h - ruler) / 2
+        if not self.peaks:
+            p.setPen(QColor(theme.TEXT_DIM))
+            p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, self.note)
+            return
+        # the peaks: each pixel column shows the loudest part under it
+        n = len(self.peaks)
+        start, end = self.view
+        p.setPen(QColor(theme.CYAN))
+        for x in range(w):
+            a = int(self.t_of(x) / self.seconds * n)
+            b = max(int(self.t_of(x + 1) / self.seconds * n), a + 1)
+            peak = max(self.peaks[a:b], default=0.0)
+            half = max(peak * (mid - 4), 0.5)
+            p.drawLine(x, int(mid - half), x, int(mid + half))
+        # what isn't played (before the cue in, after the cue out) is shaded
+        shade = QColor(theme.BACKGROUND)
+        shade.setAlpha(170)
+        if self.points.get("cue_in") is not None:
+            p.fillRect(QRectF(0, 0, self.x_of(self.points["cue_in"]), h - ruler), shade)
+        if self.points.get("cue_out") is not None:
+            x = self.x_of(self.points["cue_out"])
+            p.fillRect(QRectF(x, 0, w - x, h - ruler), shade)
+        # the time ruler
+        span = end - start
+        step = next((s for s in (0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300) if span / s <= 10), 600)
+        p.setPen(QColor(theme.TEXT_DIM))
+        t = (int(start / step) + 1) * step
+        while t < end:
+            x = self.x_of(t)
+            p.drawLine(int(x), h - ruler, int(x), h - ruler + 4)
+            p.drawText(QRectF(x - 40, h - ruler + 2, 80, ruler), Qt.AlignmentFlag.AlignCenter, f"{int(t // 60)}:{int(round(t)) % 60:02d}" if step >= 1 else f"{t:.1f}")
+            t += step
+        # the points
+        if self.auto_mix is not None and self.points.get("mix") is None:
+            pen = QPen(QColor(theme.AMBER))
+            pen.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            x = self.x_of(self.auto_mix)
+            p.drawLine(int(x), 0, int(x), h - ruler)
+            p.drawText(QPointF(x + 3, 12), "mix (auto)")
+        for key, color in self.COLORS.items():
+            value = self.points.get(key)
+            if value is None:
+                continue
+            x = self.x_of(value)
+            p.setPen(QPen(QColor(color), 2))
+            p.drawLine(int(x), 0, int(x), h - ruler)
+            p.drawText(QPointF(x + 3, 12 if key != "mix" else 26), self.LABELS[key])
+        if self.hover is not None:
+            p.setPen(QColor(theme.TEXT_SOFT))
+            x = self.x_of(self.hover)
+            p.drawLine(int(x), 0, int(x), h - ruler)
+            text = f"{self.hover:.2f} s"
+            p.drawText(QPointF(min(x + 4, w - 60), h - ruler - 4), text)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.peaks:
+            self.clicked.emit(round(self.t_of(event.position().x()), 2))
+
+    def mouseMoveEvent(self, event):
+        if not self.peaks:
+            return
+        self.hover = self.t_of(event.position().x())
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self.clicked.emit(round(self.hover, 2))
+        self.update()
+
+    def leaveEvent(self, event):
+        self.hover = None
+        self.update()
+
+    def wheelEvent(self, event):
+        if not self.peaks:
+            return
+        at = self.t_of(event.position().x())
+        start, end = self.view
+        factor = 0.5 if event.angleDelta().y() > 0 else 2.0
+        span = min(max((end - start) * factor, 2.0), self.seconds)
+        frac = (at - start) / max(end - start, 1e-6)
+        start = min(max(at - frac * span, 0.0), self.seconds - span)
+        self.view = (start, start + span)
+        self.update()
+
+
 class CueDialog(QDialog):
     """A file's cue points: where it starts (cue in), where the next song starts over it (mix) and where
     it ends (cue out), in seconds in the file."""
@@ -509,7 +639,7 @@ class CueDialog(QDialog):
         self.window = window
         self.file = file
         self.setWindowTitle("Cue points")
-        self.resize(560, 360)
+        self.resize(780, 520)
         layout = QVBoxLayout(self)
         name = QLabel(Path(file).name)
         name.setObjectName("section")
@@ -519,6 +649,22 @@ class CueDialog(QDialog):
         self.about.setWordWrap(True)
         self.about.setObjectName("hint")
         layout.addWidget(self.about)
+        self.wave = Waveform()
+        self.wave.clicked.connect(self.wave_clicked)
+        layout.addWidget(self.wave, 1)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Clicking the waveform sets"))
+        self.click_sets = QComboBox()
+        for key, label, _ in self.POINTS:
+            self.click_sets.addItem(label, key)
+        self.click_sets.setCurrentIndex(1)
+        row.addWidget(self.click_sets)
+        zoom = QLabel("(the mouse wheel zooms in and out)")
+        zoom.setObjectName("hint")
+        row.addWidget(zoom)
+        row.addStretch()
+        layout.addLayout(row)
+        self.auto_mix = None
         form = QFormLayout()
         form.setHorizontalSpacing(16)
         self.fields = {}
@@ -538,6 +684,8 @@ class CueDialog(QDialog):
             shown.setObjectName("hint")
             use.toggled.connect(box.setEnabled)
             box.valueChanged.connect(lambda value, shown=shown: shown.setText(seconds_text(value)))
+            use.toggled.connect(lambda _: self.show_points())
+            box.valueChanged.connect(lambda _: self.show_points())
             row.addWidget(use)
             row.addWidget(box)
             row.addWidget(shown)
@@ -550,7 +698,6 @@ class CueDialog(QDialog):
         hint.setWordWrap(True)
         hint.setObjectName("hint")
         layout.addWidget(hint)
-        layout.addStretch()
         buttons = QHBoxLayout()
         clear = make_button("Clear", self.clear)
         clear.setAutoDefault(False)
@@ -563,6 +710,24 @@ class CueDialog(QDialog):
         buttons.addWidget(make_button("Close", self.reject))
         layout.addLayout(buttons)
         self.window.api.call("GET", "/cues?file=" + quote(file), done=self.loaded)
+        self.window.api.call("GET", f"/waveform?points=4000&file={quote(file)}", done=self.got_wave)
+
+    def got_wave(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.wave.note = f"No waveform: {error or 'no answer'}"
+            self.wave.update()
+            return
+        self.wave.set_wave(answer.get("seconds") or 0.0, answer.get("peaks") or [])
+
+    def show_points(self):
+        if hasattr(self, "wave"):
+            points = {key: box.value() if use.isChecked() else None for key, (use, box, _) in self.fields.items()}
+            self.wave.set_points(points, self.auto_mix)
+
+    def wave_clicked(self, seconds):
+        use, box, _ = self.fields[self.click_sets.currentData()]
+        use.setChecked(True)
+        box.setValue(seconds)
 
     def loaded(self, answer, error):
         if error or not isinstance(answer, dict):
@@ -578,6 +743,8 @@ class CueDialog(QDialog):
             shown.setText(seconds_text(box.value()))
             use.setChecked(value is not None)
         parts = [f"Length {seconds_text(length)}." if length else "Length not known until it plays."]
+        self.auto_mix = answer.get("plays_with_mix") if answer.get("auto_mix") else None
+        self.show_points()
         if answer.get("auto_mix"):
             parts.append(f"It mixes at {seconds_text(answer['plays_with_mix'])}, where its fade-out begins (automatic).")
         elif answer.get("mix") is None and answer.get("fade_at") is not None and not answer.get("in_library"):

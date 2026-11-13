@@ -182,8 +182,9 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (the points' checks) and `tools/cue_test.py` (16 checks: refused points, cue in
   and out to the millisecond, a mix point by hand, one inside the crossfade passed over, the automatic
   one found and used, trimmed silence allowed for, none outside the library or when off).
-- Not done: a waveform to set the points by eye and listening around them, mix points that depend on
-  the next song (its intro), cue points from other players' files (RadioBOSS, mAirList tags).
+- Not done then: a waveform to set the points by eye (done after 0.16.0), listening around them, mix
+  points that depend on the next song (its intro), cue points from other players' files (RadioBOSS,
+  mAirList tags).
 
 ## Timing the hour (0.13.0, 2026-11-13)
 
@@ -260,6 +261,17 @@ air, or with headphones, before a station uses it.
   values refused, "strong" took the -20 dBFS test tone to -14.0 dBFS turning down 4.4 dB, the gate
   took it to -50 dBFS under its threshold and let it through over it).
 - Not done: an equalizer (bass cut for the mic), a de-esser, several inputs.
+
+## A waveform for cue points (after 0.16.0, not released yet)
+
+- The Cue points… window draws the file's waveform (`GET /api/waveform`, read once, ~0.1 s for 20 s of
+  WAV) with its cue in (green), mix (amber), cue out (red) and the automatic mix point (dashed); what
+  isn't played is shaded. Clicking or dragging sets the point chosen under it; the mouse wheel zooms in
+  around the pointer (down to 2 s across), and the time under the pointer is shown.
+- Tests: `tools/cue_test.py` (18 checks; new: a file's waveform - length, leading silence, level, the
+  fade - and a missing file).
+- Not done: listening around the points (it needs a second output, a "cue" channel), mix points that
+  depend on the next song's intro.
 
 ## Next
 
