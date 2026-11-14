@@ -107,9 +107,9 @@ Open it with <i>Tools › Music scheduling</i>. To prepare an hour before it is 
 <p>The Jingles tab has groups of 24 buttons: the station's jingles, a program's own, and so on. Choose the
 group at the top; the pencil beside it adds, renames, moves or deletes groups (▶ before a group's name: one
 of its jingles is playing). F1 to F12 play the first twelve buttons of the group shown.</p>
-<p>A jingle plays at once over the music. Click it again to stop it. <b>Volume</b> is the volume of all
-jingles (on top of the loudness levelling: 0 dB plays them as loud as the music), and <b>Music dips</b>
-how much quieter the music (the playlist) gets while one plays (0 = not at all). Both change a jingle
+<p>A jingle plays at once over the music. Click it again to stop it. <b>Volume</b> is the volume of the
+group's jingles (each group has its own; on top of the loudness levelling: 0 dB plays them as loud as the music), and <b>Music dips</b>
+how much quieter the music (the playlist) gets while one of the group plays (0 = not at all). Both change a jingle
 playing at once.</p>
 <p>Right-click a button to choose its file, rename it, give it a colour, or set its own <b>volume</b>, its own
 <b>music dip</b> (e.g. a bed under the presenter can dip the music more), <b>loop</b> (it plays again and

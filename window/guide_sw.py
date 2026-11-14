@@ -96,8 +96,8 @@ Ifungue kwa <i>Tools › Music scheduling</i>. Kuandaa saa kabla haijawa hewani,
 kundi juu; penseli iliyo kando yake inaongeza, inabadilisha jina, inahamisha au inafuta makundi (▶ kabla ya
 jina la kundi: jingle yake moja inapigwa). F1 hadi F12 vinapiga vitufe kumi na viwili vya kwanza vya kundi
 linaloonekana.</p>
-<p>Jingle inapigwa papo hapo juu ya muziki. Ibofye tena kuisimamisha. <b>Volume</b> ni sauti ya jingle zote,
-juu ya usawazishaji wa sauti (0 dB: sawa na muziki), na <b>Music dips</b> ni kiasi muziki (playlist)
+<p>Jingle inapigwa papo hapo juu ya muziki. Ibofye tena kuisimamisha. <b>Volume</b> ni sauti ya jingle za kundi
+hilo (kila kundi lina yake), juu ya usawazishaji wa sauti (0 dB: sawa na muziki), na <b>Music dips</b> ni kiasi muziki (playlist)
 unashuka wakati jingle inapigwa (0 = haushuki). Zote zinabadilisha jingle inayopigwa papo hapo.</p>
 <p>Bofya kitufe kulia kuchagua faili lake, kulipa jina, rangi, au kuweka <b>volume</b> yake, <b>music dip</b>
 yake (mfano muziki wa chini ya mtangazaji unaweza kushusha muziki zaidi), <b>loop</b> (inajirudia bila

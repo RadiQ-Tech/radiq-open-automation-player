@@ -354,10 +354,15 @@ def window_checks(media, appdata, engine, results):
     results.append(check("Jingles: the groups are listed; a button of the group chosen plays (its marks shown)",
                          call("GET", "/status")[1].get("carts_playing") == [[2, 1]] and "Intro" in shown and "↻" in shown,
                          shown.replace(chr(10), " | ")))
-    window.cart_volume.stepUp()   # an arrow click: saved without Enter
-    wait(lambda: call("GET", "/carts")[1].get("volume_db") == 1, 4.0)
-    results.append(check("Jingles: the volume arrow saves at once (no Enter needed)", call("GET", "/carts")[1].get("volume_db") == 1,
-                         call("GET", "/carts")[1].get("volume_db")))
+    window.cart_volume.stepUp()   # an arrow click (group 2 shown): saved without Enter, for this group only
+    group_volumes = lambda: [g.get("volume_db") for g in call("GET", "/carts")[1].get("groups", [])]
+    wait(lambda: group_volumes() == [0, 1], 4.0)
+    results.append(check("Jingles: the volume arrow saves at once (no Enter), for the group shown only", group_volumes() == [0, 1],
+                         group_volumes()))
+    window.cart_group_box.setCurrentIndex(0)
+    wait(lambda: window.cart_volume.value() == 0, 2.0)
+    results.append(check("...the other group shows its own volume", window.cart_volume.value() == 0, window.cart_volume.value()))
+    window.cart_group_box.setCurrentIndex(1)
     window.stop_carts()
     wait(lambda: call("GET", "/status")[1].get("carts_playing") == [], 4.0)
     window.cart_group_box.setCurrentIndex(0)
