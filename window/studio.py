@@ -3,10 +3,31 @@ the colours the log gives each kind of item."""
 import zlib
 
 from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPalette
+from PyQt6.QtWidgets import QLabel, QSizePolicy, QWidget
 
 import theme
+
+class ElidedLabel(QLabel):
+    """One line that ends with "…" when it is longer than the room it has (it never pushes or runs into
+    what is beside it, such as the countdown); the whole text is in its tooltip."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(1)
+
+    def setText(self, text):
+        super().setText(text)
+        self.setToolTip(text)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        rect = self.contentsRect()
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, rect.width())
+        self.style().drawItemText(painter, rect, int(self.alignment() | Qt.AlignmentFlag.AlignVCenter), self.palette(),
+                                  self.isEnabled(), text, QPalette.ColorRole.WindowText)
+
 
 # a category's colour comes from its name, so it stays the same everywhere and between runs
 CATEGORY_COLOURS = ["#00C8F5", "#7C5CFF", "#22C55E", "#EC4899", "#14B8A6", "#EAB308", "#60A5FA", "#F472B6", "#A3E635"]
