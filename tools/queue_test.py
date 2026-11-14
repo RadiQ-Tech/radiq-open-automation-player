@@ -590,6 +590,38 @@ def window_checks(media, appdata, engine, results):
     for i in ids:
         call("DELETE", f"/events/{i}")
 
+    # the alert before a timed event: a line across the window and the countdown in red, N seconds before
+    window.window_settings["event_alert_seconds"] = 10
+    soon = (datetime.now() + timedelta(seconds=7)).strftime("%H:%M:%S")
+    code, alert_event = call("POST", "/events", {"name": "Alert me", "time": soon, "files": []})   # a screen event: nothing plays
+    def alerting():
+        window.refresh_status()
+        return window.event_alert.isVisible() and "Alert me" in window.event_alert.text()
+    shown = wait(alerting, 6.0)
+    text = window.event_alert.text()
+    results.append(check("event alert: 10 s before, a line across the window says what starts (the countdown red)",
+                         shown and "starts in" in text and window.next_event.property("alert") in ("on", "off"), text))
+    wait(lambda: (window.refresh_status(), False)[1], 9.0)
+    results.append(check("...gone once it has started", not window.event_alert.isVisible() and window.next_event.property("alert") == "",
+                         window.event_alert.text()))
+    window.window_settings["event_alert_seconds"] = 0
+    window.show_event_alert({"name": "Off", "in_seconds": 3, "hard": True}, "playing")
+    off = window.event_alert.isVisible()
+    window.window_settings["event_alert_seconds"] = 10
+    window.show_event_alert({"name": "Far", "in_seconds": 45, "hard": True}, "playing")
+    far = window.event_alert.isVisible()
+    results.append(check("...turned off (0) or the event further away than the setting: no alert", not off and not far, (off, far)))
+    call("DELETE", f"/events/{alert_event['id']}")
+    dialog = w.options.OptionsDialog(window)
+    wait(lambda: dialog.event_alert.value() == 10, 3.0)
+    loaded = dialog.event_alert.value()
+    dialog.event_alert.setValue(15)
+    dialog.apply(False)
+    dialog.close()
+    results.append(check("...set in Options › General › Timed events (10 s by default), saved",
+                         loaded == 10 and window.window_settings.get("event_alert_seconds") == 15, (loaded, window.window_settings.get("event_alert_seconds"))))
+    window.window_settings["event_alert_seconds"] = 10
+
     # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
     asked = []
     real_question = w.QMessageBox.question

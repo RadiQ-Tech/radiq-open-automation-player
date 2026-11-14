@@ -129,7 +129,11 @@ ziwekee alama kwenye jedwali. Orodha ya Events inaonyesha mstari kwa kila wakati
 inaonyesha nafasi ya kila moja ("1 of 3"). Bofya kulia moja › <i>Move</i> › First, Up, Down au Last
 kubadilisha mpangilio.</p>
 <p><b>Bofya kulia tukio</b> kupata <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (linabaki kwenye orodha,
-kwa rangi hafifu na "(off)", na halipigwi), <i>Move</i>, <i>Run now</i> na <i>Delete</i>.</p>"""),
+kwa rangi hafifu na "(off)", na halipigwi), <i>Move</i>, <i>Run now</i> na <i>Delete</i>.</p>
+<p><b>Tahadhari.</b> Sekunde chache kabla tukio halijaanza, muda unaohesabiwa juu (<i>Next timed event</i>)
+unakuwa mwekundu na kumulika, na mstari kwenye upana wa dirisha unaonyesha kinachoanza na jinsi gani. Sekunde
+ngapi (10 mwanzoni; 0 inazima): <i>Settings › Options › General › Timed events</i>. Haitoi sauti (ingeenda
+hewani).</p>"""),
     ("mic", "Mic na voice tracks", """
 <p><i>Tools › Mic / line input…</i> inachagua chanzo cha sauti (mic au line out ya mixer), gain yake na muziki
 ushuke kiasi gani chini yake. Kitufe cha <b>Mic</b> (Ctrl+M) kinaifungua na kuifunga. Sauti inaweza

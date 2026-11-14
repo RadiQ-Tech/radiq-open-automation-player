@@ -2600,6 +2600,12 @@ class StudioWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self.build_top_bar())
+        # a line across the window a few seconds before a timed event (Options › General › Timed events)
+        self.event_alert = QLabel("")
+        self.event_alert.setObjectName("event_alert")
+        self.event_alert.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.event_alert.hide()
+        outer.addWidget(self.event_alert)
 
         # left: the deck on air, the queue and the log (played too); right: files, library, jingles, events
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -3981,6 +3987,7 @@ class StudioWindow(QMainWindow):
         self.next_length.setText(studio.length_text(seconds))
         event = status.get("next_event")
         self.next_event.setText(f"{event['name']}  {clock_text(event['in_seconds'])}" if event else "None")
+        self.show_event_alert(event, state)
         self.next_event.setToolTip((f"At {event['at'][11:19]}: " + ("exactly at its time (hard)" if event['hard'] else "after the song (soft)"))
                                    if event else "")
         if not self.volume.isSliderDown():
@@ -4871,6 +4878,25 @@ class StudioWindow(QMainWindow):
             if (event["id"], time) == getattr(self, "moved_event", None):   # the event just moved: selected in its
                 table.selectRow(row)                                          # new place, once (then the user's choice)
                 self.moved_event = None
+
+    def show_event_alert(self, event, state):
+        """A few seconds before a timed event (Options: `event_alert_seconds`, 0 = off): the countdown at the
+        top flashes red (twice a second) and a line across the window says what starts and how."""
+        alert = int(self.window_settings.get("event_alert_seconds", 10) or 0)
+        seconds = event.get("in_seconds") if event else None
+        due = bool(alert) and seconds is not None and 0 <= seconds <= alert   # stopped too: a hard event starts by itself
+        if due:
+            flash = "on" if int(time.monotonic() * 2) % 2 == 0 else "off"
+            how = "exactly on time" if event.get("hard", True) else "after the song"
+            self.event_alert.setText(f"⚠  {event['name']}  starts in {clock_text(seconds)}  ·  {how}")
+        else:
+            flash = ""
+        self.event_alert.setVisible(due)
+        for label in (self.next_event, self.event_alert):
+            if label.property("alert") != flash:
+                label.setProperty("alert", flash)
+                label.style().unpolish(label)
+                label.style().polish(label)
 
     def show_played(self, played, error):
         """The play log (GET /api/played), newest first: the Log tab's "Played"."""
