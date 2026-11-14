@@ -533,6 +533,8 @@ air, or with headphones, before a station uses it.
 - Pause holds the song where it is: its position and countdown stand still, and it goes on from there;
   the next song and its crossfade come as much later (before, only the sound stopped: the song went on
   counting and the next one came in at its old time). `tools/e2e_test.py` checks it.
+- Closing the window (or File › Shut down the engine) quits with `{"stop": true}`: the next start waits for
+  Play; a crash or power cut still plays on. The queue's coloured rows are filled edge to edge (`browser.RowFill`).
 - The transport: Play lit while playing, Pause lit (amber) while paused. **Repeat playlist** (each item started
   goes back to the end of the queue) and **Repeat track** (the song on air is put first in the queue again once
   it starts; Next takes that copy out and goes on), config `repeat`, `POST /api/repeat`; RadiQ's events and

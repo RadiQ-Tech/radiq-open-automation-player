@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QDir, QMimeData, QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QFileSystemModel, QPainter, QPen
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSplitter,
+from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSplitter, QStyledItemDelegate,
                              QTableWidget, QTableWidgetItem, QTreeView, QVBoxLayout, QWidget)
 
 import theme
@@ -47,6 +47,17 @@ class PathTable(QTableWidget):
         return data
 
 
+class RowFill(QStyledItemDelegate):
+    """Paints a cell's background over its whole rectangle (the stylesheet's item padding would leave a gap
+    around it), so a coloured row, such as the song on air, is one band."""
+
+    def paint(self, painter, option, index):
+        background = index.data(Qt.ItemDataRole.BackgroundRole)
+        if background is not None:
+            painter.fillRect(option.rect, background)
+        super().paint(painter, option, index)
+
+
 class QueueTable(QTableWidget):
     """The queue: takes files and folders dropped on it (from Files, the Library or Windows Explorer) and
     says where they go with `dropped(paths, row)`: they go before `row` (the table's row count: at the end).
@@ -59,6 +70,7 @@ class QueueTable(QTableWidget):
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
+        self.setItemDelegate(RowFill(self))
         self.drop_row = None
 
     def row_for(self, position):

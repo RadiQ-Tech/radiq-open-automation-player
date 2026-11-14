@@ -349,6 +349,9 @@ def window_checks(media, appdata, engine, results):
         alive = False
     results.append(check("setting off: closing the window leaves the engine running", alive))
     window.window_settings["engine_with_window"] = True
+    call("POST", "/queue", {"files": [str(media / "x.wav")]})
+    call("POST", "/play")   # playing when the window closes: the next start still waits for Play
+    time.sleep(1.2)
     window.show()  # closed already: shown again so it can be closed again
     window.close()
     try:
@@ -378,6 +381,8 @@ def main():
                 time.sleep(0.1)
         engine_checks(media, results)
         window_checks(media, work / "appdata", engine, results)
+        state = json.loads((data / "state.json").read_text(encoding="utf-8"))
+        results.append(check("closed with the window while playing: the next start waits for Play", state.get("playing") is False, state))
     finally:
         engine.kill()
         engine.wait()

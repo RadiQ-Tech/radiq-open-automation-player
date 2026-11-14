@@ -1882,9 +1882,16 @@ impl Engine {
     }
 
     /// Ends the engine on purpose (exit code 0: the watchdog doesn't restart it). The play state is
-    /// kept, so the next start plays on if it was playing.
-    pub fn quit(&self) -> ApiResult {
-        self.log("quit (asked through the API)");
+    /// kept, so the next start plays on if it was playing; with `stop` (the window closed, the engine
+    /// shut down) it is kept as stopped, so the next start waits for Play.
+    pub fn quit(&self, stop: bool) -> ApiResult {
+        if stop {
+            let mut st = self.lock();
+            st.play = PlayState::Stopped;
+            st.saved_play = Some(PlayState::Stopped);
+            let _ = std::fs::write(self.data_dir.join("state.json"), json!({"playing": false}).to_string());
+        }
+        self.log(if stop { "quit (asked through the API): the next start waits for Play" } else { "quit (asked through the API)" });
         std::thread::spawn(|| {
             std::thread::sleep(StdDuration::from_millis(200));
             std::process::exit(0);

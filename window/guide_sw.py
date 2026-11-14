@@ -8,7 +8,9 @@ LANGUAGE = "Lugha"
 GUIDE = [
     ("start", "Kuanza", """
 <p>RadiQ Player ni programu mbili: <b>engine</b> (injini), inayopiga redio, na <b>dirisha</b> hili, linaloiongoza.
-Ukifungua dirisha, linawasha engine; ukilifunga, engine inazimika pia. Dirisha likikwama, muziki unaendelea.
+Ukifungua dirisha, linawasha engine; ukilifunga, engine inazimika pia, na ukilifungua tena hakuna kinachopigwa
+mpaka ubonyeze Play. Dirisha likikwama, muziki unaendelea (na baada ya kukwama au umeme kukatika engine
+inaendelea kupiga pale ilipokuwa).
 (Ili engine iendelee kupiga bila dirisha, zima <i>Close the engine when I close the window</i> katika
 <a href="page:options">Settings › Options › General</a>.)</p>
 <p> Ili redio ianze kupiga mara tu kompyuta inapowashwa,
