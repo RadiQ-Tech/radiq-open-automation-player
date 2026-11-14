@@ -47,7 +47,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/e2e_test.py [--log]` - runs the release engine with `--device null` on port 9399 and a
   temp data folder: crossfade gaps exact, hard event within 2 ms (it is 0 ms), soft event, missing file,
   play log, no underruns, events close together, sound card lost and back (`--debug`), silence
-  trimming, the library (a generated ID3-tagged MP3), loudness, the limiter. 38 checks.
+  trimming, the library (a generated ID3-tagged MP3), loudness, the limiter, pause (the position held, the
+  next song as much later). 41 checks.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
   song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
@@ -148,6 +149,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `fill` takes them (`take_planned`, `Plan::taken`) when the expected start is in that hour.
 - The window's `Api` holds each network reply and its callback in `pending` until it is done (else
   the garbage collector could free the callback first: an access violation in `finished`).
+- Pause: the mixer holds the timeline of what is paused (`Mixer::render` moves started decks'
+  `start_frame`, waiting voices' `at` and pending fades later each buffer; `Clock::paused_frames`), and
+  `tick` moves `Active::at` of what waits by as much; a paused status shows `consumed` as the position.
 - Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer
   dips the music (`duck`) while any plays. They live in `State::carts_playing`, not `active`, so the
   queue logic never sees them.

@@ -530,6 +530,9 @@ air, or with headphones, before a station uses it.
   and its subfolders (in a thread, the first 1000), dragged out as files; it opens at the folder used
   last. The Library drags out as files too. `window/browser.py`.
 - Music scheduling has its own window (Tools › Music scheduling, the button beside the tabs).
+- Pause holds the song where it is: its position and countdown stand still, and it goes on from there;
+  the next song and its crossfade come as much later (before, only the sound stopped: the song went on
+  counting and the next one came in at its old time). `tools/e2e_test.py` checks it.
 - The Played tab on the right is gone: the play log is the Log tab's *Show › Played* (started, title,
   event; the search finds in it too).
 - `tools/queue_test.py` (17 checks, the engine and the window hidden).
