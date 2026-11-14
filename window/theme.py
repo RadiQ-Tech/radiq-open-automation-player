@@ -302,6 +302,9 @@ QTableWidget, QTableView, QListWidget {{ background: {PANEL}; alternate-backgrou
 QTableWidget::item, QListWidget::item {{ padding: 4px 6px; }}
 QListWidget::item:selected, QTableWidget::item:selected {{ background: {SELECTION}; }}
 QListWidget#bordered, QTableWidget#bordered {{ border: 1px solid {LINE}; border-radius: 8px; }}
+QTreeView {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; color: {TEXT}; }}
+QTreeView::item {{ padding: 3px 2px; }}
+QTreeView::item:selected {{ background: {SELECTION}; color: {TEXT_STRONG}; }}
 QHeaderView {{ background: {PANEL}; }}
 QHeaderView::section {{ background: {PANEL}; color: {TEXT_DIM}; border: none; border-bottom: 1px solid {LINE};
     padding: 7px 8px; font-weight: 600; font-size: 9pt; }}

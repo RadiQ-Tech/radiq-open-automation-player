@@ -516,3 +516,18 @@ air, or with headphones, before a station uses it.
 - `cargo test` (the .mmd forms); `tools/import_test.py` (13 checks).
 - Not done: other players (ZaraRadio, Jazler, PlayIt Live keep theirs in their own formats), intro
   (talk-up) times shown for the presenter.
+
+## Queue, Log and Files tabs (after 0.16.0, not released yet)
+
+- Left: **Queue** (open first) and **Log**. The queue shows the song on air first (■ stops) and ▶ on each
+  waiting song plays it now (`POST /api/queue/{id}/play`: what is on air fades out quickly). Songs and
+  folders dropped on it (from Files, the Library or Windows Explorer) go where they are dropped
+  (`after`/`next`); a folder is added as its songs, subfolders too, in name order (the engine opens it).
+- The **Log** is what happened, newest first, from the engine log (`GET /api/log`, read on from where it
+  ended; `POST /api/log` for the window's own lines, e.g. it opened): show everything, on air, problems,
+  or start and stop; find a line.
+- Right: **Files** (open first) before the Library: the PC's folders, a folder's songs, a search through it
+  and its subfolders (in a thread, the first 1000), dragged out as files; it opens at the folder used
+  last. The Library drags out as files too. `window/browser.py`.
+- Music scheduling has its own window (Tools › Music scheduling, the button beside the tabs).
+- `tools/queue_test.py` (17 checks, the engine and the window hidden).

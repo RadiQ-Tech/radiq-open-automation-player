@@ -31,6 +31,16 @@ mno: punguza loudness target katika <a href="page:options">Options › Sound ›
 <p>Foleni ni kinachopigwa baadaye, cha juu kwanza, na saa kila kimoja kinatarajiwa hewani (<i>Starts</i>).
 <i>File › Add files…</i> (Ctrl+O) inaongeza mwishoni, <i>Play next…</i> (Ctrl+Shift+O) inaweka faili mbele.
 Playlist (.m3u, .m3u8, .pls) zinafunguliwa kuwa nyimbo zake. Chagua mistari na ubonyeze Delete kuiondoa.</p>
+<p>Wimbo ulio hewani ni mstari wa kwanza, wa kijani, wenye ■ ya kusimamisha. Bofya ▶ kwenye mstari mwingine
+wowote kuupiga sasa hivi (wimbo ulio hewani unafifia haraka). Buruta nyimbo au folda nzima kwenye foleni
+kutoka <b>Files</b>, <b>Library</b> au Windows Explorer: zinaingia pale unapoziachia (mstari unaonyesha
+wapi); folda inaleta nyimbo zake zote, kwa mpangilio wa majina.</p>
+<p><b>Files</b> (kando ya Library) inaonyesha folda za kompyuta hii: chagua moja kuona nyimbo zake, au andika
+kwenye utafutaji kupata nyimbo ndani yake na folda zake zote ndogo. Bofya wimbo mara mbili, tumia
+<i>Add to queue</i> au <i>Play next</i>, au uuburute. Inafunguka kwenye folda uliyotumia mwisho.</p>
+<p>Kichupo cha <b>Log</b> (kando ya Foleni) kinaonyesha kilichotokea, kipya kwanza: player na engine
+kuanza, kila wimbo hewani, mic, matukio, matatizo (kwa rangi nyekundu). <i>Show</i> inachagua aina moja;
+andika kutafuta mstari.</p>
 <p>Ukimya mwanzoni na mwishoni mwa kila faili unaondolewa, na kila faili linapigwa kwa ukubwa sawa wa sauti,
 pamoja na limiter ili chochote kisizidi -1 dBFS (<a href="page:options">Options › Sound › Files</a>). Hapo
 pia, <b>On-air processor</b> (Gentle, Standard, Loud) inasawazisha redio nzima katika bendi tatu (besi, sauti ya
