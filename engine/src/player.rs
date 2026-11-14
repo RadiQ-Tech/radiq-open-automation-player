@@ -46,13 +46,34 @@ const MAX_CARTS_PLAYING: usize = 6;
 /// A jingle button.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cart {
-    /// 1-48: its place on the wall.
+    /// 1-48: its place on its group's wall.
     pub button: u32,
     pub name: String,
     pub file: String,
     /// e.g. "#2563eb", for the window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Its own volume, dB (-30 to +10), on top of the jingles' volume and the loudness correction.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub volume_db: f64,
+    /// How far the music dips while it plays (dB, -40 to 0); unset: the jingles' dip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duck_db: Option<f64>,
+    /// Plays again and again (without a gap) until it is stopped.
+    #[serde(default, rename = "loop", skip_serializing_if = "std::ops::Not::not")]
+    pub looping: bool,
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+/// A page of jingle buttons: "Radio jingles", a program's own...
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CartGroup {
+    pub name: String,
+    #[serde(default)]
+    pub carts: Vec<Cart>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -60,9 +81,18 @@ pub struct Carts {
     /// How far the music dips while a jingle plays, in dB (0 = not at all).
     #[serde(default = "default_duck_db")]
     pub duck_db: f64,
+    /// The volume of all jingles, dB (-30 to +10).
     #[serde(default)]
+    pub volume_db: f64,
+    #[serde(default)]
+    pub groups: Vec<CartGroup>,
+    /// Before groups: the buttons, now the first group's (read, and accepted from the API).
+    #[serde(default, skip_serializing)]
     pub carts: Vec<Cart>,
 }
+
+/// Groups of jingle buttons at most.
+const MAX_CART_GROUPS: usize = 20;
 
 fn default_duck_db() -> f64 {
     -8.0
@@ -70,28 +100,73 @@ fn default_duck_db() -> f64 {
 
 impl Default for Carts {
     fn default() -> Self {
-        Carts { duck_db: default_duck_db(), carts: Vec::new() }
+        Carts { duck_db: default_duck_db(), volume_db: 0.0, groups: Vec::new(), carts: Vec::new() }.normalized()
     }
 }
 
 impl Carts {
+    /// Buttons given the old way (`carts`, without groups) become the first group's; there is always one.
+    pub fn normalized(mut self) -> Self {
+        if !self.carts.is_empty() || self.groups.is_empty() {
+            let carts = std::mem::take(&mut self.carts);
+            if self.groups.is_empty() {
+                self.groups.push(CartGroup { name: "Radio jingles".into(), carts });
+            } else {
+                self.groups[0].carts = carts;
+            }
+        }
+        for (i, group) in self.groups.iter_mut().enumerate() {
+            if group.name.trim().is_empty() {
+                group.name = format!("Group {}", i + 1);
+            }
+            group.carts.sort_by_key(|c| c.button);
+        }
+        self
+    }
+
     fn validate(&self) -> Result<(), String> {
         if !(-40.0..=0.0).contains(&self.duck_db) {
             return Err("duck_db is -40 to 0".into());
         }
-        let mut seen = std::collections::HashSet::new();
-        for cart in &self.carts {
-            if !(1..=48).contains(&cart.button) {
-                return Err("buttons are 1 to 48".into());
-            }
-            if !seen.insert(cart.button) {
-                return Err(format!("button {} is set twice", cart.button));
-            }
-            if cart.file.trim().is_empty() {
-                return Err(format!("button {} has no file", cart.button));
+        if !(-30.0..=10.0).contains(&self.volume_db) {
+            return Err("volume_db is -30 to 10".into());
+        }
+        if self.groups.len() > MAX_CART_GROUPS {
+            return Err(format!("{MAX_CART_GROUPS} groups at most"));
+        }
+        for group in &self.groups {
+            let mut seen = std::collections::HashSet::new();
+            for cart in &group.carts {
+                let at = format!("button {} of {}", cart.button, group.name);
+                if !(1..=48).contains(&cart.button) {
+                    return Err("buttons are 1 to 48".into());
+                }
+                if !seen.insert(cart.button) {
+                    return Err(format!("{at} is set twice"));
+                }
+                if cart.file.trim().is_empty() {
+                    return Err(format!("{at} has no file"));
+                }
+                if !(-30.0..=10.0).contains(&cart.volume_db) {
+                    return Err(format!("{at}: volume_db is -30 to 10"));
+                }
+                if cart.duck_db.is_some_and(|d| !(-40.0..=0.0).contains(&d)) {
+                    return Err(format!("{at}: duck_db is -40 to 0"));
+                }
             }
         }
         Ok(())
+    }
+
+    fn find(&self, group: u32, button: u32) -> Option<&Cart> {
+        self.groups.get((group as usize).checked_sub(1)?)?.carts.iter().find(|c| c.button == button)
+    }
+
+    fn label(&self, group: u32, button: u32) -> String {
+        match self.groups.get((group as usize).saturating_sub(1)) {
+            Some(g) if group > 1 => format!("Jingle button {button} ({})", g.name),
+            _ => format!("Jingle button {button}"),
+        }
     }
 
     fn duck_level(&self) -> f32 {
@@ -151,12 +226,17 @@ struct SilenceWatch {
     acted: u64,
 }
 
-/// A jingle on air.
+/// A jingle on air (or, looping, its next round scheduled).
 struct CartPlaying {
     deck: Arc<DeckShared>,
+    group: u32,
     button: u32,
     file: String,
     title: String,
+    /// Looping: what its next round opens with, until the next round is scheduled (then None).
+    again: Option<Cart>,
+    /// Stopped by hand: fading out, not played again.
+    stopping: bool,
 }
 
 /// Events are prepared this long before their time (hard ones are then placed to the frame).
@@ -407,7 +487,8 @@ impl Engine {
         let log_dir = data_dir.clone();
         let loudness = Loudness::start(&data_dir, move |message| log_line(&log_dir, message));
         let music: Setup = std::fs::read_to_string(data_dir.join("music.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let carts: Carts = std::fs::read_to_string(data_dir.join("carts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let carts: Carts = std::fs::read_to_string(data_dir.join("carts.json")).ok().and_then(|t| serde_json::from_str::<Carts>(&t).ok())
+            .map(Carts::normalized).unwrap_or_default();
         let duck = carts.duck_level();
         let side = |c: &crate::config::InputConfig| {
             let side = InputSide { shared: crate::input::LiveShared::new(c.gain_db, c.duck_db), running: None, error: None, record: None, recorder: None };
@@ -749,6 +830,7 @@ impl Engine {
         self.watch_preview();
         let mut st = self.lock();
         self.drain_notes(&mut st);
+        self.loop_carts(&mut st);
         // a pause moved the mixer's waiting items later by as much (see Mixer::render): these too
         let paused = self.clock.paused_frames.load(Ordering::Acquire);
         let held = paused - st.paused_seen;
@@ -821,7 +903,7 @@ impl Engine {
                                 start_time: stamp(self.time_of(frame)),
                                 event_id: None,
                                 event_name: None,
-                                category: Some(format!("Jingle button {}", cart.button)),
+                                category: Some(self.carts.lock().unwrap().label(cart.group, cart.button)),
                             });
                         }
                         continue;
@@ -1843,6 +1925,9 @@ impl Engine {
             .map(|(at, e)| json!({"id": e.id, "name": e.name, "at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "hard": e.hard, "in_seconds": (at - wall).num_milliseconds() as f64 / 1000.0}));
         let config = self.config.lock().unwrap().clone();
         let music = self.music.lock().unwrap().clone();
+        // the jingles playing, [group, button] each
+        let mut carts_on: Vec<[u32; 2]> = st.carts_playing.iter().filter(|c| !c.stopping).map(|c| [c.group, c.button]).collect();
+        carts_on.dedup();
         json!({
             "name": "RadiQ Player",
             "version": VERSION,
@@ -1872,7 +1957,7 @@ impl Engine {
             "preview": self.preview_json(),
             "stream": stream,
             "streams": streams,
-            "carts_playing": st.carts_playing.iter().map(|c| c.button).collect::<Vec<_>>(),
+            "carts_playing": carts_on,
             "music": {
                 "enabled": music.enabled,
                 "clock": music.clock_at(wall).map(|c| c.name.clone()),
@@ -3123,85 +3208,142 @@ impl Engine {
         Ok(json!({"open": open, "mic": mic}))
     }
 
-    /// The jingle buttons, each with `playing`, `position` and `remaining` (seconds) when it plays.
+    /// The jingle groups and their buttons, each with `playing`, `position` and `remaining` (seconds)
+    /// when it plays; `carts` is the first group's (as before groups).
     pub fn carts(&self) -> Value {
         let carts = self.carts.lock().unwrap().clone();
         let st = self.lock();
         let now = self.clock.now_frame();
-        let list: Vec<Value> = carts
-            .carts
+        let groups: Vec<Value> = carts
+            .groups
             .iter()
-            .map(|cart| {
-                let mut value = serde_json::to_value(cart).unwrap_or_default();
-                let playing = st.carts_playing.iter().filter(|c| c.button == cart.button).last();
-                value["playing"] = json!(playing.is_some());
-                if let Some(p) = playing {
-                    let start = p.deck.started_at().unwrap_or(now);
-                    let length = p.deck.final_length().unwrap_or_else(|| p.deck.length_hint.load(Ordering::Acquire));
-                    let position = now.saturating_sub(start).min(length);
-                    value["position"] = json!(self.clock.seconds(position));
-                    value["remaining"] = json!(self.clock.seconds(length.saturating_sub(position)));
-                }
-                value
+            .enumerate()
+            .map(|(g, group)| {
+                let group_no = g as u32 + 1;
+                let list: Vec<Value> = group
+                    .carts
+                    .iter()
+                    .map(|cart| {
+                        let mut value = serde_json::to_value(cart).unwrap_or_default();
+                        // the round on air (a looping one's next round may be scheduled already)
+                        let mine = |c: &&CartPlaying| c.group == group_no && c.button == cart.button && !c.stopping;
+                        let playing = st.carts_playing.iter().filter(mine).find(|c| c.deck.started_at().is_some_and(|s| s <= now))
+                            .or_else(|| st.carts_playing.iter().find(mine));
+                        value["playing"] = json!(playing.is_some());
+                        if let Some(p) = playing {
+                            let start = p.deck.started_at().unwrap_or(now);
+                            let length = p.deck.final_length().unwrap_or_else(|| p.deck.length_hint.load(Ordering::Acquire));
+                            let position = now.saturating_sub(start).min(length);
+                            value["position"] = json!(self.clock.seconds(position));
+                            value["remaining"] = json!(self.clock.seconds(length.saturating_sub(position)));
+                        }
+                        value
+                    })
+                    .collect();
+                json!({"name": group.name, "carts": list})
             })
             .collect();
-        json!({"duck_db": carts.duck_db, "carts": list})
+        let first = groups.first().and_then(|g| g.get("carts").cloned()).unwrap_or(json!([]));
+        json!({"duck_db": carts.duck_db, "volume_db": carts.volume_db, "groups": groups, "carts": first})
     }
 
     pub fn set_carts(&self, carts: Carts) -> ApiResult {
+        let carts = carts.normalized();
         carts.validate().map_err(bad)?;
         let text = serde_json::to_string_pretty(&carts).map_err(|e| (500, e.to_string()))?;
         std::fs::write(self.data_dir.join("carts.json"), text).map_err(|e| (500, format!("can't save carts.json: {e}")))?;
         let duck = carts.duck_level();
-        self.loudness.request(&carts.carts.iter().map(|c| c.file.clone()).collect::<Vec<_>>(), true);
+        self.loudness.request(&carts.groups.iter().flat_map(|g| g.carts.iter().map(|c| c.file.clone())).collect::<Vec<_>>(), true);
         *self.carts.lock().unwrap() = carts;
         self.send(&mut self.lock(), Cmd::Duck(duck));
         Ok(self.carts())
     }
 
-    /// Plays a jingle button now, over the music (which dips). Pressing it again while it plays
-    /// starts it again from the top.
-    pub fn play_cart(&self, button: u32) -> ApiResult {
-        let cart = self.carts.lock().unwrap().carts.iter().find(|c| c.button == button).cloned().ok_or((404, format!("no jingle on button {button}")))?;
+    /// Plays a jingle button of a group (1 = the first) now, over the music (which dips). Pressing it
+    /// again while it plays starts it again from the top.
+    pub fn play_cart(&self, group: u32, button: u32) -> ApiResult {
+        let (cart, volume_db, duck_db) = {
+            let carts = self.carts.lock().unwrap();
+            let missing = if group == 1 { format!("no jingle on button {button}") } else { format!("no jingle on button {button} of group {group}") };
+            let cart = carts.find(group, button).cloned().ok_or((404, missing))?;
+            (cart, carts.volume_db, carts.duck_db)
+        };
         let mut st = self.lock();
-        self.stop_cart_in(&mut st, button);
-        if st.carts_playing.len() >= MAX_CARTS_PLAYING {
+        self.stop_cart_in(&mut st, group, button);
+        if st.carts_playing.iter().filter(|c| !c.stopping).count() >= MAX_CARTS_PLAYING {
             return Err((409, format!("{MAX_CARTS_PLAYING} jingles are playing already")));
         }
-        let id = Self::new_id(&mut st);
-        let (how, _) = self.how_to_open(&cart.file);
-        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, how.clone()).map_err(|e| {
-            self.log(&format!("jingle button {button}: {e}"));
-            (422, e)
+        let at = self.clock.now_frame() + self.clock.frames(CART_LEAD_SECONDS);
+        self.open_cart(&mut st, group, &cart, volume_db, duck_db, at).map_err(|e| (422, e))?;
+        Ok(json!({"playing": button, "group": group}))
+    }
+
+    /// Opens a jingle's deck to start at frame `at`, at its volume, dipping the music by its dip.
+    fn open_cart(&self, st: &mut State, group: u32, cart: &Cart, volume_db: f64, duck_db: f64, at: u64) -> Result<(), String> {
+        let id = Self::new_id(st);
+        let (mut how, _) = self.how_to_open(&cart.file);
+        how.gain *= 10f32.powf((volume_db + cart.volume_db) as f32 / 20.0);
+        let (shared, ring) = deck::open(id, &cart.file, self.clock.rate, how.clone()).inspect_err(|e| {
+            self.log(&format!("jingle button {}: {e}", cart.button));
         })?;
         shared.gain_millibels.store((20.0 * how.gain.log10() as f64 * 100.0).round() as i64, Ordering::Relaxed);
-        let at = self.clock.now_frame() + self.clock.frames(CART_LEAD_SECONDS);
         let mut voice = Voice::new(shared.clone(), ring, at, 0);
         voice.cart = true;
-        self.send(&mut st, Cmd::Start { voice });
+        voice.duck = Some(10f32.powf(cart.duck_db.unwrap_or(duck_db) as f32 / 20.0));
+        self.send(st, Cmd::Start { voice });
         let title = if cart.name.trim().is_empty() { deck::title_of(&cart.file) } else { cart.name.clone() };
-        st.carts_playing.push(CartPlaying { deck: shared, button, file: cart.file.clone(), title });
-        Ok(json!({"playing": button}))
+        st.carts_playing.push(CartPlaying { deck: shared, group, button: cart.button, file: cart.file.clone(), title,
+                                            again: cart.looping.then(|| cart.clone()), stopping: false });
+        Ok(())
     }
 
-    /// Stops a jingle button (or all of them when `button` is None), with a short fade.
-    pub fn stop_cart(&self, button: Option<u32>) -> ApiResult {
+    /// Looping jingles: once a round's length is known, the next round is scheduled where it ends.
+    fn loop_carts(&self, st: &mut State) {
+        let (volume_db, duck_db) = {
+            let carts = self.carts.lock().unwrap();
+            (carts.volume_db, carts.duck_db)
+        };
+        let due: Vec<(usize, u64)> = st.carts_playing.iter().enumerate()
+            .filter(|(_, c)| c.again.is_some() && !c.stopping && !c.deck.failed.load(Ordering::Acquire))
+            .filter_map(|(i, c)| Some((i, c.deck.started_at()? + c.deck.final_length()?)))
+            .collect();
+        let now = self.clock.now_frame();
+        for (i, end) in due {
+            let Some(cart) = st.carts_playing[i].again.take() else { continue };
+            let group = st.carts_playing[i].group;
+            // a round too short to open the next in time isn't looped (it would pile up)
+            if st.carts_playing[i].deck.final_length().is_some_and(|l| l < self.clock.frames(0.2)) {
+                continue;
+            }
+            let _ = self.open_cart(st, group, &cart, volume_db, duck_db, end.max(now + self.clock.frames(CART_LEAD_SECONDS)));
+        }
+    }
+
+    /// Stops a jingle button of a group (all of them when `which` is None), with a short fade.
+    pub fn stop_cart(&self, which: Option<(u32, u32)>) -> ApiResult {
         let mut st = self.lock();
-        let mut buttons: Vec<u32> = st.carts_playing.iter().map(|c| c.button).filter(|b| button.is_none_or(|x| x == *b)).collect();
+        let mut buttons: Vec<(u32, u32)> = st.carts_playing.iter().filter(|c| !c.stopping).map(|c| (c.group, c.button))
+            .filter(|b| which.is_none_or(|x| x == *b)).collect();
         buttons.sort();
         buttons.dedup();
-        for b in &buttons {
-            self.stop_cart_in(&mut st, *b);
+        for (g, b) in &buttons {
+            self.stop_cart_in(&mut st, *g, *b);
         }
-        Ok(json!({"stopped": buttons}))
+        Ok(json!({"stopped": buttons.iter().map(|(g, b)| [*g, *b]).collect::<Vec<_>>()}))
     }
 
-    fn stop_cart_in(&self, st: &mut State, button: u32) {
+    fn stop_cart_in(&self, st: &mut State, group: u32, button: u32) {
         let fade = self.clock.frames(0.1) as u32;
         let now = self.clock.now_frame();
-        let ids: Vec<u64> = st.carts_playing.iter().filter(|c| c.button == button).map(|c| c.deck.id).collect();
-        for id in ids {
-            self.send(st, Cmd::Fade { id, at: now, frames: fade, to: 0.0, stop: true });
+        let mut ids = Vec::new();
+        for c in st.carts_playing.iter_mut().filter(|c| c.group == group && c.button == button) {
+            c.stopping = true;
+            c.again = None;
+            // a next round not started yet doesn't start at all
+            ids.push((c.deck.id, c.deck.started_at().is_none()));
+        }
+        for (id, waiting) in ids {
+            self.send(st, if waiting { Cmd::Stop { id } } else { Cmd::Fade { id, at: now, frames: fade, to: 0.0, stop: true } });
         }
     }
 

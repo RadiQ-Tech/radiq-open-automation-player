@@ -233,6 +233,8 @@ pub struct Voice {
     pub cart: bool,
     /// A voice track: dips the music while it plays (but pauses with it).
     pub talk: bool,
+    /// A jingle's own dip (linear) while it plays; None: the usual (`Cmd::Duck`).
+    pub duck: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -310,6 +312,7 @@ impl Voice {
             taken: 0,
             cart: false,
             talk: false,
+            duck: None,
         });
         if fade_in > 0 {
             voice.gain = 0.0;
@@ -535,8 +538,14 @@ impl Mixer {
             let (mut left, mut right) = (0.0f32, 0.0f32);
             let (mut cart_left, mut cart_right) = (0.0f32, 0.0f32);
             let paused = self.paused;
-            let carting = self.voices.iter().any(|v| (v.cart || (v.talk && !paused)) && !v.ended && now >= v.at);
-            let target = if carting { self.duck_to.min(mic_duck) } else { mic_duck };
+            // the music dips by the most of the jingles (and voice tracks) playing
+            let mut cart_duck = 1.0f32;
+            for v in self.voices.iter() {
+                if (v.cart || (v.talk && !paused)) && !v.ended && now >= v.at {
+                    cart_duck = cart_duck.min(v.duck.unwrap_or(self.duck_to));
+                }
+            }
+            let target = cart_duck.min(mic_duck);
             if self.duck < target {
                 self.duck = (self.duck + duck_step).min(target);
             } else if self.duck > target {

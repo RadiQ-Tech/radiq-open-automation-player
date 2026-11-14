@@ -53,7 +53,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
   song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
 - `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
-  the play log, stop, while paused, errors: 15 checks.
+  the play log, stop, while paused, errors, groups, the jingles' volume and a button's own, a button's own
+  dip, looping without a gap: 23 checks.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/alerts_test.py` - alerts (port 9369; a fake SMTP server on 9368, a fake Africa's
@@ -97,7 +98,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   read, played, changed, own points first, cleared, imported/kept/missing/refused, replace: 13 checks.
 - `python tools/queue_test.py` - the queue, Files and Log tabs (port 9358): folders added as songs,
   played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log (and its Played), Ask first, repeat track/playlist, mute,
-  Play/Pause lit, double-click, closing the engine with the window: 40 checks. `RADIQ_ENGINE_EXE` runs the
+  Play/Pause lit, double-click, jingle groups, closing the engine with the window: 42 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
@@ -155,7 +156,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `start_frame`, waiting voices' `at` and pending fades later each buffer; `Clock::paused_frames`), and
   `tick` moves `Active::at` of what waits by as much; a paused status shows `consumed` as the position.
 - Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer
-  dips the music (`duck`) while any plays. They live in `State::carts_playing`, not `active`, so the
+  dips the music (`duck`) while any plays, by the most of their `Voice::duck`. Groups (`Carts::groups`; API
+  `/carts/{group}/{button}/play`); a looping one's next round is opened by `Engine::loop_carts` at its end. They live in `State::carts_playing`, not `active`, so the
   queue logic never sees them.
 - Silence alarm: the mixer stores `Clock::last_loud` (the last frame above the threshold, before the
   volume); `Engine::watch_silence` (each tick) counts from it only while playing with the card there.
