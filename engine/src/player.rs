@@ -34,6 +34,10 @@ const QUICK_FADE_SECONDS: f64 = 0.3;
 const SOFT_EARLY_SECONDS: f64 = 1.0;
 /// The next deck is opened this long before a mix point (its decoder fills ahead meanwhile).
 const MIX_PREPARE_SECONDS: f64 = 3.0;
+/// A song with a quiet intro starts at most this much sooner (the setting's range), and only when its
+/// intro is at least this long.
+const INTRO_OVERLAP_MAX: f64 = 8.0;
+const INTRO_MIN_SECONDS: f64 = 0.5;
 /// A jingle button starts this long after it is pressed (time to decode its first audio).
 const CART_LEAD_SECONDS: f64 = 0.1;
 /// Jingles that can play at once.
@@ -612,6 +616,55 @@ impl Engine {
         (how, mix)
     }
 
+    /// How much sooner `file` starts because its intro starts quietly (seconds; 0 for most): from
+    /// where it starts on air (its cue in, its leading silence trimmed) until it has risen to
+    /// `auto_mix_db` under its loudness, at most `intro_overlap`. Library songs only, as automatic mix
+    /// points; less than half a second counts as none.
+    fn intro_lead(&self, file: &str) -> f64 {
+        let Ok((db, most, trim)) = self.config.lock().map(|c| (c.auto_mix_db, if c.auto_mix { c.intro_overlap } else { 0.0 }, c.trim_silence.then_some(c.silence_db))) else {
+            return 0.0;
+        };
+        if most <= 0.0 || self.library.track(file).is_none() {
+            return 0.0;
+        }
+        let Some(entry) = self.loudness.get(file) else { return 0.0 };
+        let Some(rise) = entry.rise_at(db) else { return 0.0 };
+        let cue = self.cues.get(file);
+        let mut start = cue.cue_in.unwrap_or(0.0);
+        if let Some(audible) = trim.and_then(|t| entry.audible_at(t)) {
+            start = start.max(audible);
+        }
+        let lead = (rise - start) - (cue.cut_before(rise) - cue.cut_before(start));
+        if lead < INTRO_MIN_SECONDS {
+            return 0.0;
+        }
+        lead.min(most)
+    }
+
+    /// `intro_lead` for the item after one that plays `air` seconds before it starts: none around a
+    /// voice track, and at most half of `air` (a short jingle isn't run over from its start).
+    fn lead_after(&self, next: Option<&QueueItem>, this_voice: bool, air: f64) -> f64 {
+        match next {
+            Some(q) if q.voice.is_none() && !this_voice => self.intro_room(&q.file).min(air / 2.0).max(0.0),
+            _ => 0.0,
+        }
+    }
+
+    /// `intro_lead`, within what the song before allows: its end is known when its decoder gets
+    /// there, a ring ahead, and the next must start after that (its crossfade included).
+    fn intro_room(&self, file: &str) -> f64 {
+        let crossfade = self.config.lock().map(|c| c.crossfade_seconds).unwrap_or(0.0);
+        let room = (deck::RING_SECONDS as f64 - 2.0 - crossfade).max(0.0);
+        self.intro_lead(file).min(room)
+    }
+
+    /// A song's seconds on air as the music scheduler counts them when fitting: from when it starts
+    /// (sooner by its quiet intro) until the next starts.
+    fn fit_seconds(&self, file: &str) -> f64 {
+        let air = self.air_seconds(file);
+        (air - self.intro_room(file).min(air / 2.0)).max(0.0)
+    }
+
     /// Measures the files of the events and the queue (at start), first.
     pub fn measure_upcoming(&self) {
         let files: Vec<String> = {
@@ -838,11 +891,15 @@ impl Engine {
             // before the end (with its usual crossfade), and near enough to prepare the next deck
             let before_end = deck.final_length().is_none_or(|length| mix_at + self.crossfade_frames().min(length / 2) < start + length);
             if before_end {
-                if mix_at > now + self.clock.frames(MIX_PREPARE_SECONDS) {
+                // a next song with a quiet intro starts sooner, to have risen as this one fades
+                let air = self.clock.seconds(mix_at.saturating_sub(start));
+                let intro = self.clock.frames(self.lead_after(st.queue.front(), st.active[i].item.voice.is_some(), air));
+                if mix_at.saturating_sub(intro) > now + self.clock.frames(MIX_PREPARE_SECONDS) {
                     return;
                 }
                 let at = mix_at.max(now + lead);
                 self.send(st, Cmd::Fade { id: deck.id, at, frames: fade as u32, to: 0.0, stop: true });
+                let at = mix_at.saturating_sub(intro).max(now + lead);
                 self.fire_soft_due(st, at);
                 st.active[i].followed = true;
                 if !self.start_next(st, at, 0) {
@@ -860,7 +917,9 @@ impl Engine {
             (None, Some(this)) => (0, end.saturating_sub(self.clock.frames(this.overlap_after).min(length))),
             _ => {
                 let fade = self.crossfade_frames().min(length / 2);
-                (fade, end.saturating_sub(fade))
+                let air = self.clock.seconds(end.saturating_sub(fade).saturating_sub(start));
+                let intro = self.clock.frames(self.lead_after(st.queue.front(), false, air));
+                (fade, end.saturating_sub(fade).saturating_sub(intro))
             }
         };
         let at = at.max(now + lead);
@@ -1351,11 +1410,15 @@ impl Engine {
             let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
             let end = start + length;
             let overlap = |seconds: f64| end.saturating_sub(self.clock.frames(seconds).min(length));
+            let followed = |at: u64| {
+                let intro = self.lead_after(st.queue.front(), false, self.clock.seconds(at.saturating_sub(start)));
+                at.saturating_sub(self.clock.frames(intro))
+            };
             let next = match (st.queue.front().and_then(|q| q.voice), a.item.voice, a.mix.zip(a.deck.first_frame())) {
                 (Some(v), _, _) => overlap(v.overlap_before),
                 (None, Some(v), _) => overlap(v.overlap_after),
-                (None, None, Some((mix, first))) => start + mix.saturating_sub(first),
-                (None, None, None) => end.saturating_sub(self.crossfade_frames().min(length / 2)),
+                (None, None, Some((mix, first))) => followed(start + mix.saturating_sub(first)),
+                (None, None, None) => followed(end.saturating_sub(self.crossfade_frames().min(length / 2))),
             };
             let ends = self.time_of(next).naive_local().max(now);
             at = through_events(now, seconds_between(now, ends), events);
@@ -1364,7 +1427,10 @@ impl Engine {
         for (i, q) in st.queue.iter().enumerate() {
             starts.push(start_after_events(at, events));
             let next_voice = st.queue.get(i + 1).and_then(|n| n.voice);
-            at = through_events(at, self.air(&q.file, q.voice, next_voice), events);
+            let air = self.air(&q.file, q.voice, next_voice);
+            // the next starts sooner when its intro is quiet
+            let air = air - self.lead_after(st.queue.get(i + 1), q.voice.is_some(), air);
+            at = through_events(at, air, events);
         }
         (starts, at)
     }
@@ -1443,11 +1509,11 @@ impl Engine {
             .take(FIT_CANDIDATES - 1)
             .collect();
         songs.insert(0, normal);
-        let song_air: Vec<f64> = songs.iter().map(|t| self.air_seconds(&t.path)).collect();
-        let next_air: Vec<f64> = next.iter().take(FIT_CANDIDATES).map(|t| self.air_seconds(&t.path)).collect();
+        let song_air: Vec<f64> = songs.iter().map(|t| self.fit_seconds(&t.path)).collect();
+        let next_air: Vec<f64> = next.iter().take(FIT_CANDIDATES).map(|t| self.fit_seconds(&t.path)).collect();
         let last = recent.last().map(|r| r.key.clone());
         let fillers: Vec<&library::Track> = fillers.iter().filter(|f| Some(library::key(&f.path)) != last && self.songs.get(&f.path).rotation.weight() > 0.0).take(40).collect();
-        let filler_air: Vec<f64> = fillers.iter().map(|t| self.air_seconds(&t.path)).collect();
+        let filler_air: Vec<f64> = fillers.iter().map(|t| self.fit_seconds(&t.path)).collect();
         match music::fit(left, &song_air, &next_air, &filler_air, Some(0), setup.timing.max_overrun_seconds) {
             music::Fit::Normal => None,
             music::Fit::Song(i) => Some(Ok(songs[i].clone())),
@@ -1468,7 +1534,11 @@ impl Engine {
         let length = self.length_of(file);
         let (how, mix) = self.how_to_open(file);
         let end = how.cue_out.unwrap_or(length).min(length);
-        let start = how.cue_in.min(end);
+        let mut start = how.cue_in.min(end);
+        // leading silence trimmed: it starts at its first audible sample (when measured)
+        if let Some(audible) = how.silence.and_then(|_| self.config.lock().ok().map(|c| c.silence_db)).and_then(|db| self.loudness.get(file)?.audible_at(db)) {
+            start = start.max(audible.min(end));
+        }
         if let Some(overlap) = next.map(|v| v.overlap_before).or(own.map(|v| v.overlap_after)) {
             return (end - start - overlap).max(0.0);
         }
@@ -3128,19 +3198,23 @@ impl Engine {
             return Err(bad("file is missing"));
         }
         self.loudness.request(&[file.to_string()], true);
-        let cue = self.cues.get(file);
+        let (cue, source) = self.cues.get_with_source(file);
         let (_, mix) = self.how_to_open(file);
         let length = deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64));
         let db = self.config.lock().map(|c| c.auto_mix_db).unwrap_or(15.0);
         let fade = self.loudness.get(file).and_then(|e| e.fade_at(db));
+        let rise = self.loudness.get(file).and_then(|e| e.rise_at(db));
         let round = |v: Option<f64>| v.map(|s| (s * 1000.0).round() / 1000.0);
         Ok(json!({
             "file": file,
             "cue_in": cue.cue_in, "mix": cue.mix, "cue_out": cue.cue_out, "gain_db": cue.gain_db,
             "cuts": cue.cuts, "envelope": cue.envelope,
             "plays_with_mix": round(mix),
+            "source": source.name(),
             "auto_mix": cue.mix.is_none() && mix.is_some(),
             "fade_at": round(fade),
+            "rise_at": round(rise),
+            "intro_overlap": round(Some(self.intro_lead(file))),
             "in_library": self.library.track(file).is_some(),
             "length": round(length),
         }))
@@ -3175,6 +3249,7 @@ impl Engine {
             gain_db: gain,
             cuts: pairs("cuts", old.cuts)?,
             envelope: pairs("envelope", old.envelope)?,
+            plain: false,
         };
         cue.tidy();
         let length = deck::probe(file).ok().and_then(|info| info.frames.map(|f| f as f64 / info.rate.max(1) as f64));
@@ -3182,6 +3257,56 @@ impl Engine {
         self.log(&format!("cue points of {file}: in {:?}, mix {:?}, out {:?}, level {:?} dB, {} cut(s), {} level point(s)", cue.cue_in, cue.mix, cue.cue_out, cue.gain_db, cue.cuts.len(), cue.envelope.len()));
         self.cues.set(file, cue);
         self.cue_points(file)
+    }
+
+    /// Cue points brought from another player (the window reads RadioBOSS's database): `cues`, a list
+    /// of {file, cue_in, mix, cue_out} in seconds. A file with points of its own keeps them unless
+    /// `replace`; its level, cuts and drawn level always stay. Files not found and points that don't
+    /// fit are counted, not saved.
+    pub fn import_cues(&self, body: &Value) -> ApiResult {
+        let Some(items) = body["cues"].as_array() else {
+            return Err(bad("cues is a list of {file, cue_in, mix, cue_out}"));
+        };
+        if items.len() > 100_000 {
+            return Err(bad("at most 100000 files at once"));
+        }
+        let replace = body["replace"].as_bool().unwrap_or(false);
+        let from = body["from"].as_str().unwrap_or("another player").chars().take(40).collect::<String>();
+        let (mut imported, mut kept, mut missing, mut refused) = (0, 0, 0, 0);
+        let mut problems: Vec<String> = Vec::new();
+        let point = |item: &Value, key: &str| item[key].as_f64().filter(|v| v.is_finite() && *v > 0.0);
+        for item in items {
+            let Some(file) = item["file"].as_str().map(str::trim).filter(|f| !f.is_empty()) else {
+                refused += 1;
+                continue;
+            };
+            if !std::path::Path::new(file).is_file() {
+                missing += 1;
+                continue;
+            }
+            let own = self.cues.own(file);
+            if own.as_ref().is_some_and(|c| c.cue_in.is_some() || c.mix.is_some() || c.cue_out.is_some()) && !replace {
+                kept += 1;
+                continue;
+            }
+            let old = own.unwrap_or_default();
+            let cue = crate::cues::Cue { cue_in: point(item, "cue_in"), mix: point(item, "mix"), cue_out: point(item, "cue_out"), plain: false, ..old };
+            if cue.cue_in.is_none() && cue.mix.is_none() && cue.cue_out.is_none() {
+                refused += 1;
+                continue;
+            }
+            if let Err(error) = cue.check(Some(self.length_of(file))) {
+                refused += 1;
+                if problems.len() < 10 {
+                    problems.push(format!("{file}: {error}"));
+                }
+                continue;
+            }
+            self.cues.set(file, cue);
+            imported += 1;
+        }
+        self.log(&format!("cue points from {from}: {imported} imported, {kept} kept (set here), {missing} not found, {refused} refused"));
+        Ok(json!({"imported": imported, "kept": kept, "missing": missing, "refused": refused, "problems": problems}))
     }
 
     /// The sound settings (Options in the window): the output, its delay, playing on after a restart,
@@ -3200,6 +3325,7 @@ impl Engine {
             "processor": c.processor,
             "auto_mix": c.auto_mix,
             "auto_mix_db": c.auto_mix_db,
+            "intro_overlap": c.intro_overlap,
             "loudness_target": c.loudness_target,
             "crossfade_seconds": c.crossfade_seconds,
             "preview_device": c.preview_device,
@@ -3255,6 +3381,7 @@ impl Engine {
         };
         let auto_mix = flag("auto_mix")?;
         let auto_mix_db = number("auto_mix_db", 6.0, 30.0)?;
+        let intro_overlap = number("intro_overlap", 0.0, INTRO_OVERLAP_MAX)?;
         {
             let mut c = self.config.lock().unwrap();
             if let Some(d) = device {
@@ -3295,6 +3422,9 @@ impl Engine {
             }
             if let Some(v) = auto_mix_db {
                 c.auto_mix_db = v;
+            }
+            if let Some(v) = intro_overlap {
+                c.intro_overlap = v;
             }
             c.save(&self.data_dir);
         }

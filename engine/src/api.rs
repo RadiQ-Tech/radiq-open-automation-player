@@ -201,6 +201,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             engine.cue_points(&file)
         }
         (Method::Post, ["api", "cues"]) => engine.set_cue_points(&parse::<Value>(body)?),
+        (Method::Post, ["api", "cues", "import"]) => engine.import_cues(&parse::<Value>(body)?),
         (Method::Get, ["api", "waveform"]) => {
             let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;
             let points = query_value(query, "points").and_then(|v| v.parse().ok()).unwrap_or(1000);

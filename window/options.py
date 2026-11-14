@@ -300,6 +300,16 @@ class OptionsDialog(QDialog):
             self.auto_mix_db.addItem(f"{db} dB under the song's loudness", float(db))
         self.auto_mix.toggled.connect(self.auto_mix_db.setEnabled)
         self.auto_mix_db.setMaximumWidth(260)
+        self.intro_overlap = QDoubleSpinBox()
+        self.intro_overlap.setRange(0.0, 8.0)
+        self.intro_overlap.setSingleStep(0.5)
+        self.intro_overlap.setDecimals(1)
+        self.intro_overlap.setSuffix(" s")
+        self.intro_overlap.setSpecialValueText("Off")
+        self.intro_overlap.setMaximumWidth(160)
+        self.intro_overlap.setToolTip("A song whose intro starts quietly (a fade-in) starts up to this much sooner, "
+                                      "so it has risen as the song before fades. 0: off")
+        self.auto_mix.toggled.connect(self.intro_overlap.setEnabled)
         self.trim.toggled.connect(self.trim_level.setEnabled)
         self.normalize.toggled.connect(self.target.setEnabled)
         self.trim_level.setMaximumWidth(160)
@@ -317,9 +327,11 @@ class OptionsDialog(QDialog):
                        "sound closer and a bass-heavy song doesn't push the voice down. Gentle keeps most of the "
                        "music's dynamics; Loud is the most even and loudest. Leave it off if the stream or the "
                        "transmitter already has a processor.")),
-            group("Mix points", self.auto_mix, ("Fade-out from", self.auto_mix_db),
+            group("Mix points", self.auto_mix, ("Fade-out from", self.auto_mix_db), ("Quiet intros sooner by", self.intro_overlap),
                   hint("For songs in the music folders without a mix point of their own (Cue points… in the "
-                       "Queue and Library). 15 dB suits most music; a lower number starts the next song sooner.")))
+                       "Queue and Library). 15 dB suits most music; a lower number starts the next song sooner. "
+                       "A song that fades in starts early (at most the seconds set), so its full sound comes as "
+                       "the song before fades; one that starts loud starts as usual.")))
 
     # --- loading ---
 
@@ -334,7 +346,7 @@ class OptionsDialog(QDialog):
         self.update_address.setText("" if address == updates.DEFAULT_ADDRESS else address)
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
         for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.trim_level,
-                       self.normalize, self.target, self.limiter, self.processor, self.auto_mix, self.auto_mix_db):
+                       self.normalize, self.target, self.limiter, self.processor, self.auto_mix, self.auto_mix_db, self.intro_overlap):
             widget.setEnabled(False)
 
     def engine_loaded(self, settings, error):
@@ -359,6 +371,8 @@ class OptionsDialog(QDialog):
         db = float(settings.get("auto_mix_db") or 15)
         self.auto_mix_db.setCurrentIndex(min(range(self.auto_mix_db.count()), key=lambda i: abs(self.auto_mix_db.itemData(i) - db)))
         self.auto_mix_db.setEnabled(self.auto_mix.isChecked())
+        self.intro_overlap.setValue(float(settings.get("intro_overlap", 4.0) or 0.0))
+        self.intro_overlap.setEnabled(self.auto_mix.isChecked())
         self.show_restart(settings.get("restart_needed"))
         self.fill_devices()
 
@@ -439,7 +453,8 @@ class OptionsDialog(QDialog):
                     "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
                     "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),
                     "limiter": self.limiter.isChecked(), "processor": self.processor.currentData(), "auto_mix": self.auto_mix.isChecked(),
-                    "auto_mix_db": self.auto_mix_db.currentData()}
+                    "auto_mix_db": self.auto_mix_db.currentData(),
+                    "intro_overlap": self.intro_overlap.value()}
             self.window.api.call("POST", "/settings", body, after)
         else:
             after({}, None)

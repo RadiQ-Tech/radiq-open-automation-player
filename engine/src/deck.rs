@@ -298,14 +298,20 @@ fn to_stereo(samples: &[f32], c: usize, out: &mut Vec<f32>) {
 /// How far under its loudness a song's ending must fall to be taken as its fade-out (dB): the
 /// automatic mix point is measured at each, and the setting picks one.
 pub const FADE_DB: [f64; 5] = [9.0, 12.0, 15.0, 18.0, 24.0];
+/// Levels (dBFS) at which a file's first audible moment is kept (silence trimming starts it at the
+/// first sample above its threshold; the setting picks the nearest).
+pub const AUDIBLE_DB: [f64; 12] = [-90.0, -80.0, -70.0, -60.0, -55.0, -50.0, -45.0, -40.0, -35.0, -30.0, -25.0, -20.0];
 
 /// A file's measure: integrated loudness (None for silence), sample peak (0-1), and for each of
 /// `FADE_DB` the last moment (seconds in the file) its momentary loudness was within that of the
-/// integrated loudness: where its fade-out has begun.
+/// integrated loudness: where its fade-out has begun; for each of `FADE_DB` the first moment it was
+/// (where its intro or fade-in has risen to the song); for each of `AUDIBLE_DB` its first sample above.
 pub struct Measure {
     pub lufs: Option<f64>,
     pub peak: f64,
     pub fades: Vec<Option<f64>>,
+    pub rises: Vec<Option<f64>>,
+    pub audible: Vec<Option<f64>>,
 }
 
 /// A file's waveform for the cue points window: its length in seconds and the peak (0-1, both
@@ -395,6 +401,9 @@ pub fn measure(path: &str) -> Result<Measure, String> {
     let step = (rate / 10).max(1) as usize;
     let mut fed: usize = 0;
     let mut momentary: Vec<(f64, f64)> = Vec::new();
+    let levels: Vec<f32> = AUDIBLE_DB.iter().map(|db| 10f32.powf(*db as f32 / 20.0)).collect();
+    let mut audible: Vec<Option<f64>> = vec![None; AUDIBLE_DB.len()];
+    let mut frames: u64 = 0;
     loop {
         let packet = match format.next_packet() {
             Ok(Some(packet)) => packet,
@@ -410,6 +419,19 @@ pub fn measure(path: &str) -> Result<Measure, String> {
                 buf.copy_to_slice_interleaved(&mut samples);
                 stereo.clear();
                 to_stereo(&samples, c, &mut stereo);
+                if audible[AUDIBLE_DB.len() - 1].is_none() {
+                    for frame in stereo.chunks_exact(CHANNELS) {
+                        let p = frame[0].abs().max(frame[1].abs());
+                        if p.is_finite() {
+                            for (i, level) in levels.iter().enumerate() {
+                                if audible[i].is_none() && p > *level {
+                                    audible[i] = Some(((frames as f64 / rate as f64) * 1000.0).round() / 1000.0);
+                                }
+                            }
+                        }
+                        frames += 1;
+                    }
+                }
                 let mut rest = &stereo[..];
                 while !rest.is_empty() {
                     let take = (step - fed % step).min(rest.len() / CHANNELS).max(1);
@@ -436,7 +458,14 @@ pub fn measure(path: &str) -> Result<Measure, String> {
             momentary.iter().rev().find(|(_, m)| m.is_finite() && *m >= floor).map(|(t, _)| (t.max(0.0) * 100.0).round() / 100.0)
         })
         .collect();
-    Ok(Measure { lufs, peak, fades })
+    let rises = FADE_DB
+        .iter()
+        .map(|db| {
+            let floor = lufs? - db;
+            momentary.iter().find(|(_, m)| m.is_finite() && *m >= floor).map(|(t, _)| (t.max(0.0) * 100.0).round() / 100.0)
+        })
+        .collect();
+    Ok(Measure { lufs, peak, fades, rises, audible })
 }
 
 /// Converts the decoded stereo to the engine's rate and pushes it into the ring, waiting for room.

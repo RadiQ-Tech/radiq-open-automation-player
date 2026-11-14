@@ -39,6 +39,13 @@ pub struct Entry {
     /// loud). Entries measured before 0.12 have none and are measured again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fades: Option<Vec<Option<f64>>>,
+    /// Where its intro (or fade-in) has risen to within each of `deck::FADE_DB` of its loudness
+    /// (seconds). Entries measured before these have none and are measured again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rises: Option<Vec<Option<f64>>>,
+    /// Its first sample above each of `deck::AUDIBLE_DB` (seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audible: Option<Vec<Option<f64>>>,
 }
 
 impl Entry {
@@ -46,6 +53,19 @@ impl Entry {
     pub fn fade_at(&self, db: f64) -> Option<f64> {
         let i = deck::FADE_DB.iter().enumerate().min_by(|a, b| (a.1 - db).abs().total_cmp(&(b.1 - db).abs()))?.0;
         self.fades.as_ref()?.get(i).copied().flatten()
+    }
+
+    /// Where its intro has risen to `db` under its loudness (the nearest of `deck::FADE_DB`).
+    pub fn rise_at(&self, db: f64) -> Option<f64> {
+        let i = deck::FADE_DB.iter().enumerate().min_by(|a, b| (a.1 - db).abs().total_cmp(&(b.1 - db).abs()))?.0;
+        self.rises.as_ref()?.get(i).copied().flatten()
+    }
+
+    /// Its first sample above `db` dBFS (the nearest of `deck::AUDIBLE_DB`): where silence trimming
+    /// starts it.
+    pub fn audible_at(&self, db: f64) -> Option<f64> {
+        let i = deck::AUDIBLE_DB.iter().enumerate().min_by(|a, b| (a.1 - db).abs().total_cmp(&(b.1 - db).abs()))?.0;
+        self.audible.as_ref()?.get(i).copied().flatten()
     }
 }
 
@@ -104,7 +124,7 @@ impl Loudness {
 
     /// Asks for `files` to be measured (those not measured or changed); `soon` puts them first.
     pub fn request(&self, files: &[String], soon: bool) {
-        let wanted: Vec<&String> = files.iter().filter(|f| deck_like(f) && self.get(f).is_none_or(|e| e.fades.is_none())).collect();
+        let wanted: Vec<&String> = files.iter().filter(|f| deck_like(f) && self.get(f).is_none_or(|e| e.fades.is_none() || e.rises.is_none())).collect();
         if wanted.is_empty() {
             return;
         }
@@ -162,8 +182,8 @@ impl Loudness {
             };
             let Some((size, modified)) = stamp(&file) else { continue };
             match deck::measure(&file) {
-                Ok(deck::Measure { lufs, peak, fades }) => {
-                    let entry = Entry { path: file.clone(), size, modified, lufs, peak, fades: Some(fades) };
+                Ok(deck::Measure { lufs, peak, fades, rises, audible }) => {
+                    let entry = Entry { path: file.clone(), size, modified, lufs, peak, fades: Some(fades), rises: Some(rises), audible: Some(audible) };
                     self.cache.lock().unwrap().insert(key(&file), entry);
                     since_save += 1;
                     if since_save >= 25 {

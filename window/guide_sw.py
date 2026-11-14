@@ -40,12 +40,17 @@ wapi (cue in), wimbo unaofuata unaingia wapi (mix) na unaishia wapi (cue out); g
 linakuza. <b>Level</b> inaongeza au kupunguza sauti ya faili moja. Ukiweka headphones
 (<a href="page:options">Options › Sound › Output</a>), vitufe vya <i>Listen</i> vinapiga wimbo kuzunguka kila
 alama, na kubofya kulia juu ya waveform kunapiga kuanzia hapo. Wimbo ulio kwenye folda za muziki usio na
-alama ya mix yake unachanganywa pale sauti yake inapoanza kufifia.</p>"""),
+alama ya mix yake unachanganywa pale sauti yake inapoanza kufifia, na wimbo unaoanza kwa sauti ndogo
+(unaoingia taratibu) huanza hadi sekunde 4 mapema, ili sauti yake kamili ifike wimbo uliotangulia unapofifia
+(<a href="page:options">Options › Sound › Files</a>, <i>Quiet intros sooner by</i>).</p>"""),
     ("library", "Maktaba", """
 <p>Kichupo cha Library kinaorodhesha kila faili la sauti kwenye folda za muziki na folda zake ndogo, pamoja
 na taarifa zake (tags). Andika maneno kwenye utafutaji kupata nyimbo kwa msanii, jina, albamu au folda;
 kisha <i>Add to queue</i> au <i>Play next</i>. <i>Library › Rescan</i> inasoma folda tena (faili
 zisizobadilika zinarukwa).</p>
+<p>Ukihamia kutoka player nyingine: <i>Library › Import cue points…</i> inaleta alama za cue in, mix na cue out
+za RadioBOSS kutoka kwenye database yake. Za mAirList hazihitaji kuletwa: faili lake la .mmd lililo kando ya
+kila wimbo husomwa lenyewe. Alama zilizowekwa kwenye RadiQ Player zinatangulia.</p>
 <p><b>Song rules…</b> inaweka kwa nyimbo zilizochaguliwa <b>mzunguko</b> wake (rested: hauchaguliwi kamwe;
 light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium, fast) na <b>hisia</b>
 (mood: neno lako mwenyewe, kama Injili, Mapenzi au Sherehe) kwa ajili ya
