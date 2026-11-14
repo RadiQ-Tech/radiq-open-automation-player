@@ -530,4 +530,6 @@ air, or with headphones, before a station uses it.
   and its subfolders (in a thread, the first 1000), dragged out as files; it opens at the folder used
   last. The Library drags out as files too. `window/browser.py`.
 - Music scheduling has its own window (Tools › Music scheduling, the button beside the tabs).
+- The Played tab on the right is gone: the play log is the Log tab's *Show › Played* (started, title,
+  event; the search finds in it too).
 - `tools/queue_test.py` (17 checks, the engine and the window hidden).

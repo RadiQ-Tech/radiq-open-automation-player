@@ -185,6 +185,22 @@ def window_checks(media, appdata, engine, results):
     window.log_filter.setCurrentIndex(window.log_filter.findData("air"))
     shown = [window.log_table.item(r, 1).text() for r in range(window.log_table.rowCount())]
     results.append(check("Log: 'On air' shows only what played", shown and all(window.log_kind(t) == "air" for t in shown), shown[:3]))
+    tabs = [window.side_tabs.tabText(i) for i in range(window.side_tabs.count())]
+    results.append(check("no Played tab on the right (it is in the Log)", "Played" not in tabs, tabs))
+    window.log_filter.setCurrentIndex(window.log_filter.findData("played"))
+    wait(lambda: window.log_table.rowCount() > 0, 6.0)
+    titles = [window.log_table.item(r, 1).text() for r in range(window.log_table.rowCount())]
+    heads = [window.log_table.horizontalHeaderItem(c).text() for c in range(window.log_table.columnCount())]
+    played = call("GET", "/played?limit=200")[1]
+    results.append(check("Log: 'Played' shows the play log, newest first, with the event column",
+                         heads == ["Started", "Title", "Event"] and titles and titles == [p["title"] for p in played][:len(titles)],
+                         (heads, titles[:3])))
+    window.log_search.setText("zzz-nothing")
+    results.append(check("Log: 'Played' is searched too", window.log_table.rowCount() == 0, window.log_table.rowCount()))
+    window.log_search.setText("")
+    window.log_filter.setCurrentIndex(window.log_filter.findData("all"))
+    results.append(check("Log: back to everything", window.log_table.columnCount() == 2
+                         and window.log_table.horizontalHeaderItem(1).text() == "What happened", window.log_table.columnCount()))
 
     # closing the window: with the setting off the engine plays on; on (the default), it closes too
     results.append(check("closing the engine with the window is on by default", window.window_settings.get("engine_with_window") is True))

@@ -42,7 +42,9 @@ kwenye utafutaji kupata nyimbo ndani yake na folda zake zote ndogo. Bofya wimbo 
 <i>Add to queue</i> au <i>Play next</i>, au uuburute. Inafunguka kwenye folda uliyotumia mwisho.</p>
 <p>Kichupo cha <b>Log</b> (kando ya Foleni) kinaonyesha kilichotokea, kipya kwanza: player na engine
 kuanza, kila wimbo hewani, mic, matukio, matatizo (kwa rangi nyekundu). <i>Show</i> inachagua aina moja;
-andika kutafuta mstari.</p>
+andika kutafuta mstari.
+<i>Show › Played</i> ni orodha ya vilivyopigwa: kila wimbo ulipoanza, jina lake na tukio
+ulilopigwa ndani yake.</p>
 <p>Ukimya mwanzoni na mwishoni mwa kila faili unaondolewa, na kila faili linapigwa kwa ukubwa sawa wa sauti,
 pamoja na limiter ili chochote kisizidi -1 dBFS (<a href="page:options">Options › Sound › Files</a>). Hapo
 pia, <b>On-air processor</b> (Gentle, Standard, Loud) inasawazisha redio nzima katika bendi tatu (besi, sauti ya

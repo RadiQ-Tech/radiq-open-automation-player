@@ -59,7 +59,8 @@ order.</p>
 search to find songs in it and all its subfolders. Double-click a song, use <i>Add to queue</i> or
 <i>Play next</i>, or drag it. It opens at the folder you used last.</p>
 <p>The <b>Log</b> tab (beside the Queue) shows what happened, newest first: the player and engine starting,
-each song on air, the mic, events, problems (in red). <i>Show</i> picks one kind; type to find a line.</p>
+each song on air, the mic, events, problems (in red). <i>Show</i> picks one kind; type to find a line.
+<i>Show › Played</i> is the play log: when each song started, its title and the event it played in.</p>
 <p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness, with a
 limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>). There too, the
 <b>On-air processor</b> (Gentle, Standard, Loud) evens out the whole station in three bands (bass, voice,
