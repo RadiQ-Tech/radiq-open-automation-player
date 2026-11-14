@@ -116,6 +116,7 @@ def main():
     # the window: once a day, quietly
     for kind in ("warning", "information", "question"):
         setattr(w.QMessageBox, kind, staticmethod(lambda *a, k=kind: print("MESSAGE", k, a[1:]) or w.QMessageBox.StandardButton.Yes))
+    w.StudioWindow.start_engine = lambda self: None  # never start a real engine (it would take port 9310)
     win = w.StudioWindow("http://127.0.0.1:9", )  # no engine there
     win.save_window_settings({**win.window_settings, "update_address": BASE + "/github", "last_update_check": ""})
 

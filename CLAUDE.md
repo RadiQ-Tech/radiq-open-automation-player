@@ -98,7 +98,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log: 17 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
-  install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
+  install/uninstall` (puts the Run entry back as it was), a watchdog stopping when another engine has its
+  folder or port: 15 checks, port 9396.
 - `python tools/latency_test.py [--delay 31]` - beeps on the Speaker recorded by WASAPI loopback
   (`engine/examples/loopback.rs`): play log vs. the card, and the `output_delay_ms` that matches it.
 - This PC is **not** an on-air PC (the user said so on 2026-11-11): tests may play sound on its card

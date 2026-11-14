@@ -106,6 +106,7 @@ def window_checks(media, appdata, results):
     from PyQt6.QtWidgets import QApplication
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.stylesheet())
+    w.StudioWindow.start_engine = lambda self: None  # never start a real engine (it would take port 9310)
     window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / "RadiQ Player" / "window.json"))
 
     def wait(condition, seconds=8.0):

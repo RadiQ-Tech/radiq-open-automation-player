@@ -3,7 +3,8 @@
 //!
 //! The watchdog runs the engine as its child with the same arguments. It restarts it when it exits
 //! (a crash) or stops answering its API for 30 s, waiting longer after each quick failure. An engine
-//! that quits on purpose (exit code 0, POST /api/quit) ends the watchdog too.
+//! that quits on purpose (exit code 0, POST /api/quit) ends the watchdog too. So does finding that
+//! another engine already has the data folder or the API's address: one engine per folder and port.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -17,6 +18,8 @@ use crate::config::Config;
 
 /// The engine exits with this when another engine already uses its data folder.
 pub const EXIT_ALREADY_RUNNING: i32 = 5;
+/// The engine exits with this when it can't open its API (e.g. another engine has the port).
+pub const EXIT_NO_API: i32 = 3;
 const CHECK_EVERY: Duration = Duration::from_secs(5);
 /// No answer for this long: the engine is hung and is restarted.
 const HUNG_AFTER: Duration = Duration::from_secs(30);
@@ -85,9 +88,15 @@ pub fn supervise(data_dir: &Path, args: &[String]) -> ! {
                 std::process::exit(0);
             }
             Ended::AlreadyRunning => {
-                // another engine (started by hand) has the data folder: take over when it ends
-                std::thread::sleep(Duration::from_secs(10));
-                continue;
+                // another engine (started by hand) has the data folder: it is the one running, and
+                // when it quits nothing should start again
+                log(data_dir, "another engine already uses this data folder; the watchdog stops");
+                std::process::exit(0);
+            }
+            Ended::Crashed(EXIT_NO_API) if answers(&listen) => {
+                // the API's address is another engine's (another data folder): never take it over
+                log(data_dir, &format!("another engine answers on {listen}; the watchdog stops"));
+                std::process::exit(0);
             }
             Ended::Crashed(code) => log(data_dir, &format!("the engine stopped (exit code {code}) after {}", seconds(ran))),
             Ended::Hung => log(data_dir, &format!("the engine stopped answering for {} s; restarted it", HUNG_AFTER.as_secs())),

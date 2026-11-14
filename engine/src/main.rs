@@ -164,7 +164,7 @@ fn main() {
     engine.start();
     if let Err(error) = api::serve(engine.clone(), &listen, debug) {
         engine.log(&error);
-        std::process::exit(3);
+        std::process::exit(service::EXIT_NO_API);
     }
     engine.log(&format!("API on http://{listen}/api/status"));
     engine.resume_if_playing();
