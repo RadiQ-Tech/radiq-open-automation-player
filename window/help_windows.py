@@ -26,8 +26,10 @@ CONTACTS = [
 GUIDE = [
     ("start", "Getting started", """
 <p>RadiQ Player is two programs: the <b>engine</b>, which plays the station, and this <b>window</b>, which
-controls it. The music never depends on the window: closing it, or a crash, doesn't stop what is on air.</p>
-<p>When you open the window it starts the engine if it isn't running. To have the station play as soon as
+controls it. When you open the window it starts the engine; when you close it, the engine closes too. If
+the window crashes, the music plays on. (To keep the engine playing without the window, turn off <i>Close the
+engine when I close the window</i> in <a href="page:options">Settings › Options › General</a>.)</p>
+<p> To have the station play as soon as
 the PC logs in, turn on <i>Start with Windows</i> in <a href="page:options">Settings › Options › General</a>.</p>
 <ol>
 <li>Add your music folders: <i>Library › Music folders…</i> The library is read in the background.</li>
@@ -144,7 +146,7 @@ from Google Account › Security › App passwords). The <b>SMS</b> tab sends th
     ("options", "Options", """
 <p><i>Settings › Options…</i> (Ctrl+,) has:</p>
 <ul>
-<li><b>General</b>: start with Windows, play on after a restart, the splash, asking before closing, and
+<li><b>General</b>: start with Windows, play on after a restart, the splash, closing the engine with the window, asking before closing, and
 checking for a new version once a day (shown at the bottom right; also <i>Help › Check for updates…</i>).</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
 <li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for

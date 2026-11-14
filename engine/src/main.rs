@@ -118,7 +118,7 @@ fn main() {
     let wanted = config.device.clone().unwrap_or_default();
     let silent = wanted.eq_ignore_ascii_case("null");
     let delay = Duration::from_secs_f64(config.output_delay_ms.clamp(0.0, 1000.0) / 1000.0);
-    let found = if silent { Err("none".to_string()) } else { open_device(&wanted, None) };
+    let found = if silent { Err("none".to_string()) } else { open_device_within(&wanted, None) };
     let rate = found.as_ref().map(|(_, _, rate)| *rate).unwrap_or(48000);
     let clock = Arc::new(audio::Clock::new(rate));
     let mixer = audio::Mixer::new(cmd_rx, note_tx, clock.clone());
@@ -207,7 +207,7 @@ fn main() {
         let started = if silent {
             Ok(audio::start_null(mixer, rate, &back_tx))
         } else {
-            match open_device(&wanted, Some(rate)) {
+            match open_device_within(&wanted, Some(rate)) {
                 Ok((device, name, _)) => audio::start_device(device, name, mixer, delay, &back_tx),
                 Err(error) => {
                     waiting = Some(mixer);
@@ -236,6 +236,29 @@ fn main() {
             }
         }
     }
+}
+
+/// How long Windows may take to name the sound card before the engine goes on without it.
+const DEVICE_ANSWER: Duration = Duration::from_secs(10);
+/// A lookup still waiting for Windows (it is never started twice).
+static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `open_device` in a thread, given up after `DEVICE_ANSWER`: when Windows audio is stuck, asking for
+/// the card can hang for good, and the engine (its API, the watchdog's checks) must start anyway.
+fn open_device_within(wanted: &str, rate: Option<u32>) -> Result<(cpal::Device, String, u32), String> {
+    use std::sync::atomic::Ordering;
+    const STUCK: &str = "the sound card doesn't answer (Windows audio may be stuck: restart the Windows Audio service or the PC)";
+    if LOOKING.swap(true, Ordering::SeqCst) {
+        return Err(STUCK.into());
+    }
+    let (tx, rx) = mpsc::channel();
+    let wanted = wanted.to_string();
+    std::thread::spawn(move || {
+        let found = open_device(&wanted, rate);
+        LOOKING.store(false, Ordering::SeqCst);
+        let _ = tx.send(found);
+    });
+    rx.recv_timeout(DEVICE_ANSWER).unwrap_or_else(|_| Err(STUCK.into()))
 }
 
 /// The sound card named like `wanted` (or the default), with its rate; with `rate`, only if it runs

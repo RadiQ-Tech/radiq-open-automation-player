@@ -2,7 +2,7 @@
 folder). Engine: a folder added as its songs in order, a queued song played now (from a stop and over
 another), the log read and read on from where it ended, a line from the window. Window (hidden): files
 dropped where they belong in the queue, ▶ and ■ in a row, the Files tab listing a folder and searching
-its subfolders, songs dragged out as files, the Log tab showing the window opening and songs on air.
+its subfolders, songs dragged out as files, the Log tab showing the window opening and songs on air, closing the window closing the engine (when set).
 
     python tools/queue_test.py [--log]
 """
@@ -93,7 +93,7 @@ def engine_checks(media, results):
     call("POST", "/queue/clear", {})
 
 
-def window_checks(media, appdata, results):
+def window_checks(media, appdata, engine, results):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ["APPDATA"] = str(appdata)
     (appdata / "RadiQ Player").mkdir(parents=True)
@@ -185,9 +185,28 @@ def window_checks(media, appdata, results):
     window.log_filter.setCurrentIndex(window.log_filter.findData("air"))
     shown = [window.log_table.item(r, 1).text() for r in range(window.log_table.rowCount())]
     results.append(check("Log: 'On air' shows only what played", shown and all(window.log_kind(t) == "air" for t in shown), shown[:3]))
+
+    # closing the window: with the setting off the engine plays on; on (the default), it closes too
+    results.append(check("closing the engine with the window is on by default", window.window_settings.get("engine_with_window") is True))
     window.timer.stop()
     window.lists_timer.stop()
-    window.hide()
+    window.window_settings["engine_with_window"] = False
+    window.close()
+    time.sleep(1.0)
+    alive = True
+    try:
+        call("GET", "/status")
+    except Exception:
+        alive = False
+    results.append(check("setting off: closing the window leaves the engine running", alive))
+    window.window_settings["engine_with_window"] = True
+    window.show()  # closed already: shown again so it can be closed again
+    window.close()
+    try:
+        code = engine.wait(10)
+    except subprocess.TimeoutExpired:
+        code = None
+    results.append(check("setting on: closing the window closes the engine", code == 0, f"exit code {code}"))
 
 
 def main():
@@ -209,7 +228,7 @@ def main():
             except Exception:
                 time.sleep(0.1)
         engine_checks(media, results)
-        window_checks(media, work / "appdata", results)
+        window_checks(media, work / "appdata", engine, results)
     finally:
         engine.kill()
         engine.wait()

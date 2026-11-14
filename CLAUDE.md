@@ -95,7 +95,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/import_test.py` - cue points from mAirList's .mmd and RadioBOSS's database (port 9359):
   read, played, changed, own points first, cleared, imported/kept/missing/refused, replace: 13 checks.
 - `python tools/queue_test.py` - the queue, Files and Log tabs (port 9358): folders added as songs,
-  played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log: 17 checks.
+  played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log, closing the engine with the window: 20 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was), a watchdog stopping when another engine has its

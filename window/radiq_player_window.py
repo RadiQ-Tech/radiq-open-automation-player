@@ -14,6 +14,7 @@ import html
 import json
 import os
 import subprocess
+import urllib.request
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -3319,15 +3320,32 @@ class StudioWindow(QMainWindow):
         self.api.call("POST", "/quit", {}, lambda *_: QTimer.singleShot(2500, self.start_engine))
 
     def closeEvent(self, event):
+        # closed by the user (not a crash, not reopening for a new theme): the engine closes too, if so set
+        with_engine = bool(self.window_settings.get("engine_with_window")) and not self.closing_quietly
         if self.window_settings.get("ask_before_close") and not self.closing_quietly:
-            answer = QMessageBox.question(self, "Close RadiQ Player", "Close the window? The engine keeps playing.",
+            question = ("Close the window? The engine stops too: nothing plays until the window is opened again."
+                        if with_engine else "Close the window? The engine keeps playing.")
+            answer = QMessageBox.question(self, "Close RadiQ Player", question,
                                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
+        if with_engine:
+            self.close_engine()
         for window in self.help_windows.values():
             window.close()
         super().closeEvent(event)
+
+    def close_engine(self):
+        """Asks the engine to quit (its watchdog stops with it), waiting a moment for the answer: the window
+        is closing, so the network calls of the event loop would never be sent."""
+        request = urllib.request.Request(self.api.base + "/quit", data=b"{}", method="POST",
+                                         headers={"Content-Type": "application/json", **({"X-RadiQ-Key": self.api.key} if self.api.key else {})})
+        try:
+            with urllib.request.urlopen(request, timeout=3) as reply:
+                reply.read()
+        except (OSError, ValueError):
+            pass  # not running, or not answering: nothing to close
 
     def set_start_with_windows(self, on):
         exe = engine_exe()

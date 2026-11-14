@@ -8,8 +8,10 @@ LANGUAGE = "Lugha"
 GUIDE = [
     ("start", "Kuanza", """
 <p>RadiQ Player ni programu mbili: <b>engine</b> (injini), inayopiga redio, na <b>dirisha</b> hili, linaloiongoza.
-Muziki hautegemei dirisha: ukilifunga, au likikwama, kilicho hewani hakisimami.</p>
-<p>Ukifungua dirisha, linawasha engine kama haijawashwa. Ili redio ianze kupiga mara tu kompyuta inapowashwa,
+Ukifungua dirisha, linawasha engine; ukilifunga, engine inazimika pia. Dirisha likikwama, muziki unaendelea.
+(Ili engine iendelee kupiga bila dirisha, zima <i>Close the engine when I close the window</i> katika
+<a href="page:options">Settings › Options › General</a>.)</p>
+<p> Ili redio ianze kupiga mara tu kompyuta inapowashwa,
 washa <i>Start with Windows</i> katika <a href="page:options">Settings › Options › General</a>.</p>
 <ol>
 <li>Ongeza folda za muziki: <i>Library › Music folders…</i> Maktaba husomwa chinichini.</li>
@@ -136,8 +138,8 @@ zote.</p>"""),
     ("options", "Mipangilio", """
 <p><i>Settings › Options…</i> (Ctrl+,) ina:</p>
 <ul>
-<li><b>General</b>: kuanza na Windows, kuendelea kupiga baada ya kuwashwa upya, picha ya mwanzo, kuuliza kabla
-ya kufunga, na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
+<li><b>General</b>: kuanza na Windows, kuendelea kupiga baada ya kuwashwa upya, picha ya mwanzo, kuzima engine pamoja na dirisha,
+kuuliza kabla ya kufunga, na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
 <i>Help › Check for updates…</i>).</li>
 <li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
 <li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo
