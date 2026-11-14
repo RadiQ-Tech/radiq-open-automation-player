@@ -3,6 +3,9 @@
 Starting the window (the shortcut, the exe, Windows at logon) starts this first; it runs the window as a
 child process (the same program with RADIQ_WINDOW_CHILD=1) and watches it:
 
+Opening it again after a crash or a freeze is a setting (Options › General, `restart_window`, off by default):
+off, a crash ends the watchdog and a frozen window is left alone.
+
 - the window exits with 0 (closed on purpose: File › Close the window, the tray's Quit): the watchdog ends;
 - with REOPEN (a new theme): opened again at once;
 - with anything else (a crash): opened again after a moment (longer after quick repeated crashes);
@@ -115,6 +118,15 @@ def start_child(args):
     return subprocess.Popen(child_command(args), env=env, creationflags=flags)
 
 
+def restart_on():
+    """Options › General: "Open the window again if it crashes or freezes" (window.json, off by default); read
+    each time it is needed, so a change counts at once."""
+    try:
+        return bool(json.loads((data_dir() / "window.json").read_text(encoding="utf-8")).get("restart_window", False))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def heartbeat_age():
     try:
         return time.time() - heartbeat_path().stat().st_mtime
@@ -133,6 +145,7 @@ def supervise(args):
         log(f"window started (pid {child.pid})")
         started = last = time.time()
         reason = None
+        told_hung = False
         while True:
             try:
                 code = child.wait(timeout=CHECK_SECONDS)
@@ -145,6 +158,11 @@ def supervise(args):
             last = now
             age = heartbeat_age()
             if now - started > START_GRACE and (age is None or age > HUNG_SECONDS):
+                if not restart_on():   # off: left as it is (it may come back by itself)
+                    if not told_hung:
+                        told_hung = True
+                        log(f"window not answering for {HUNG_SECONDS:.0f} s; left as it is (reopening is off)")
+                    continue
                 reason = "hung" if age is not None else "never answered"
                 log(f"window {reason} (no heartbeat for {HUNG_SECONDS:.0f} s): closing it")
                 child.kill()
@@ -160,6 +178,9 @@ def supervise(args):
             args = [a for a in args if a != "--no-splash"] + ["--no-splash"]
             wait = 1.0
             continue
+        if reason is None and not restart_on():
+            log(f"window ended with code {code} (a crash); not opened again (reopening is off)")
+            break
         if reason is None:
             log(f"window ended with code {code} (a crash): opening it again")
         wait = 1.0 if ran > RAN_WELL else min(wait * 2, MAX_WAIT)

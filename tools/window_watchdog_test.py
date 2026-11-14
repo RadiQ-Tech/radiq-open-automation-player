@@ -1,6 +1,6 @@
 """The window's watchdog (window/window_watchdog.py), with the real window run hidden (offscreen) on port 9356
 and a temp data folder: started under it, a second start only brings it forward, killed / crashed / frozen it
-is opened again, a new theme reopens it, closed on purpose the watchdog ends; and the start-at-logon entry.
+is opened again (when so set; off, a crash ends it), a new theme reopens it, closed on purpose the watchdog ends; and the start-at-logon entry.
 
     python tools/window_watchdog_test.py
 
@@ -32,7 +32,7 @@ def main():
     data = appdata / "RadiQ Player"
     data.mkdir()
     (data / "config.json").write_text(json.dumps({"listen": f"127.0.0.1:{PORT}", "resume_on_start": False}), encoding="utf-8")
-    (data / "window.json").write_text(json.dumps({"show_splash": False, "check_updates": False}), encoding="utf-8")
+    (data / "window.json").write_text(json.dumps({"show_splash": False, "check_updates": False, "restart_window": True}), encoding="utf-8")
     name = "radiq-player-window-" + hashlib.md5(str(data).lower().encode()).hexdigest()[:12]
     env = dict(os.environ, APPDATA=str(appdata), QT_QPA_PLATFORM="offscreen", RADIQ_WINDOW_TEST_HOOKS="1",
                RADIQ_WINDOW_HUNG_SECONDS="6", RADIQ_WINDOW_START_GRACE="5")
@@ -128,6 +128,18 @@ def main():
         results.append(check("closed on purpose: the window and its watchdog end", code == 0 and not (data / "window_watchdog.json").exists()
                              and "window closed" in log(), code))
 
+        # reopening turned off (the default): a crash isn't followed by a new window, the watchdog ends
+        (data / "window.json").write_text(json.dumps({"show_splash": False, "check_updates": False}), encoding="utf-8")
+        watchdog = subprocess.Popen([sys.executable, str(SCRIPT), "--no-splash"], env=env)
+        up = wait(lambda: lock().get("child") and answering(), 30)
+        send("crash")
+        try:
+            code = watchdog.wait(15)
+        except subprocess.TimeoutExpired:
+            code = None
+        results.append(check("reopening off (the default): after a crash the window stays closed and the watchdog ends",
+                             up and code == 0 and "not opened again" in log() and not answering(), (up, code, log().splitlines()[-1:])))
+
         # Windows opens the window at logon: its Run entry (a test name, removed again)
         if sys.platform == "win32":
             sys.path.insert(0, str(ROOT / "window"))
@@ -144,8 +156,8 @@ def main():
             results.append(check("open at logon: the Run entry starts this window (pythonw and the script here), and is removed",
                                  error is None and on and off and "radiq_player_window.py" in command and "pythonw" in command.lower(),
                                  command))
-            results.append(check("...off by default (no entry of ours unless asked)", "close_to_tray" in w.options.WINDOW_DEFAULTS
-                                 and w.options.WINDOW_DEFAULTS["close_to_tray"] is False))
+            results.append(check("...closing to the tray and reopening after a crash are off by default",
+                                 w.options.WINDOW_DEFAULTS.get("close_to_tray") is False and w.options.WINDOW_DEFAULTS.get("restart_window") is False))
     finally:
         if watchdog and watchdog.poll() is None:
             watchdog.kill()
