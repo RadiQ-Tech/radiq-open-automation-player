@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorD
                              QDateEdit, QFrame, QGridLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QSizePolicy, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
-                             QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
+                             QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QStyle, QStyledItemDelegate, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
                              QVBoxLayout, QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -2232,18 +2232,43 @@ class TwoDigits(QSpinBox):
         return f"{value:02d}"
 
 
-class EventDialog(QDialog):
-    """A new timed event: its files, name, times and days (a grid: a row per time, a column per day, a ticked
-    box = it runs then), an optional first and last date (it doesn't run outside them: an expired event stays
-    listed but never plays). Given an event (from GET /api/events), it edits that one."""
+class TickCell(QStyledItemDelegate):
+    """A box of the event grid, drawn here (not by the style: Windows 11's could leave a ticked box looking
+    empty): ticked, filled with the accent and a ✓; the hour's first row a little lighter."""
 
-    ROW_HEIGHT = 28
+    def paint(self, painter, option, index):
+        painter.save()
+        rect = option.rect.adjusted(1, 1, -1, -1)
+        if index.data(Qt.ItemDataRole.UserRole):
+            painter.fillRect(rect, QColor(theme.BLUE))
+            painter.setPen(QColor("#FFFFFF"))
+            font = option.font
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), "✓")
+        elif option.state & QStyle.StateFlag.State_MouseOver:
+            painter.fillRect(rect, QColor(theme.BUTTON))
+        painter.restore()
+
+
+class EventDialog(QDialog):
+    """A new timed event: its files, name, times and days (a grid: a row for every time of the day, every 30
+    minutes or as the user chooses, and a column per day; a ticked box = it runs then; nothing ticked at
+    first), an optional first and last date (it doesn't run outside them: an expired event stays listed but
+    never plays). Given an event (from GET /api/events), it edits that one."""
+
+    ROW_HEIGHT = 26
+    STEPS = (5, 10, 15, 20, 30, 60)   # minutes between the grid's rows
 
     def __init__(self, parent=None, event=None):
         super().__init__(parent)
         self.title = "Edit timed event" if event else "New timed event"
         self.setWindowTitle(self.title)
         self.files = []
+        self.ticks = {}       # "HH:MM:SS" -> sorted days ticked
+        self.own_times = set()   # times added by hand (off the grid's step): kept as rows
+        settings = getattr(parent, "window_settings", None) or {}
+        self.step = settings.get("event_grid_minutes", 30) if settings.get("event_grid_minutes", 30) in self.STEPS else 30
         form = QFormLayout(self)
         # what it plays first: choosing the files names the event
         self.files_label = QLabel("No files")
@@ -2251,7 +2276,13 @@ class EventDialog(QDialog):
         pick = QPushButton("Choose files…")
         pick.clicked.connect(self.pick)
         self.name = QLineEdit()
-        # a time to add (or to change the chosen row to)
+        # the grid's step, and a time of one's own (e.g. 6:05 PM, or to the second)
+        self.every = QComboBox()
+        for minutes in self.STEPS:
+            self.every.addItem("1 hour" if minutes == 60 else f"{minutes} minutes", minutes)
+        self.every.setCurrentIndex(self.STEPS.index(self.step))
+        self.every.setToolTip("How far apart the grid's times are")
+        self.every.currentIndexChanged.connect(self.step_changed)
         start = (datetime.now() + timedelta(minutes=1)).replace(second=0, microsecond=0)
         self.hour = TwoDigits(1, 12)
         self.hour.setToolTip("Hour (1-12)")
@@ -2267,34 +2298,32 @@ class EventDialog(QDialog):
         self.set_time(start.hour, start.minute, 0)
         clock = QHBoxLayout()
         clock.setSpacing(4)
+        every_label = QLabel("Every")
+        every_label.setObjectName("muted")
+        clock.addWidget(every_label)
+        clock.addWidget(self.every)
+        clock.addSpacing(16)
+        other = QLabel("Another time")
+        other.setObjectName("muted")
+        clock.addWidget(other)
         for i, part in enumerate((self.hour, self.minute, self.second)):
             if i:
                 colon = QLabel(":")
                 colon.setObjectName("muted")
                 clock.addWidget(colon)
             clock.addWidget(part)
-        clock.addSpacing(6)
         clock.addWidget(self.half)
-        clock.addSpacing(10)
         add_time = make_button("Add")
-        add_time.setToolTip("Adds this time to the grid (every day ticked)")
+        add_time.setToolTip("Adds this time to the grid as a row of its own (nothing ticked: tick its days)")
         add_time.clicked.connect(self.add_slot)
-        self.change_time = make_button("Change")
-        self.change_time.setToolTip("Changes the chosen row to this time (its days stay)")
-        self.change_time.clicked.connect(self.change_slot)
-        self.remove_time = make_button("Remove")
-        self.remove_time.setToolTip("Takes the chosen row out")
-        self.remove_time.clicked.connect(self.remove_slot)
-        for button in (add_time, self.change_time, self.remove_time):
-            clock.addWidget(button)
+        clock.addWidget(add_time)
         clock.addStretch()
         # the grid: a row per time, a column per day
-        self.slots = [{"time": f"{start.hour:02d}:{start.minute:02d}:00", "days": list(range(1, 8))}]
-        self.row = 0   # the row chosen (Change and Remove)
         self.grid = QTableWidget(0, 7)
         self.grid.setObjectName("bordered")
         self.grid.setHorizontalHeaderLabels(DAYS)
-        self.grid.setItemDelegate(browser.RowFill(self.grid))
+        self.grid.setItemDelegate(TickCell(self.grid))
+        self.grid.setMouseTracking(True)
         self.grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.grid.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.grid.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -2304,14 +2333,15 @@ class EventDialog(QDialog):
         self.grid.verticalHeader().setDefaultSectionSize(self.ROW_HEIGHT)
         self.grid.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.grid.horizontalHeader().sectionClicked.connect(self.toggle_day)
-        self.grid.verticalHeader().sectionClicked.connect(self.toggle_slot)
+        self.grid.verticalHeader().sectionClicked.connect(self.toggle_row)
         self.grid.cellClicked.connect(self.toggle_cell)
-        self.grid.setMinimumHeight(self.ROW_HEIGHT * 5 + 34)
-        self.grid.setMinimumWidth(7 * 52 + 110)
-        self.grid.setToolTip("Click a box to tick or untick it: a ticked box is a day and time it runs. "
-                             "Click a day or a time to tick or untick its whole column or row.")
-        hint = QLabel("Click a box to tick it; a day or a time ticks its whole column or row.")
+        self.grid.setMinimumHeight(self.ROW_HEIGHT * 8 + 34)
+        self.grid.setMinimumWidth(7 * 56 + 110)
+        hint = QLabel("Click a box to tick it  ·  a time ticks its whole row  ·  a day adds it at the times ticked")
         hint.setObjectName("muted")
+        hint.setToolTip("Tick the boxes of the days and times it runs. A time (at the side) ticks or unticks its whole "
+                        "row; a day (at the top) ticks or unticks that day at the times already ticked.")
+        self.summary = studio.ElidedLabel("")   # one line (a wrapped label here overlapped the grid)
         # optional dates: from (it starts that day) and until (its last day); unticked = no limit
         today = QDate.currentDate()
         self.from_on = QCheckBox("From")
@@ -2338,9 +2368,13 @@ class EventDialog(QDialog):
         form.addRow("Plays", pick)
         form.addRow("", self.files_label)
         form.addRow("Name", self.name)
-        form.addRow("Time", clock)
-        form.addRow("Days", self.grid)
-        form.addRow("", hint)
+        form.addRow("Times", clock)
+        days = QVBoxLayout()   # the grid with its hint and summary under it (wrapped labels in a form row overlap)
+        days.setSpacing(6)
+        days.addWidget(self.grid, 1)
+        days.addWidget(hint)
+        days.addWidget(self.summary)
+        form.addRow("Days", days)
         form.addRow("Dates", dates)
         form.addRow("", self.hard)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -2350,107 +2384,126 @@ class EventDialog(QDialog):
         if event:
             self.load(event)
         self.draw_grid()
+        ticked = [t for t in self.times() if self.ticks.get(t)]
+        self.first_view = ticked[0] if ticked else start.strftime("%H:%M:00")   # shown when the dialog opens
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.first_view:
+            time, self.first_view = self.first_view, None
+            QTimer.singleShot(0, lambda: self.scroll_to(time))
 
     # the grid
-    def draw_grid(self):
-        """Rows in time order, the chosen one marked (its time in bold)."""
-        chosen = self.slots[self.row]["time"] if self.slots else None
-        self.slots.sort(key=lambda s: full_time(s["time"]))
-        self.row = next((i for i, s in enumerate(self.slots) if s["time"] == chosen), 0)
-        grid = self.grid
-        grid.setRowCount(len(self.slots))
-        on = QColor(theme.BLUE)
-        on.setAlpha(150)
-        for row, slot in enumerate(self.slots):
-            header = QTableWidgetItem(time_12(slot["time"]))
-            font = header.font()
-            font.setBold(row == self.row)
-            header.setFont(font)
-            header.setToolTip("Click to tick or untick every day at this time")
-            grid.setVerticalHeaderItem(row, header)
-            for column in range(7):
-                ticked = column + 1 in slot["days"]
-                cell = QTableWidgetItem("✓" if ticked else "")
-                cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if ticked:
-                    cell.setBackground(on)
-                    cell.setForeground(QColor("#FFFFFF"))
-                grid.setItem(row, column, cell)
-        self.remove_time.setEnabled(len(self.slots) > 1)
-        self.change_time.setEnabled(bool(self.slots))
+    def times(self):
+        """The grid's rows: every `step` minutes of the day, plus times of one's own and those ticked."""
+        rows = {f"{m // 60:02d}:{m % 60:02d}:00" for m in range(0, 24 * 60, self.step)}
+        rows |= self.own_times | {t for t, days in self.ticks.items() if days}
+        return sorted(rows)
 
-    def choose_row(self, row):
-        """Shows the row's time in the boxes above (to change it)."""
-        self.row = row
-        parts = [int(x) for x in full_time(self.slots[row]["time"]).split(":")]
-        self.set_time(*parts)
+    def draw_grid(self):
+        grid = self.grid
+        rows = self.times()
+        grid.setRowCount(len(rows))
+        for row, time in enumerate(rows):
+            header = QTableWidgetItem(time_12(time[:5] if time.endswith(":00") else time))
+            header.setData(Qt.ItemDataRole.UserRole, time)
+            header.setToolTip("Click to tick or untick every day at this time")
+            if self.ticks.get(time):
+                font = header.font()
+                font.setBold(True)
+                header.setFont(font)
+            grid.setVerticalHeaderItem(row, header)
+            days = self.ticks.get(time, [])
+            for column in range(7):
+                cell = QTableWidgetItem("")
+                cell.setData(Qt.ItemDataRole.UserRole, column + 1 in days)
+                cell.setToolTip(f"{DAYS[column]} {time_12(time)}")
+                grid.setItem(row, column, cell)
+        self.show_summary()
+
+    def show_summary(self):
+        slots = self.slots()
+        if not slots:
+            self.summary.setText("Nothing ticked yet.")
+        else:
+            text = "; ".join(f"{time_12(s['time'])} {days_text(s['days'])}" for s in slots[:6])
+            self.summary.setText(f"Runs at {len(slots)} time{'s' if len(slots) > 1 else ''}: {text}" + (" …" if len(slots) > 6 else ""))
+
+    def scroll_to(self, time):
+        rows = self.times()
+        row = next((i for i, t in enumerate(rows) if t >= time), len(rows) - 1)
+        self.grid.scrollToItem(self.grid.item(max(row - 1, 0), 0), QAbstractItemView.ScrollHint.PositionAtTop)
+
+    def row_time(self, row):
+        return self.grid.verticalHeaderItem(row).data(Qt.ItemDataRole.UserRole)
+
+    def set_days(self, time, days):
+        """Ticks these days (1 = Monday) at a time ("HH:MM:SS"), and only these."""
+        time = full_time(time)
+        if days:
+            self.ticks[time] = sorted(set(days))
+        else:
+            self.ticks.pop(time, None)
+        self.draw_grid()
 
     def toggle_cell(self, row, column):
-        days = self.slots[row]["days"]
-        if column + 1 in days:
-            days.remove(column + 1)
-        else:
-            days.append(column + 1)
-            days.sort()
-        self.choose_row(row)
-        self.draw_grid()
+        time = self.row_time(row)
+        days = set(self.ticks.get(time, []))
+        days ^= {column + 1}
+        self.set_days(time, days)
 
-    def toggle_slot(self, row):
+    def toggle_row(self, row):
         """Every day at this time, or none."""
-        slot = self.slots[row]
-        slot["days"] = [] if len(slot["days"]) == 7 else list(range(1, 8))
-        self.choose_row(row)
-        self.draw_grid()
+        time = self.row_time(row)
+        self.set_days(time, [] if len(self.ticks.get(time, [])) == 7 else range(1, 8))
 
     def toggle_day(self, column):
-        """This day at every time, or at none."""
+        """This day at every time already ticked (on another day), or off at all of them."""
         day = column + 1
-        everywhere = all(day in s["days"] for s in self.slots)
-        for slot in self.slots:
-            if everywhere:
-                slot["days"].remove(day)
-            elif day not in slot["days"]:
-                slot["days"].append(day)
-                slot["days"].sort()
+        used = [t for t, days in self.ticks.items() if days]
+        if not used:
+            return
+        on = not all(day in self.ticks[t] for t in used)
+        for time in used:
+            days = set(self.ticks[time])
+            if on:
+                days.add(day)
+            else:
+                days.discard(day)
+            if days:
+                self.ticks[time] = sorted(days)
+            else:
+                self.ticks.pop(time)
+        self.draw_grid()
+
+    def step_changed(self, _index):
+        self.step = self.every.currentData()
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "save_window_settings") and hasattr(parent, "window_settings"):
+            parent.save_window_settings({**parent.window_settings, "event_grid_minutes": self.step})
         self.draw_grid()
 
     def add_slot(self):
-        """The time in the boxes, every day ticked (a time already there is chosen instead)."""
+        """The time in the boxes as a row of its own (to tick its days)."""
         time = self.time_24()
-        found = next((i for i, s in enumerate(self.slots) if full_time(s["time"]) == time), None)
-        if found is None:
-            self.slots.append({"time": time, "days": list(range(1, 8))})
-            found = len(self.slots) - 1
-        self.row = found
+        self.own_times.add(time)
         self.draw_grid()
+        self.scroll_to(time)
 
-    def change_slot(self):
-        """The chosen row takes the time in the boxes."""
-        time = self.time_24()
-        if any(full_time(s["time"]) == time for i, s in enumerate(self.slots) if i != self.row):
-            QMessageBox.warning(self, self.title, f"{time_12(time)} is in the grid already.")
-            return
-        self.slots[self.row]["time"] = time
-        self.draw_grid()
-
-    def remove_slot(self):
-        if len(self.slots) > 1:
-            del self.slots[self.row]
-            self.row = min(self.row, len(self.slots) - 1)
-            self.draw_grid()
+    def slots(self):
+        """The ticked times, in order: [{"time", "days"}]."""
+        return [{"time": t, "days": list(days)} for t, days in sorted(self.ticks.items()) if days]
 
     def days_at(self, time):
-        """The days ticked at a time ("HH:MM:SS"), for tests."""
-        return next((s["days"] for s in self.slots if full_time(s["time"]) == time), None)
+        """The days ticked at a time ("HH:MM:SS")."""
+        return self.ticks.get(full_time(time), [])
 
     def load(self, event):
         """Fills the dialog with an event's own values."""
         self.name.setText(event.get("name", ""))
-        self.slots = [{"time": full_time(event.get("time", "00:00:00")), "days": list(event.get("days") or range(1, 8))}]
-        self.slots += [{"time": full_time(m.get("time", "00:00:00")), "days": list(m.get("days") or range(1, 8))}
-                       for m in event.get("more_times") or []]
-        self.row = 0
-        self.choose_row(0)
+        for slot in [{"time": event.get("time", "00:00:00"), "days": event.get("days")}] + list(event.get("more_times") or []):
+            time = full_time(slot.get("time", "00:00:00"))
+            self.ticks[time] = sorted(set(self.ticks.get(time, [])) | set(slot.get("days") or range(1, 8)))
         for on, edit, text in ((self.from_on, self.from_date, event.get("start_date")),
                                (self.until_on, self.until_date, event.get("end_date"))):
             date = QDate.fromString(text or "", "yyyy-MM-dd")
@@ -2475,9 +2528,8 @@ class EventDialog(QDialog):
         return f"{hour:02d}:{self.minute.value():02d}:{self.second.value():02d}"
 
     def save(self):
-        empty = [time_12(s["time"]) for s in self.slots if not s["days"]]
-        if empty:
-            QMessageBox.warning(self, self.title, f"Tick at least one day at {', '.join(empty)} (or remove that time).")
+        if not self.slots():
+            QMessageBox.warning(self, self.title, "Tick at least one box: a day and a time it runs.")
             return
         if self.from_on.isChecked() and self.until_on.isChecked() and self.until_date.date() < self.from_date.date():
             QMessageBox.warning(self, self.title, "The Until date is before the From date.")
@@ -2493,13 +2545,16 @@ class EventDialog(QDialog):
                 self.name.setText(Path(self.files[0]).stem)
 
     def event_data(self):
-        """The event as the API takes it. (Not `event`: that is Qt's handler for every event the dialog gets;
+        """The event as the API takes it (its first ticked time as `time`/`days`, the others `more_times`;
+        nothing ticked: no time). (Not `event`: that is Qt's handler for every event the dialog gets;
         replacing it crashed the window as soon as the dialog was shown.)"""
+        slots = self.slots()
+        first = slots[0] if slots else {"time": None, "days": []}
         return {
             "name": self.name.text().strip() or "Event",
-            "time": self.slots[0]["time"],
-            "days": self.slots[0]["days"],
-            "more_times": [{"time": slot["time"], "days": slot["days"]} for slot in self.slots[1:]],
+            "time": first["time"],
+            "days": first["days"],
+            "more_times": slots[1:],
             "start_date": self.from_date.date().toString("yyyy-MM-dd") if self.from_on.isChecked() else None,
             "end_date": self.until_date.date().toString("yyyy-MM-dd") if self.until_on.isChecked() else None,
             "files": self.files,
