@@ -533,6 +533,9 @@ air, or with headphones, before a station uses it.
 - Pause holds the song where it is: its position and countdown stand still, and it goes on from there;
   the next song and its crossfade come as much later (before, only the sound stopped: the song went on
   counting and the next one came in at its old time). `tools/e2e_test.py` checks it.
+- New event: the time as hour, minute, second and AM/PM; optional From/Until dates (`start_date`, `end_date`, which the
+  engine already honoured; an end before the start is now refused). The Events list shows 12-hour times, the dates,
+  and an expired event greyed "(expired)".
 - **Jingle groups** (like RadioBOSS's cart sets): groups of 24 buttons ("Radio jingles", "Program 1 jingles"...),
   chosen at the top of the Jingles tab, added/renamed/moved/deleted from the pencil; F1-F12 play the group shown.
   A volume for all jingles and **Music dips** (how far the playlist dips under them); per button (right-click): its

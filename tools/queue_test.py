@@ -7,6 +7,7 @@ its subfolders, songs dragged out as files, the Log tab showing the window openi
     python tools/queue_test.py [--log]
 """
 import json
+from datetime import datetime
 import os
 import shutil
 import subprocess
@@ -93,6 +94,27 @@ def engine_checks(media, results):
     call("POST", "/queue/clear", {})
     repeat_checks(media, results)
     mute_checks(media, results)
+    date_checks(media, results)
+
+
+def date_checks(media, results):
+    """Timed events with a first and last day: an expired one stays listed but is never next; an end before the
+    start is refused."""
+    from datetime import date, timedelta
+    soon = (datetime.now() + timedelta(minutes=2)).strftime("%H:%M:%S")
+    yesterday, today = (date.today() - timedelta(days=1)).isoformat(), date.today().isoformat()
+    code, expired = call("POST", "/events", {"name": "Old promo", "time": soon, "files": [str(media / "x.wav")], "end_date": yesterday})
+    code2, current = call("POST", "/events", {"name": "This week", "time": soon, "files": [str(media / "x.wav")],
+                                              "start_date": today, "end_date": (date.today() + timedelta(days=6)).isoformat()})
+    status = call("GET", "/status")[1]
+    results.append(check("an expired event (its last day yesterday) is kept but never next; one within its dates is",
+                         code == 200 and code2 == 200 and (status.get("next_event") or {}).get("name") == "This week",
+                         status.get("next_event")))
+    code, answer = call("POST", "/events", {"name": "Backwards", "time": soon, "files": [], "start_date": today, "end_date": yesterday})
+    results.append(check("...an end date before the start date is refused", code == 400, answer.get("error")))
+    for event in (expired, current):
+        if "id" in event:
+            call("DELETE", f"/events/{event['id']}")
 
 
 def titles_since(count):

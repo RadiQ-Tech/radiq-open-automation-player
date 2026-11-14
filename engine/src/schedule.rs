@@ -85,6 +85,11 @@ impl Event {
                 return Err(format!("{name} is not YYYY-MM-DD"));
             }
         }
+        if let (Some(start), Some(end)) = (parse_date(&self.start_date), parse_date(&self.end_date)) {
+            if end < start {
+                return Err("end_date is before start_date".into());
+            }
+        }
         Ok(())
     }
 }
@@ -202,6 +207,12 @@ mod tests {
         let mut screen = event("09:30", vec![]);
         screen.files.clear();
         assert!(screen.validate().is_ok());
+        let mut dated = event("09:30", vec![]);
+        dated.start_date = Some("2026-12-01".into());
+        dated.end_date = Some("2026-11-30".into());
+        assert!(dated.validate().is_err(), "an end before the start");
+        dated.end_date = Some("2026-12-01".into());
+        assert!(dated.validate().is_ok(), "one day");
     }
 
     #[test]

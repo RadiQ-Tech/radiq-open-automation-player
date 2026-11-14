@@ -108,6 +108,10 @@ makundi yote.</p>"""),
 <p>Tukio la muda linapiga faili au playlist saa iliyowekwa, siku za wiki na tarehe zilizochaguliwa.</p>
 <ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
+<p><i>New event…</i> inaweka saa yake kama saa, dakika na sekunde pamoja na AM au PM (12 AM ni saa sita
+usiku, 12 PM ni saa sita mchana), na ukipenda, <b>From</b> (siku yake ya kwanza) na <b>Until</b> (siku yake ya
+mwisho): baada ya siku yake ya mwisho limeisha muda, linabaki kwenye orodha kwa rangi hafifu na "(expired)"
+na halipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
 <p>RadiQ Desktop inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
 inasoma kumbukumbu ya vilivyopigwa (play log) kuthibitisha vimeenda hewani. <i>Run now</i> inapiga tukio
 papo hapo.</p>"""),
