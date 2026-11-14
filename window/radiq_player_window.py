@@ -2841,10 +2841,14 @@ class StudioWindow(QMainWindow):
         self.library_table = QTableWidget(0, 7)
         self.library_table.setHorizontalHeaderLabels(["Artist", "Title", "Length", "Rotation", "Tempo", "Mood", "File"])
         header = self.library_table.horizontalHeader()
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
-        self.library_table.setColumnWidth(0, 150)
-        self.library_table.setColumnWidth(1, 200)
-        self.library_table.setColumnWidth(2, 60)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(self.library_columns_menu)
+        header.setToolTip("Right-click to choose the columns")
+        self.library_table.setColumnWidth(0, 140)
+        self.library_table.setColumnWidth(2, 56)
+        self.library_table.setColumnWidth(6, 260)
         self.library_table.setColumnWidth(3, 80)
         self.library_table.setColumnWidth(4, 70)
         self.library_table.setColumnWidth(5, 90)
@@ -3374,13 +3378,23 @@ class StudioWindow(QMainWindow):
         if silence.get("alarm") or stream_alarm:
             self.state.setText("DEAD AIR" if silence.get("alarm") else "STREAM SILENT")
             self.state.setStyleSheet("background: #B91C1C; color: #FFFFFF;")
+        now = status.get("now_playing")
+        # playing with nothing on air or queued: the station is silent until something comes (a timed
+        # event, or the music scheduler if it is on)
+        idle = state == "playing" and not now and not status.get("queue_length")
+        if silence.get("alarm") or stream_alarm:
+            pass
+        elif idle:
+            self.state.setText("●  WAITING")
+            self.state.setStyleSheet(f"background: {theme.WARN_BG}; color: {theme.WARN_TEXT};")
+            self.state.setToolTip("Playing, but the log is empty: nothing is on air. Add songs, turn on music "
+                                  "scheduling, or wait for the next timed event.")
         else:
             self.state.setText(f"●  {state.upper()}" if state == "playing" else state.upper())
             self.state.setStyleSheet({"playing": f"background: {theme.OK_BG}; color: {theme.OK_TEXT};", "paused": f"background: {theme.WARN_BG}; color: {theme.WARN_TEXT};"}
                                      .get(state, f"background: {theme.BUTTON}; color: {theme.TEXT_DIM};"))
-        self.on_air_label.setStyleSheet("background: #DC2626; color: #FFFFFF;" if state == "playing" else
+        self.on_air_label.setStyleSheet("background: #DC2626; color: #FFFFFF;" if state == "playing" and now else
                                         f"background: {theme.BUTTON}; color: {theme.TEXT_DIM};")
-        now = status.get("now_playing")
         if now:
             self.title.setText(now.get("title") or "")
             self.subtitle.setText(Path(now.get("file", "")).name)
@@ -3400,7 +3414,9 @@ class StudioWindow(QMainWindow):
             self.load_wave(now.get("file"))
         else:
             self.title.setText("Nothing on air")
-            self.subtitle.setText("")
+            music_on = (status.get("music") or {}).get("enabled")
+            self.subtitle.setText("" if not idle else "The log is empty: add songs from the Library"
+                                  + ("" if music_on else ", or turn on Music scheduling") + ".")
             self.source_chip.hide()
             self.progress.setValue(0)
             self.load_wave(None)
@@ -3484,7 +3500,13 @@ class StudioWindow(QMainWindow):
                     cell.setData(Qt.ItemDataRole.UserRole + 1, {"rotation": rotation, "tempo": track.get("tempo"), "mood": track.get("mood")})
                 if column in (3, 4, 5):
                     cell.setForeground(QColor(theme.TEXT_DIM if rotation != "rested" else theme.AMBER))
+                if column == 2:
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    cell.setForeground(QColor(theme.TEXT_DIM))
+                if column in (0, 1):
+                    cell.setToolTip(track["path"])
                 self.library_table.setItem(row, column, cell)
+        self.apply_library_columns(any(t.get("artist") for t in tracks))
         shown = f"{library['total']} of {library['count']}" if library["total"] != library["count"] else f"{library['count']}"
         text = f"{shown} tracks" + (f"  ·  scanning… {library.get('scanned', 0)} files" if self.library_scanning else "")
         if not library.get("folders"):
@@ -3495,6 +3517,34 @@ class StudioWindow(QMainWindow):
         if library["total"] > len(tracks):
             text += f"  ·  first {len(tracks)} shown, search to narrow"
         self.library_info.setText(text)
+
+    LIBRARY_COLUMNS = ["Artist", "Title", "Length", "Rotation", "Tempo", "Mood", "File"]
+
+    def library_columns_menu(self, at):
+        menu = QMenu(self)
+        for column in (0, 3, 4, 5, 6):
+            action = menu.addAction(self.LIBRARY_COLUMNS[column])
+            action.setCheckable(True)
+            action.setChecked(not self.library_table.isColumnHidden(column))
+            action.toggled.connect(lambda on, c=column: self.show_library_column(c, on))
+        menu.exec(self.library_table.horizontalHeader().mapToGlobal(at))
+
+    def show_library_column(self, column, on):
+        name = self.LIBRARY_COLUMNS[column]
+        shown = [c for c in self.window_settings.get("library_columns") or [] if c != name and c != "-" + name]
+        shown.append(name if on else "-" + name)
+        self.save_window_settings({**self.window_settings, "library_columns": shown})
+        self.library_table.setColumnHidden(column, not on)
+
+    def apply_library_columns(self, any_artist):
+        """Rotation, Tempo, Mood and File only when chosen; Artist unless no song has one (or chosen)."""
+        chosen = self.window_settings.get("library_columns") or []
+        for column, name in enumerate(self.LIBRARY_COLUMNS):
+            if column in (1, 2):
+                continue
+            default = any_artist if column == 0 else False
+            on = True if name in chosen else False if "-" + name in chosen else default
+            self.library_table.setColumnHidden(column, not on)
 
     def selected_library_files(self):
         rows = sorted({index.row() for index in self.library_table.selectedIndexes()})

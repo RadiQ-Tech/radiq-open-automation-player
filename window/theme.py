@@ -344,6 +344,7 @@ QFrame#transport {{ background: {BAR}; border-top: 1px solid {LINE}; }}
 QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:hover {{ background: {LINE}; }}
 QTableWidget#log::item {{ padding: 4px 8px; }}
+QPushButton::menu-indicator {{ image: none; width: 0px; }}
 QTabWidget#side QTabBar::tab {{ padding: 9px 10px 9px 8px; margin-right: 2px; }}
 """
 
