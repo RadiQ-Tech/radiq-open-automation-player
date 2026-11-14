@@ -3234,8 +3234,9 @@ class StudioWindow(QMainWindow):
         self.cart_volume.setSuffix(" dB")
         self.cart_volume.setMinimumWidth(104)   # room for "-30 dB" beside the arrows
         self.cart_volume.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.cart_volume.setToolTip("The volume of all jingles (each button can add its own: right-click it)")
-        self.cart_volume.editingFinished.connect(self.save_carts)
+        self.cart_volume.setToolTip("The volume of all jingles, on top of the loudness levelling (each button can add its own: "
+                                    "right-click it). It changes a jingle playing too.")
+        self.cart_volume.valueChanged.connect(self.cart_levels_changed)
         levels.addWidget(self.cart_volume)
         levels.addSpacing(10)
         levels.addWidget(QLabel("Music dips"))
@@ -3246,8 +3247,13 @@ class StudioWindow(QMainWindow):
         self.duck.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.duck.setToolTip("How much quieter the music (the playlist) gets while a jingle plays; 0 = not at all. "
                              "A button can have its own: right-click it")
-        self.duck.editingFinished.connect(self.save_carts)
+        self.duck.valueChanged.connect(self.cart_levels_changed)
         levels.addWidget(self.duck)
+        # the arrows and typing save a moment after the last change (not only on Enter)
+        self.cart_levels_timer = QTimer(self)
+        self.cart_levels_timer.setSingleShot(True)
+        self.cart_levels_timer.setInterval(400)
+        self.cart_levels_timer.timeout.connect(self.save_carts)
         levels.addStretch()
         layout.addLayout(levels)
         grid = QGridLayout()
@@ -3904,12 +3910,16 @@ class StudioWindow(QMainWindow):
         if self.cart_group >= len(self.cart_groups):
             self.cart_group = 0
         self.carts = self.cart_groups[self.cart_group]["carts"]
-        if not self.duck.hasFocus():
-            self.duck.setValue(int(round(-answer.get("duck_db", -8))))
-        if not self.cart_volume.hasFocus():
-            self.cart_volume.setValue(int(round(answer.get("volume_db", 0))))
+        if not self.cart_levels_timer.isActive():   # not while a change of the user's is about to be saved
+            for box, value in ((self.duck, int(round(-answer.get("duck_db", -8)))), (self.cart_volume, int(round(answer.get("volume_db", 0))))):
+                box.blockSignals(True)   # set from the engine: not a change to save
+                box.setValue(value)
+                box.blockSignals(False)
         self.show_cart_groups()
         self.draw_carts(self.carts)
+
+    def cart_levels_changed(self, _value):
+        self.cart_levels_timer.start()
 
     def show_cart_groups(self):
         """The group list: its names, ▶ before a group with a jingle playing."""

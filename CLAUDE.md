@@ -54,7 +54,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
 - `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
   the play log, stop, while paused, errors, groups, the jingles' volume and a button's own, a button's own
-  dip, looping without a gap: 23 checks.
+  dip, looping without a gap, the volume and dip changed while one plays: 25 checks.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/alerts_test.py` - alerts (port 9369; a fake SMTP server on 9368, a fake Africa's
@@ -98,8 +98,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   read, played, changed, own points first, cleared, imported/kept/missing/refused, replace: 13 checks.
 - `python tools/queue_test.py` - the queue, Files and Log tabs (port 9358): folders added as songs,
   played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log (and its Played), Ask first, repeat track/playlist, mute,
-  Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, closing the engine
-  with the window: 43 checks. `RADIQ_ENGINE_EXE` runs the
+  Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
+  arrows saving, closing the engine with the window: 44 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
