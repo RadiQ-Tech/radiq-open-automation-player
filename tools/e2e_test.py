@@ -353,6 +353,35 @@ def main():
         call("POST", "/stop")
         call("POST", "/queue/clear", {})
 
+        # 10b. pause: the song's position stands still, it goes on from there, and the next song comes as
+        # much later (the crossfade the same)
+        call("POST", "/crossfade", {"value": 1.0})
+        call("POST", "/queue", {"files": [str(media / "a.wav"), str(media / "b.wav")]})
+        call("POST", "/play")
+        time.sleep(1.2)
+        paused_at = time.monotonic()
+        call("POST", "/pause")
+        time.sleep(0.3)
+        first = call("GET", "/status")
+        time.sleep(1.5)
+        second = call("GET", "/status")
+        held = [(x.get("now_playing") or {}).get("position") for x in (first, second)]
+        results.append(check("paused: the song on air stands still", second.get("state") == "paused" and None not in held
+                             and held[0] == held[1] and 0.9 < held[0] < 1.4, held))
+        time.sleep(1.0)
+        call("POST", "/play")
+        pause_seconds = time.monotonic() - paused_at
+        time.sleep(0.5)
+        going = (call("GET", "/status").get("now_playing") or {}).get("position") or 0
+        results.append(check("...and goes on from there when played", 0.4 < going - held[1] < 0.65, f"{held[1]:.2f} s -> {going:.2f} s"))
+        time.sleep(4.5)
+        plays = [p for p in call("GET", "/played?limit=2")][::-1]
+        gap = (when(plays[1]["start_time"]) - when(plays[0]["start_time"])).total_seconds() if len(plays) == 2 else None
+        results.append(check(f"...the next song as much later (2 s + the pause)", gap is not None and [p["title"] for p in plays] == ["a", "b"]
+                             and abs(gap - 2.0 - pause_seconds) < 0.06, f"{gap:.3f} s, paused {pause_seconds:.3f} s" if gap else plays))
+        call("POST", "/stop")
+        call("POST", "/queue/clear", {})
+
         # 11. stop, the log on disk, underruns
         call("POST", "/stop")
         time.sleep(0.6)

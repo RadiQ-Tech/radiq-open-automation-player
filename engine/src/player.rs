@@ -252,6 +252,8 @@ struct State {
     notes: rtrb::Consumer<Note>,
     /// The play state last written to state.json.
     saved_play: Option<PlayState>,
+    /// `Clock::paused_frames` when last seen: what was paused since moves the items waiting to start.
+    paused_seen: u64,
     /// Music scheduling: the hour being filled and the next slot of its clock.
     music_hour: Option<NaiveDateTime>,
     music_slot: usize,
@@ -445,6 +447,7 @@ impl Engine {
                 cmds,
                 notes,
                 saved_play: None,
+                paused_seen: 0,
                 music_hour: None,
                 music_slot: 0,
                 carts_playing: Vec::new(),
@@ -737,6 +740,15 @@ impl Engine {
         self.watch_preview();
         let mut st = self.lock();
         self.drain_notes(&mut st);
+        // a pause moved the mixer's waiting items later by as much (see Mixer::render): these too
+        let paused = self.clock.paused_frames.load(Ordering::Acquire);
+        let held = paused - st.paused_seen;
+        st.paused_seen = paused;
+        if held > 0 {
+            for a in st.active.iter_mut().filter(|a| a.deck.started_at().is_none()) {
+                a.at += held;
+            }
+        }
         self.run_schedule(&mut st);
         if st.play == PlayState::Playing {
             self.refit(&mut st);
@@ -1795,7 +1807,9 @@ impl Engine {
         let now = on_air.map(|a| {
             let start = a.deck.started_at().unwrap_or(now_frame);
             let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
-            let position = now_frame.saturating_sub(start).min(length.max(1));
+            // paused: what it has played stands still (its start moves on with the pause, buffer by buffer)
+            let position = if st.play == PlayState::Paused { a.deck.consumed.load(Ordering::Relaxed) } else { now_frame.saturating_sub(start) }
+                .min(length.max(1));
             json!({
                 "id": a.item.id, "file": a.item.file, "title": a.item.title,
                 "event_id": a.item.event_id, "event_name": a.item.event_name,

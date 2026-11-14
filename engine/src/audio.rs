@@ -111,6 +111,9 @@ pub struct Clock {
     program_gain: AtomicU32,
     /// The on-air processor's bands (low, mid, high): how far each turns down lately (dB, f32 bits).
     band_reduction: [AtomicU32; 3],
+    /// Frames the mixer has held while paused, in all: what is paused (the music, voice tracks) moves
+    /// on the timeline by as much, so the control thread moves its own frames too.
+    pub paused_frames: AtomicU64,
 }
 
 impl Clock {
@@ -155,6 +158,7 @@ impl Clock {
             last_loud: AtomicU64::new(0),
             program_gain: AtomicU32::new(1.0f32.to_bits()),
             band_reduction: [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)],
+            paused_frames: AtomicU64::new(0),
         }
     }
 
@@ -485,6 +489,23 @@ impl Mixer {
             }
         }
         let frames = out.len() / out_channels.max(1);
+        if self.paused {
+            // paused: the timeline of what is paused stops too. What plays, a fade on its way and
+            // what is due next all move later by this buffer, so a song goes on where it was paused
+            // (its position, the next song's start and its crossfade unchanged); jingles play on.
+            let held = frames as u64;
+            for voice in self.voices.iter_mut().filter(|v| !v.cart && !v.ended) {
+                if voice.started {
+                    voice.shared.start_frame.fetch_add(held, Ordering::AcqRel);
+                } else {
+                    voice.at += held;
+                }
+                if let Some(fade) = voice.pending_fade.as_mut() {
+                    fade.at += held;
+                }
+            }
+            self.shared.paused_frames.fetch_add(held, Ordering::Release);
+        }
         let duck_step = 1.0 / (DUCK_SECONDS * self.shared.rate as f32);
         let mut peak = [0.0f32; 2];
         // the live inputs: keep their rings short (an input's clock drifts from the card's), and read
