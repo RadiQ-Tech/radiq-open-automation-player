@@ -2264,7 +2264,7 @@ class StudioWindow(QMainWindow):
         outer.setSpacing(0)
         outer.addWidget(self.build_top_bar())
 
-        # left: the deck on air and the log (and music scheduling); right: library, jingles, events, played
+        # left: the deck on air, the queue and the log (played too); right: files, library, jingles, events
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setObjectName("studio_split")
         split.setHandleWidth(8)
@@ -2318,8 +2318,7 @@ class StudioWindow(QMainWindow):
         self.side_tabs.tabBar().setExpanding(False)
         right.setMinimumWidth(420)
         for build, name, icon_name in ((self.build_files, "Files", "folder"), (self.build_library, "Library", "library"),
-                                       (self.build_carts, "Jingles", "grid"), (self.build_events, "Events", "calendar"),
-                                       (self.build_played, "Played", "history")):
+                                       (self.build_carts, "Jingles", "grid"), (self.build_events, "Events", "calendar")):
             self.side_tabs.addTab(build(), theme.icon(icon_name, theme.TEXT_DIM), name)
         self.side_tabs.setCurrentIndex(0)
         side.addWidget(self.side_tabs)
@@ -3206,22 +3205,6 @@ class StudioWindow(QMainWindow):
             row.addWidget(button)
         row.addStretch()
         layout.addLayout(row)
-        return page
-
-    def build_played(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(10, 10, 10, 10)
-        self.played_table = QTableWidget(0, 3)
-        self.played_table.setHorizontalHeaderLabels(["Started", "Title", "Event"])
-        self.played_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.played_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.played_table.verticalHeader().hide()
-        self.played_table.verticalHeader().setDefaultSectionSize(30)
-        self.played_table.setShowGrid(False)
-        self.played_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.played_table.setAlternatingRowColors(True)
-        layout.addWidget(self.played_table)
         return page
 
     # --- start-up ---
@@ -4210,16 +4193,13 @@ class StudioWindow(QMainWindow):
                 table.setItem(row, column, item)
 
     def show_played(self, played, error):
+        """The play log (GET /api/played), newest first: the Log tab's "Played"."""
         if error or played is None:
             return
-        table = self.played_table
-        table.setRowCount(len(played))
-        for row, play in enumerate(played):
-            started = play["start_time"].replace("T", " ")
-            for column, text in enumerate((started, play["title"], play.get("event_name") or "")):
-                item = QTableWidgetItem(text)
-                item.setToolTip(play["file"])
-                table.setItem(row, column, item)
+        if played != self.played:
+            self.played = played
+            if self.log_filter.currentData() == "played":
+                self.redraw_log()
 
     # --- actions ---
 
@@ -4283,7 +4263,8 @@ class StudioWindow(QMainWindow):
         layout.setContentsMargins(6, 6, 6, 8)
         top = QHBoxLayout()
         self.log_filter = QComboBox()
-        for text, key in (("Everything", "all"), ("On air", "air"), ("Problems", "problems"), ("Start and stop", "start")):
+        for text, key in (("Everything", "all"), ("On air", "air"), ("Played", "played"), ("Problems", "problems"),
+                          ("Start and stop", "start")):
             self.log_filter.addItem(text, key)
         self.log_filter.currentIndexChanged.connect(lambda _: self.redraw_log())
         top.addWidget(QLabel("Show"))
@@ -4311,6 +4292,7 @@ class StudioWindow(QMainWindow):
         self.log_table.setAlternatingRowColors(True)
         layout.addWidget(self.log_table)
         self.log_lines = []      # (time, text), oldest first
+        self.played = []         # the play log, newest first
         self.log_end = None
         self.log_reading = False
         self.window_logged = False
@@ -4350,6 +4332,11 @@ class StudioWindow(QMainWindow):
     def redraw_log(self):
         key = self.log_filter.currentData()
         words = self.log_search.text().lower().split()
+        if key == "played":
+            self.redraw_played(words)
+            return
+        self.log_table.setColumnCount(2)
+        self.log_table.setHorizontalHeaderLabels(["Time", "What happened"])
         shown = [(t, x) for t, x in reversed(self.log_lines)
                  if (key == "all" or self.log_kind(x) == key) and all(w in x.lower() for w in words)][:1500]
         table = self.log_table
@@ -4364,6 +4351,32 @@ class StudioWindow(QMainWindow):
             what.setForeground(QColor(colours[self.log_kind(text)]))
             table.setItem(row, 0, when)
             table.setItem(row, 1, what)
+
+    def redraw_played(self, words):
+        """The play log: when each item started, its title and the event it played in."""
+        table = self.log_table
+        table.setColumnCount(3)
+        table.setHorizontalHeaderLabels(["Started", "Title", "Event"])
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        table.setColumnWidth(2, 130)
+        shown = [p for p in self.played
+                 if all(w in f"{p.get('title', '')} {p.get('event_name') or ''} {p.get('file', '')}".lower() for w in words)]
+        table.setRowCount(len(shown))
+        for row, play in enumerate(shown):
+            started = (play.get("start_time") or "").replace("T", " ")
+            when = QTableWidgetItem(started[:19])
+            when.setForeground(QColor(theme.TEXT_DIM))
+            when.setToolTip(started)
+            table.setItem(row, 0, when)
+            title = QTableWidgetItem(play.get("title") or "")
+            title.setForeground(QColor(theme.TEXT_STRONG))
+            title.setToolTip(play.get("file") or "")
+            table.setItem(row, 1, title)
+            event = QTableWidgetItem(play.get("event_name") or "")
+            event.setForeground(QColor(studio.EVENT_COLOUR))
+            table.setItem(row, 2, event)
 
     def remove_queued(self):
         for item_id, _ in self.selected_queue():
