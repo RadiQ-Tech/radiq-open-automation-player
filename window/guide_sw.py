@@ -141,7 +141,7 @@ zote.</p>"""),
 <p><i>Settings › Options…</i> (Ctrl+,) ina:</p>
 <ul>
 <li><b>General</b>: kuanza na Windows, kuendelea kupiga baada ya kuwashwa upya, picha ya mwanzo, kuzima engine pamoja na dirisha,
-kuuliza kabla ya kufunga, na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
+kuuliza kabla ya kufunga, <i>Ask first</i> (swali la Ndiyo/Hapana kabla ya Stop, kufuta foleni au kufuta tukio; imezimwa mwanzoni), na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
 <i>Help › Check for updates…</i>).</li>
 <li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
 <li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo

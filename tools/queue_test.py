@@ -202,6 +202,24 @@ def window_checks(media, appdata, engine, results):
     results.append(check("Log: back to everything", window.log_table.columnCount() == 2
                          and window.log_table.horizontalHeaderItem(1).text() == "What happened", window.log_table.columnCount()))
 
+    # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
+    asked = []
+    real_question = w.QMessageBox.question
+    w.QMessageBox.question = lambda *args, **kw: (asked.append(args[1]), w.QMessageBox.StandardButton.No)[1]
+    results.append(check("Ask first: Stop, Clear and Delete event are off by default",
+                         [window.window_settings.get(k) for k in ("confirm_stop", "confirm_clear_queue", "confirm_delete_event")] == [False] * 3))
+    call("POST", "/queue", {"files": [str(media / "y.wav")]})
+    window.clear_queue()
+    wait(lambda: not call("GET", "/queue")[1], 4.0)
+    results.append(check("...Clear the queue: done without asking", not call("GET", "/queue")[1] and not asked, asked))
+    call("POST", "/queue", {"files": [str(media / "y.wav")]})
+    window.window_settings["confirm_clear_queue"] = True
+    window.clear_queue()
+    time.sleep(0.5)
+    results.append(check("...turned on: it asks, and No keeps the queue", asked == ["Clear the queue"] and len(call("GET", "/queue")[1]) == 1, asked))
+    w.QMessageBox.question = real_question
+    call("POST", "/queue/clear", {})
+
     # closing the window: with the setting off the engine plays on; on (the default), it closes too
     results.append(check("closing the engine with the window is on by default", window.window_settings.get("engine_with_window") is True))
     window.timer.stop()
