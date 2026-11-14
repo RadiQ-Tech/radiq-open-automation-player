@@ -21,7 +21,7 @@ import updates
 WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en",
                    "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": "",
                    "library_columns": [], "browser_folder": "", "engine_with_window": True,
-                   "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False,
+                   "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False, "event_alert_seconds": 10,
                    "event_grid_minutes": 30}
 
 
@@ -230,6 +230,12 @@ class OptionsDialog(QDialog):
         self.confirm_stop = QCheckBox("Ask before Stop (the station goes silent)")
         self.confirm_clear_queue = QCheckBox("Ask before clearing the queue")
         self.confirm_delete_event = QCheckBox("Ask before deleting a timed event")
+        self.event_alert = QSpinBox()
+        self.event_alert.setRange(0, 300)
+        self.event_alert.setSuffix(" s")
+        self.event_alert.setSpecialValueText("Off")
+        self.event_alert.setToolTip("Seconds before a timed event starts that the window flashes a warning; 0 = off")
+        self.event_alert.setMinimumWidth(110)
         self.check_updates = QCheckBox("Check for a new version once a day")
         self.update_address = QLineEdit()
         self.update_address.setPlaceholderText(updates.DEFAULT_ADDRESS)
@@ -246,6 +252,9 @@ class OptionsDialog(QDialog):
                        "plays on.")),
             group("Ask first", self.confirm_stop, self.confirm_clear_queue, self.confirm_delete_event,
                   hint("Off (the default): the button does it at once. On: it asks Yes or No first.")),
+            group("Timed events", ("Alert before an event", self.event_alert),
+                  hint("The next event's countdown at the top turns red and flashes, with a line across the window, "
+                       "this many seconds before it starts. No sound (it would go on air).")),
             group("Updates", self.check_updates, ("Address", self.update_address),
                   hint("A new version is only shown (at the bottom of the window, and in Help › Check for updates…); "
                        "nothing is downloaded or installed by itself. The download opens in the browser.")))
@@ -354,6 +363,7 @@ class OptionsDialog(QDialog):
         self.engine_with_window.setChecked(bool(settings["engine_with_window"]))
         for key in ("confirm_stop", "confirm_clear_queue", "confirm_delete_event"):
             getattr(self, key).setChecked(bool(settings[key]))
+        self.event_alert.setValue(int(settings["event_alert_seconds"]))
         self.check_updates.setChecked(bool(settings["check_updates"]))
         address = settings["update_address"] or ""
         self.update_address.setText("" if address == updates.DEFAULT_ADDRESS else address)
@@ -437,7 +447,7 @@ class OptionsDialog(QDialog):
         settings.update(show_splash=self.show_splash.isChecked(), ask_before_close=self.ask_close.isChecked(),
                         engine_with_window=self.engine_with_window.isChecked(),
                         confirm_stop=self.confirm_stop.isChecked(), confirm_clear_queue=self.confirm_clear_queue.isChecked(),
-                        confirm_delete_event=self.confirm_delete_event.isChecked(),
+                        confirm_delete_event=self.confirm_delete_event.isChecked(), event_alert_seconds=self.event_alert.value(),
                         theme=self.theme_box.currentData(), check_updates=self.check_updates.isChecked(),
                         update_address=self.update_address.text().strip() or updates.DEFAULT_ADDRESS)
         theme_changed = settings["theme"] != self.saved_window["theme"]
