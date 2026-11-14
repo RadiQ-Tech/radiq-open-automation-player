@@ -89,6 +89,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.
+- `python tools/intro_test.py` - quiet intros start sooner (port 9361): found, to the ms, not for a loud
+  start or outside the library, after a mix point, expected starts vs the play log, the limit, off: 12 checks.
+- `python tools/import_test.py` - cue points from mAirList's .mmd and RadioBOSS's database (port 9359):
+  read, played, changed, own points first, cleared, imported/kept/missing/refused, replace: 13 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.
@@ -119,7 +123,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   silence), so `Engine::advance` turns a mix point into an engine frame. The automatic mix point is
   `loudness::Entry::fades` (measured in `deck::measure`), for library songs only. Cuts and the drawn
   level (`Cue::cuts`, `Cue::envelope`) are applied in `Pusher::emit` too (`Open::cuts`, `envelope_db`);
-  `how_to_open` moves a later mix point back by the seconds cut before it.
+  `how_to_open` moves a later mix point back by the seconds cut before it. `Cues::get` falls back to
+  mAirList's `.mmd` beside the file (`parse_mmd`, cached by its time); `Cue::plain` marks one cleared here.
+  Quiet intros: `Engine::intro_lead` (from `loudness::Entry::rises`/`audible`), applied in `advance`,
+  `timeline` (`lead_after`) and `fit_to` (`fit_seconds`), within `intro_room` (the ring ahead).
 - Wall clock vs frames: `Engine::frame_of`/`time_of` allow for the wall clock's measured rate
   (`WallRate`, sampled each tick), so events stay on time while the system slews its clock.
 - Music scheduling (`music.rs` the rules, `Engine::fill` in player.rs): each tick while playing, the

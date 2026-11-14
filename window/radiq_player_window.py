@@ -10,6 +10,7 @@ The engine's address and key are read from its config.json (listen, password) un
 engine isn't running, the window starts it under its watchdog (radiq-engine --supervise), detached:
 it goes on when the window closes.
 """
+import html
 import json
 import os
 import subprocess
@@ -34,6 +35,7 @@ import help_windows  # noqa: E402
 import options  # noqa: E402
 import studio  # noqa: E402
 import updates  # noqa: E402
+import cue_import  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.16.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -725,6 +727,94 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
             self.api.call("POST", "/voicetracks/stop", {})
         self.poll.stop()
         super().closeEvent(event)
+
+
+class ImportCuesDialog(QDialog):
+    """Library › Import cue points: RadioBOSS's cue in, mix and cue out points, from its database. mAirList's
+    (.mmd files beside the songs) need no import: the engine reads them by itself."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.setWindowTitle("Import cue points")
+        self.setMinimumWidth(560)
+        layout = QVBoxLayout(self)
+        intro = QLabel("<b>RadioBOSS</b> keeps its cue points in its own database. Import them once, and "
+                       "RadiQ Player plays its songs from the same cue in, mix and cue out points.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        row = QHBoxLayout()
+        self.database = QLineEdit(str(cue_import.radioboss_database() or ""))
+        self.database.setPlaceholderText("RadioBOSS's tracks.db (in %APPDATA%\\djsoft.net)")
+        row.addWidget(self.database, 1)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.browse)
+        row.addWidget(browse)
+        layout.addLayout(row)
+        self.replace = QCheckBox("Replace points already set in RadiQ Player")
+        self.replace.setToolTip("Off: a song whose points were set here keeps them")
+        layout.addWidget(self.replace)
+        note = QLabel("<b>mAirList</b>: nothing to import. Its .mmd files beside the songs are read by "
+                      "themselves; points set in RadiQ Player come first.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.result = QLabel("")
+        self.result.setWordWrap(True)
+        self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.result)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        self.go = QPushButton("Import")
+        self.go.setObjectName("primary")
+        self.go.clicked.connect(self.run)
+        buttons.addWidget(self.go)
+        close = QPushButton("Close")
+        close.clicked.connect(self.reject)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        if not self.database.text():
+            self.result.setText("RadioBOSS's database wasn't found on this PC: choose its tracks.db with Browse…")
+
+    def browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, "RadioBOSS's track database", self.database.text(), "RadioBOSS database (tracks.db *.db)")
+        if path:
+            self.database.setText(path)
+
+    def run(self):
+        path = self.database.text().strip()
+        if not path or not Path(path).is_file():
+            self.result.setText("⚠ Choose RadioBOSS's tracks.db first.")
+            return
+        try:
+            cues = cue_import.read_radioboss(path)
+        except Exception as error:  # a damaged or different file
+            self.result.setText(f"⚠ The database couldn't be read: {error}")
+            return
+        if not cues:
+            self.result.setText("No song in this database has cue points set.")
+            return
+        self.go.setEnabled(False)
+        self.result.setText(f"Importing {len(cues)} song(s)…")
+        self.window.api.call("POST", "/cues/import", {"cues": cues, "replace": self.replace.isChecked(), "from": "RadioBOSS"},
+                             self.done, timeout=120000)
+
+    def done(self, answer, error):
+        self.go.setEnabled(True)
+        if error or not isinstance(answer, dict):
+            self.result.setText(f"⚠ {error or 'no answer from the engine'}")
+            return
+        lines = [f"<b>{answer.get('imported', 0)}</b> song(s) imported."]
+        if answer.get("kept"):
+            lines.append(f"{answer['kept']} kept their own points (tick Replace to take RadioBOSS's).")
+        if answer.get("missing"):
+            lines.append(f"{answer['missing']} file(s) not found on this PC.")
+        if answer.get("refused"):
+            lines.append(f"{answer['refused']} with points that don't fit the file.")
+        problems = answer.get("problems") or []
+        if problems:
+            lines.append("<span style='font-size: 8pt;'>" + "<br>".join(html.escape(p) for p in problems[:5]) + "</span>")
+        self.result.setText("<br>".join(lines))
 
 
 class PlanDialog(RecordsLinks, QDialog):
@@ -1609,6 +1699,10 @@ class CueDialog(QDialog):
             parts.append(f"It mixes at {seconds_text(answer['plays_with_mix'])}, where its fade-out begins (automatic).")
         elif answer.get("mix") is None and answer.get("fade_at") is not None and not answer.get("in_library"):
             parts.append("Not in the music folders: no automatic mix point.")
+        if answer.get("source") == "mairlist":
+            parts.append("These points are mAirList's (its .mmd file); saving makes them RadiQ Player's own.")
+        if (answer.get("intro_overlap") or 0) > 0:
+            parts.append(f"Its intro starts quietly: it starts {answer['intro_overlap']:.1f} s sooner.")
         self.about.setText(" ".join(parts))
         self.save_button.setEnabled(True)
 
@@ -2433,6 +2527,8 @@ class StudioWindow(QMainWindow):
             "voice": self.action("Voice tracks…", "voice", self.voice_tracks, "Ctrl+R", "Record a link and put it between two songs"),
             "folders": self.action("Music folders…", "folder", self.edit_folders, None, "Where the library finds its music"),
             "rescan": self.action("Rescan library", "refresh", self.rescan_library, None, "Read the music folders again"),
+            "import_cues": self.action("Import cue points…", "download", self.import_cues, None,
+                                       "Cue and mix points set in RadioBOSS (mAirList's .mmd files are read by themselves)"),
             "stream": self.action("Streaming…", "stream", self.edit_stream, None, "Send the station to an Icecast or Shoutcast server"),
             "input": self.action("Mic / line input…", "mic", self.edit_input, None, "Which input the Mic button opens, its gain and the dip"),
             "silence": self.action("Silence alarm…", "bell", self.edit_silence, None, "What to do when the station goes silent"),
@@ -2463,6 +2559,7 @@ class StudioWindow(QMainWindow):
         menu = bar.addMenu("&Library")
         menu.addAction(a["folders"])
         menu.addAction(a["rescan"])
+        menu.addAction(a["import_cues"])
         menu = bar.addMenu("&Tools")
         menu.addAction(a["voice"])
         menu.addAction(self.action("Voice tracking ahead…", "calendar", self.plan_ahead, None,
@@ -2774,7 +2871,8 @@ class StudioWindow(QMainWindow):
         more.setIconSize(QSize(15, 15))
         menu = QMenu(more)
         for text, icon_name, slot in (("Cue points…", "edit", self.cue_library), ("Song rules…", "music", self.song_rules),
-                                      ("Music folders…", "folder", self.edit_folders), ("Rescan", "refresh", self.rescan_library)):
+                                      ("Music folders…", "folder", self.edit_folders), ("Rescan", "refresh", self.rescan_library),
+                                      ("Import cue points…", "download", self.import_cues)):
             menu.addAction(theme.icon(icon_name), text, slot)
         more.setMenu(menu)
         row.addWidget(more)
@@ -3420,6 +3518,9 @@ class StudioWindow(QMainWindow):
 
     def rescan_library(self):
         self.api.call("POST", "/library/scan", {}, lambda *_: self.refresh_library())
+
+    def import_cues(self):
+        ImportCuesDialog(self).exec()
 
     def cue_points(self, file):
         if file:

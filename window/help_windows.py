@@ -57,11 +57,16 @@ treble); leave it off if your stream or transmitter already has a processor.</p>
 next song starts over it (mix) and where it ends (cue out); the mouse wheel zooms. <b>Level</b> turns one
 file up or down. With headphones set (<a href="page:options">Options › Sound › Output</a>), the
 <i>Listen</i> buttons play the song around each point, and a right-click on the waveform plays from there. A
-song in the music folders without a mix point of its own mixes where its fade-out begins.</p>"""),
+song in the music folders without a mix point of its own mixes where its fade-out begins, and one whose intro
+starts quietly (a fade-in) starts up to 4 s sooner, so its full sound comes as the song before fades
+(<a href="page:options">Options › Sound › Files</a>, <i>Quiet intros sooner by</i>).</p>"""),
     ("library", "Library", """
 <p>The Library tab lists every audio file in the music folders and their subfolders, with the tags. Type
 words in the search to find songs by artist, title, album or folder; then <i>Add to queue</i> or
 <i>Play next</i>. <i>Library › Rescan</i> reads the folders again (unchanged files are skipped).</p>
+<p>Moving from another player: <i>Library › Import cue points…</i> brings RadioBOSS's cue in, mix and cue out
+points from its database. mAirList's need no import: its .mmd file beside each song is read by itself. Points
+set in RadiQ Player come first.</p>
 <p><b>Song rules…</b> sets the selected songs' <b>rotation</b> (rested: never picked; light, normal, heavy,
 power: how often they come round), <b>tempo</b> (slow, medium, fast) and <b>mood</b> (a word of your
 own, such as Worship, Love or Party) for <a href="page:music">music scheduling</a>.</p>"""),

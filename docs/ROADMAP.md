@@ -489,3 +489,30 @@ air, or with headphones, before a station uses it.
   timed event as a line where it comes) and music scheduling. Right, beside it: library, jingles (4 across),
   events and played. The transport, mics, crossfade, volume and wider output meters in a bottom bar.
 - The engine's `/api/queue` gives each item's length (`seconds`). Pieces in `window/studio.py`.
+
+## Quiet intros start sooner (after 0.16.0, not released yet)
+
+- A library song whose intro starts quietly (a fade-in, a soft start) starts sooner, so its full sound
+  comes as the song before fades: by the time from where it starts on air (cue in, leading silence
+  trimmed) until it has risen to the mix point's level (15 dB under its loudness), at most 4 s
+  (Options › Files › Mix points, *Quiet intros sooner by*; 0 turns it off; needs automatic mix points).
+  Songs that start loud start as before. Not around voice tracks; at most half of a short item before it.
+- The loudness measure now also keeps where each file's intro has risen and its first audible sample
+  (the library is measured again once in the background). The queue's expected starts use both: they
+  had not allowed for leading silence trimmed (a song after one with 0.9 s of silence showed 0.9 s late).
+- `cargo test`; `tools/intro_test.py` (12 checks: a fade-in found, ~1.9 s sooner to the millisecond, a
+  loud start and a file outside the library not, after a mix point set by hand, the queue's expected
+  starts within 2 ms of the play log, the limit, off, automatic mix points off, refused values).
+
+## Cue points from other players (after 0.16.0, not released yet)
+
+- **mAirList**: a song's .mmd file beside it (`song.mp3.mmd`) is read by itself: CueIn, StartNext (else
+  FadeOut, as mAirList does) and CueOut, in seconds (older files' CueData in 1/10,000,000 s); read again
+  when it changes. Points set in RadiQ Player come first; cleared here, mAirList's aren't used either.
+  The cue points window says when they are mAirList's.
+- **RadioBOSS**: *Library › Import cue points…* reads its database (`%APPDATA%\djsoft.net\tracks.db`,
+  milliseconds, -1 for none; a copy with its write-ahead log, so a running RadioBOSS isn't disturbed)
+  and sends the points to `POST /api/cues/import`. Songs with points set here keep them unless *Replace*.
+- `cargo test` (the .mmd forms); `tools/import_test.py` (13 checks).
+- Not done: other players (ZaraRadio, Jazler, PlayIt Live keep theirs in their own formats), intro
+  (talk-up) times shown for the presenter.
