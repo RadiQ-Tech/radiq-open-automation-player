@@ -21,7 +21,7 @@ import updates
 WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en",
                    "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": "",
                    "library_columns": [], "browser_folder": "", "engine_with_window": True,
-                   "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False, "event_alert_seconds": 10,
+                   "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False, "event_alert_seconds": 10, "close_to_tray": False,
                    "event_grid_minutes": 30}
 
 
@@ -227,6 +227,13 @@ class OptionsDialog(QDialog):
         self.show_splash = QCheckBox("Show the splash while the window starts")
         self.ask_close = QCheckBox("Ask before closing the window")
         self.engine_with_window = QCheckBox("Close the engine when I close the window")
+        self.close_to_tray = QCheckBox("Closing the window puts it by the clock (the system tray) instead")
+        self.close_to_tray.setToolTip("The window hides; click the tray icon to open it again. Its menu's "
+                                      "Close the window (or File › Close the window) closes it for good.")
+        self.window_at_logon = QCheckBox("Open the player window when I log in to Windows")
+        self.window_at_logon.setToolTip("The window (with its watchdog) opens by itself at logon; it starts the "
+                                        "engine if the engine isn't running")
+        self.window_at_logon.setEnabled(sys.platform == "win32")
         self.confirm_stop = QCheckBox("Ask before Stop (the station goes silent)")
         self.confirm_clear_queue = QCheckBox("Ask before clearing the queue")
         self.confirm_delete_event = QCheckBox("Ask before deleting a timed event")
@@ -245,8 +252,8 @@ class OptionsDialog(QDialog):
             group("Starting", self.start_with_windows,
                   hint("Recommended on an on-air PC: the station plays as soon as Windows logs in. "
                        "The watchdog restarts the engine if it crashes or hangs."),
-                  self.resume, self.show_splash),
-            group("Closing", self.engine_with_window, self.ask_close,
+                  self.window_at_logon, self.resume, self.show_splash),
+            group("Closing", self.engine_with_window, self.close_to_tray, self.ask_close,
                   hint("On: closing the window stops the engine and the music (it starts again with the window, waiting for Play). "
                        "Off: the engine plays on without the window. Either way, if the window crashes the music "
                        "plays on.")),
@@ -361,6 +368,8 @@ class OptionsDialog(QDialog):
         self.show_splash.setChecked(bool(settings["show_splash"]))
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
         self.engine_with_window.setChecked(bool(settings["engine_with_window"]))
+        self.close_to_tray.setChecked(bool(settings["close_to_tray"]))
+        self.window_at_logon.setChecked(self.window.window_logon())
         for key in ("confirm_stop", "confirm_clear_queue", "confirm_delete_event"):
             getattr(self, key).setChecked(bool(settings[key]))
         self.event_alert.setValue(int(settings["event_alert_seconds"]))
@@ -445,7 +454,7 @@ class OptionsDialog(QDialog):
     def apply(self, close):
         settings = dict(self.window.window_settings)
         settings.update(show_splash=self.show_splash.isChecked(), ask_before_close=self.ask_close.isChecked(),
-                        engine_with_window=self.engine_with_window.isChecked(),
+                        engine_with_window=self.engine_with_window.isChecked(), close_to_tray=self.close_to_tray.isChecked(),
                         confirm_stop=self.confirm_stop.isChecked(), confirm_clear_queue=self.confirm_clear_queue.isChecked(),
                         confirm_delete_event=self.confirm_delete_event.isChecked(), event_alert_seconds=self.event_alert.value(),
                         theme=self.theme_box.currentData(), check_updates=self.check_updates.isChecked(),
@@ -457,6 +466,11 @@ class OptionsDialog(QDialog):
                 self.start_with_windows.isChecked() != self.window.start_with_windows.isChecked():
             self.window.set_start_with_windows(self.start_with_windows.isChecked())
             self.start_with_windows.setChecked(self.window.start_with_windows.isChecked())
+        if self.window_at_logon.isEnabled() and self.window_at_logon.isChecked() != self.window.window_logon():
+            error = self.window.set_window_logon(self.window_at_logon.isChecked())
+            if error:
+                QMessageBox.warning(self, "Open at logon", f"It couldn't be changed: {error}")
+            self.window_at_logon.setChecked(self.window.window_logon())
 
         def after(answer, error):
             if error:
