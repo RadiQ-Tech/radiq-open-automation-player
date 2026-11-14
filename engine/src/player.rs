@@ -2336,6 +2336,34 @@ impl Engine {
         Ok(json!({"id": id}))
     }
 
+    /// Changes an event: it keeps its id (and who made it and its category, if the change leaves them out).
+    /// Its time is looked at afresh: a new time already passed today waits for its next day.
+    pub fn update_event(&self, id: u64, mut event: Event) -> ApiResult {
+        event.validate().map_err(bad)?;
+        self.loudness.request(&sounds(&event.files), true);
+        let mut st = self.lock();
+        let Some(old) = st.events.iter().position(|e| e.id == id) else {
+            return Err((404, "no such event".into()));
+        };
+        event.id = id;
+        if event.source.is_none() {
+            event.source = st.events[old].source.clone();
+        }
+        if event.category.is_none() {
+            event.category = st.events[old].category.clone();
+        }
+        st.fired.remove(&id);
+        let now = Local::now().naive_local();
+        if let Some(at) = event.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS)) {
+            if at < now {
+                st.fired.insert(id, at);
+            }
+        }
+        st.events[old] = event;
+        self.save_events(&st);
+        Ok(json!({"id": id}))
+    }
+
     pub fn delete_event(&self, id: u64) -> ApiResult {
         let mut st = self.lock();
         let before = st.events.len();

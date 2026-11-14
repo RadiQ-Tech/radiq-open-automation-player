@@ -100,7 +100,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log (and its Played), Ask first, repeat track/playlist, mute,
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
-  window: 48 checks. `RADIQ_ENGINE_EXE` runs the
+  window, editing an event: 51 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service

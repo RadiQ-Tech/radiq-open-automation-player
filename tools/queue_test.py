@@ -399,6 +399,37 @@ def window_checks(media, appdata, engine, results):
     results.append(check("New event: the dialog opens (no crash) and gives the event", data.get("name") == "Event" and len(data.get("days", [])) == 7,
                          data))
 
+    # Edit…: the dialog shows the event's own values, and saving changes that event (same id), not a new one
+    code, made = call("POST", "/events", {"name": "Morning news", "time": "07:30:15", "days": [1, 3], "files": [str(media / "x.wav")],
+                                          "end_date": "2030-01-31", "hard": False, "category": "program", "source": "radiq"})
+    window.refresh_lists()
+    wait(lambda: any(e.get("id") == made.get("id") for e in getattr(window, "events", None) or []), 4.0)
+    event = next(e for e in window.events if e["id"] == made["id"])
+    dialog = w.EventDialog(window, event)
+    shown = (dialog.windowTitle(), dialog.time_24(), [b.isChecked() for b in dialog.day_boxes][:3], dialog.until_on.isChecked(),
+             dialog.from_on.isChecked(), dialog.hard.isChecked(), dialog.event_data()["end_date"], len(dialog.files))
+    results.append(check("Edit: the dialog shows the event's time, days, dates, start and files",
+                         shown == ("Edit timed event", "07:30:15", [True, False, True], True, False, False, "2030-01-31", 1), shown))
+    dialog.close()
+    real_exec = w.EventDialog.exec
+    w.EventDialog.exec = lambda self: (self.half.setCurrentIndex(1), self.name.setText("Evening news"),
+                                       w.QDialog.DialogCode.Accepted)[2]
+    row = next(r for r in range(window.events_table.rowCount())
+               if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == made["id"])
+    window.events_table.selectRow(row)
+    count = len(call("GET", "/events")[1])
+    window.edit_event()
+    w.EventDialog.exec = real_exec
+    wait(lambda: any(e["name"] == "Evening news" for e in call("GET", "/events")[1]), 4.0)
+    after = call("GET", "/events")[1]
+    changed = next((e for e in after if e["id"] == made["id"]), {})
+    results.append(check("...saved: the same event changed (7:30 PM, its name), none added, RadiQ's category kept",
+                         len(after) == count and changed.get("name") == "Evening news" and changed.get("time") == "19:30:15"
+                         and changed.get("category") == "program" and changed.get("source") == "radiq", changed))
+    code, answer = call("PUT", "/events/987654", {"name": "x", "time": "10:00", "files": []})
+    results.append(check("...an event that isn't there: 404", code == 404, (code, answer)))
+    call("DELETE", f"/events/{made['id']}")
+
     # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
     asked = []
     real_question = w.QMessageBox.question

@@ -114,7 +114,8 @@ mwisho): baada ya siku yake ya mwisho limeisha muda, linabaki kwenye orodha kwa 
 na halipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
 <p>RadiQ Desktop inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
 inasoma kumbukumbu ya vilivyopigwa (play log) kuthibitisha vimeenda hewani. <i>Run now</i> inapiga tukio
-papo hapo.</p>"""),
+papo hapo. <i>Edit…</i> (au kubofya mara mbili juu yake) inabadilisha tukio: jina, muda, siku,
+tarehe, faili na jinsi linavyoanza.</p>"""),
     ("mic", "Mic na voice tracks", """
 <p><i>Tools › Mic / line input…</i> inachagua chanzo cha sauti (mic au line out ya mixer), gain yake na muziki
 ushuke kiasi gani chini yake. Kitufe cha <b>Mic</b> (Ctrl+M) kinaifungua na kuifunga. Sauti inaweza

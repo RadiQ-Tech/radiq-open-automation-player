@@ -124,7 +124,8 @@ them all, in every group.</p>"""),
 is noon), and, if you want, <b>From</b> (its first day) and <b>Until</b> (its last day): after its last day it
 has expired, stays in the list greyed with "(expired)" and doesn't run. The list shows times with AM/PM.</p>
 <p>RadiQ Desktop adds each ad break and pre-recorded program as an event, and reads the play log to confirm
-they aired. <i>Run now</i> plays an event at once.</p>"""),
+they aired. <i>Run now</i> plays an event at once. <i>Edit…</i> (or a double-click on it) changes an event: its
+name, time, days, dates, files and how it starts.</p>"""),
     ("mic", "Mic and voice tracks", """
 <p><i>Tools › Mic / line input…</i> picks the input (a mic or a desk's line out), its gain and how much the
 music dips under it. The <b>Mic</b> button (Ctrl+M) opens and closes it. The voice can be cleaned up there:

@@ -2220,11 +2220,13 @@ class TwoDigits(QSpinBox):
 
 class EventDialog(QDialog):
     """A new timed event: its name, time (hour, minute, second, AM/PM), days, an optional first and last
-    date (it doesn't run outside them: an expired event stays listed but never plays), and its files."""
+    date (it doesn't run outside them: an expired event stays listed but never plays), and its files. Given an
+    event (from GET /api/events), it edits that one."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, event=None):
         super().__init__(parent)
-        self.setWindowTitle("New timed event")
+        self.title = "Edit timed event" if event else "New timed event"
+        self.setWindowTitle(self.title)
         self.files = []
         form = QFormLayout(self)
         self.name = QLineEdit()
@@ -2295,6 +2297,30 @@ class EventDialog(QDialog):
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+        if event:
+            self.load(event)
+
+    def load(self, event):
+        """Fills the dialog with an event's own values."""
+        self.name.setText(event.get("name", ""))
+        try:
+            parts = [int(x) for x in event["time"].split(":")] + [0]
+            self.set_time(parts[0], parts[1], parts[2])
+        except (KeyError, ValueError, IndexError):
+            pass
+        days = event.get("days") or list(range(1, 8))
+        for i, box in enumerate(self.day_boxes):
+            box.setChecked(i + 1 in days)
+        for on, edit, text in ((self.from_on, self.from_date, event.get("start_date")),
+                               (self.until_on, self.until_date, event.get("end_date"))):
+            date = QDate.fromString(text or "", "yyyy-MM-dd")
+            on.setChecked(date.isValid())
+            if date.isValid():
+                edit.setDate(date)
+        self.hard.setChecked(event.get("hard", True))
+        self.files = list(event.get("files", []))
+        if self.files:
+            self.files_label.setText(chr(10).join(Path(f).name for f in self.files))
 
     def set_time(self, hour, minute, second):
         """Shows a 24-hour time as 12-hour with AM/PM."""
@@ -2310,7 +2336,7 @@ class EventDialog(QDialog):
 
     def save(self):
         if self.from_on.isChecked() and self.until_on.isChecked() and self.until_date.date() < self.from_date.date():
-            QMessageBox.warning(self, "New timed event", "The Until date is before the From date.")
+            QMessageBox.warning(self, self.title, "The Until date is before the From date.")
             return
         self.accept()
 
@@ -3421,7 +3447,10 @@ class StudioWindow(QMainWindow):
         self.events_table.setAlternatingRowColors(True)
         layout.addWidget(self.events_table)
         row = QHBoxLayout()
-        for text, slot in (("New event…", self.new_event), ("Run now", self.run_event), ("Delete", self.delete_event)):
+        self.events_table.doubleClicked.connect(lambda _index: self.edit_event())
+        self.events_table.setToolTip("Double-click an event to edit it")
+        for text, slot in (("New event…", self.new_event), ("Edit…", self.edit_event), ("Run now", self.run_event),
+                           ("Delete", self.delete_event)):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
@@ -4836,6 +4865,21 @@ class StudioWindow(QMainWindow):
                 QMessageBox.warning(self, "New timed event", "Choose at least one file to play.")
                 return
             self.api.call("POST", "/events", event, self.after)
+
+    def edit_event(self):
+        """Changes the event chosen in the list (its time, days, dates, files...); it keeps its place in RadiQ."""
+        event_id = self.selected_event()
+        event = next((e for e in getattr(self, "events", None) or [] if e.get("id") == event_id), None)
+        if event is None:
+            return
+        dialog = EventDialog(self, event)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            changed = dialog.event_data()
+            if not changed["files"]:
+                QMessageBox.warning(self, "Edit timed event", "Choose at least one file to play.")
+                return
+            changed["enabled"] = event.get("enabled", True)
+            self.api.call("PUT", f"/events/{event_id}", changed, self.after)
 
     def run_event(self):
         event_id = self.selected_event()
