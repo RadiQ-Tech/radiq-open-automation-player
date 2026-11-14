@@ -354,6 +354,10 @@ def window_checks(media, appdata, engine, results):
     results.append(check("Jingles: the groups are listed; a button of the group chosen plays (its marks shown)",
                          call("GET", "/status")[1].get("carts_playing") == [[2, 1]] and "Intro" in shown and "↻" in shown,
                          shown.replace(chr(10), " | ")))
+    window.cart_volume.stepUp()   # an arrow click: saved without Enter
+    wait(lambda: call("GET", "/carts")[1].get("volume_db") == 1, 4.0)
+    results.append(check("Jingles: the volume arrow saves at once (no Enter needed)", call("GET", "/carts")[1].get("volume_db") == 1,
+                         call("GET", "/carts")[1].get("volume_db")))
     window.stop_carts()
     wait(lambda: call("GET", "/status")[1].get("carts_playing") == [], 4.0)
     window.cart_group_box.setCurrentIndex(0)

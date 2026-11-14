@@ -255,6 +255,8 @@ pub enum Cmd {
     Master(f32),
     /// The music's level while a jingle button plays (1 = no dip).
     Duck(f32),
+    /// A playing jingle's own dip changed (linear; None: the usual).
+    VoiceDuck { id: u64, duck: Option<f32> },
     /// The on-air processor's preset (an index in `processor::PRESETS`; 0 = off).
     Process(usize),
     /// A live input (mic/line; which one, 0 = mic 1) to play, or none.
@@ -401,6 +403,11 @@ impl Mixer {
             Cmd::Pause(paused) => self.paused = paused,
             Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
             Cmd::Duck(level) => self.duck_to = level.clamp(0.0, 1.0),
+            Cmd::VoiceDuck { id, duck } => {
+                if let Some(voice) = self.voices.iter_mut().find(|v| v.shared.id == id) {
+                    voice.duck = duck.map(|d| d.clamp(0.0, 1.0));
+                }
+            }
             Cmd::Limit(on) => self.limit_on = on,
             Cmd::Process(preset) => self.processor.set(preset),
             Cmd::Taps(taps) => {

@@ -237,6 +237,9 @@ struct CartPlaying {
     again: Option<Cart>,
     /// Stopped by hand: fading out, not played again.
     stopping: bool,
+    /// The volume (dB: the jingles' and its own) it was opened with: a change while it plays turns it
+    /// by the difference.
+    opened_db: f64,
 }
 
 /// Events are prepared this long before their time (hard ones are then placed to the frame).
@@ -3254,8 +3257,27 @@ impl Engine {
         std::fs::write(self.data_dir.join("carts.json"), text).map_err(|e| (500, format!("can't save carts.json: {e}")))?;
         let duck = carts.duck_level();
         self.loudness.request(&carts.groups.iter().flat_map(|g| g.carts.iter().map(|c| c.file.clone())).collect::<Vec<_>>(), true);
+        let mut st = self.lock();
+        self.send(&mut st, Cmd::Duck(duck));
+        // the jingles playing take the new volume and dip at once (in 50 ms); a looping one's next round too
+        let fade = self.clock.frames(0.05) as u32;
+        let now = self.clock.now_frame();
+        let mut changes = Vec::new();
+        for c in st.carts_playing.iter_mut().filter(|c| !c.stopping) {
+            let Some(cart) = carts.find(c.group, c.button) else { continue };
+            let to = 10f32.powf((carts.volume_db + cart.volume_db - c.opened_db) as f32 / 20.0);
+            let dip = 10f32.powf(cart.duck_db.unwrap_or(carts.duck_db) as f32 / 20.0);
+            if c.again.is_some() {
+                c.again = Some(cart.clone());
+            }
+            changes.push((c.deck.id, to, dip));
+        }
+        for (id, to, dip) in changes {
+            self.send(&mut st, Cmd::Fade { id, at: now, frames: fade, to, stop: false });
+            self.send(&mut st, Cmd::VoiceDuck { id, duck: Some(dip) });
+        }
+        drop(st);
         *self.carts.lock().unwrap() = carts;
-        self.send(&mut self.lock(), Cmd::Duck(duck));
         Ok(self.carts())
     }
 
@@ -3293,7 +3315,8 @@ impl Engine {
         self.send(st, Cmd::Start { voice });
         let title = if cart.name.trim().is_empty() { deck::title_of(&cart.file) } else { cart.name.clone() };
         st.carts_playing.push(CartPlaying { deck: shared, group, button: cart.button, file: cart.file.clone(), title,
-                                            again: cart.looping.then(|| cart.clone()), stopping: false });
+                                            again: cart.looping.then(|| cart.clone()), stopping: false,
+                                            opened_db: volume_db + cart.volume_db });
         Ok(())
     }
 

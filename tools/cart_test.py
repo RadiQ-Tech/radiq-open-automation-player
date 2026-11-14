@@ -40,11 +40,12 @@ def level():
 def group_checks(media, results):
     """Groups of buttons, the jingles' volume and each one's, a button's own dip, looping."""
     tone(media / "loop.wav", 1.0, rate=48000, freq=660)
+    tone(media / "long_whisper.wav", 5.0, rate=48000, freq=1000, amp=33)  # -60 dBFS, long enough to change its dip
     music, sweeper, whisper = (str(media / f) for f in ("music.wav", "sweeper.wav", "whisper.wav"))
     setup = {"duck_db": -8, "volume_db": 0, "groups": [
         {"name": "Radio jingles", "carts": [{"button": 1, "name": "Station ID", "file": whisper}, {"button": 2, "name": "", "file": sweeper}]},
         {"name": "Program 1", "carts": [{"button": 1, "name": "Quieter", "file": sweeper, "volume_db": -6},
-                                        {"button": 2, "name": "Deep dip", "file": whisper, "duck_db": -20},
+                                        {"button": 2, "name": "Deep dip", "file": str(media / "long_whisper.wav"), "duck_db": -20},
                                         {"button": 3, "name": "Bed", "file": str(media / "loop.wav"), "loop": True}]}]}
     code, answer = call("POST", "/carts", setup)
     groups = answer.get("groups") or []
@@ -76,6 +77,11 @@ def group_checks(media, results):
     time.sleep(0.6)
     turned = level()
     results.append(check("the jingles' volume turns them all down (-10 dB)", abs(turned - (MUSIC_DB - 10)) < 0.5, f"{turned} dBFS"))
+    # changed while it plays: it turns at once (the meter falls 20 dB a second, so going up is read)
+    call("POST", "/carts", {**setup, "volume_db": 0})
+    time.sleep(0.4)
+    louder = level()
+    results.append(check("...changed while a jingle plays, it turns at once (-10 -> 0 dB)", abs(louder - MUSIC_DB) < 0.5, f"{turned} -> {louder} dBFS"))
     call("POST", "/carts/stop")
     call("POST", "/carts", setup)
     played = call("GET", "/played?limit=10")[1]
@@ -89,6 +95,14 @@ def group_checks(media, results):
     time.sleep(1.6)   # the dip goes down gradually
     deep = level()
     results.append(check("a button with its own dip dips the music 20 dB (the others 8)", abs(deep - (MUSIC_DB - 20)) < 0.7, f"{deep} dBFS"))
+    lighter = {**setup, "groups": [setup["groups"][0], {**setup["groups"][1], "carts": [
+        c if c["button"] != 2 else {**c, "duck_db": -4} for c in setup["groups"][1]["carts"]]}]}
+    call("POST", "/carts", lighter)
+    time.sleep(0.8)
+    light = level()
+    results.append(check("...its dip changed while it plays: the music comes up to it at once (-4 dB)", abs(light - (MUSIC_DB - 4)) < 0.7,
+                         f"{deep} -> {light} dBFS"))
+    call("POST", "/carts", setup)
     call("POST", "/carts/stop")
     time.sleep(1.0)
 
