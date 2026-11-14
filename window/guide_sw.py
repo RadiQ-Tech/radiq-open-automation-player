@@ -22,7 +22,7 @@ washa <i>Start with Windows</i> katika <a href="page:options">Settings › Optio
 <p>Juu ya dirisha kuna wimbo ulio hewani, umefika wapi, kinachofuata, saa na tukio lijalo la muda. Kibao
 kinaonyesha PLAYING, PAUSED au STOPPED; kinakuwa chekundu na DEAD AIR <a href="page:silence">kengele ya
 ukimya</a> inapolia, na ENGINE OFFLINE dirisha lisipoifikia engine.</p>
-<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> na <b>Next</b> zinaongoza foleni (Stop inaweza kuuliza kwanza:
+<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> na <b>Next</b> (vitufe vya chini kushoto, picha tu: elekeza kipanya juu yake kuona jina) zinaongoza foleni (Stop inaweza kuuliza kwanza:
 Options › General › Ask first). Play inawaka wakati inapiga, Pause (rangi ya machungwa) ikiwa imesimamishwa
 kwa muda; wimbo uliosimamishwa unaendelea pale ulipoishia. Kando yake, <b>Repeat playlist</b> (kila
 kilichopigwa kinarudi mwisho wa foleni) na <b>Repeat track</b> (wimbo ulio hewani unarudiwa tena na tena;

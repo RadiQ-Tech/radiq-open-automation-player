@@ -41,7 +41,7 @@ the PC logs in, turn on <i>Start with Windows</i> in <a href="page:options">Sett
 next timed event. The badge says PLAYING, PAUSED or STOPPED; it turns red with DEAD AIR when the
 <a href="page:silence">silence alarm</a> goes off, and with ENGINE OFFLINE when the window can't reach the
 engine.</p>
-<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> and <b>Next</b> control the queue (Stop can ask first: Options ›
+<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> and <b>Next</b> (the buttons at the bottom left, icons only: point at one for its name) control the queue (Stop can ask first: Options ›
 General › Ask first). Play is lit while playing, Pause (amber) while paused; a paused song goes on from where
 it was. Beside them, <b>Repeat playlist</b> (each item played goes back to the end of the queue) and <b>Repeat
 track</b> (the song on air plays again and again; Next goes on to the next song). RadiQ's events and voice

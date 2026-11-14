@@ -117,6 +117,8 @@ def clock_text(seconds):
     return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
 
 
+TRANSPORT_WIDTH = 54   # the bottom bar's buttons: icons only, all the same width
+
 class Api:
     """The engine's API, asynchronously: callbacks get the parsed JSON (or None and the error)."""
 
@@ -2477,11 +2479,14 @@ class StudioWindow(QMainWindow):
         controls.setSpacing(8)
         self.transport_buttons = {}
         for text, name, icon_name, slot, tip in (
-                ("Play", "play", "play", self.play, "Start playing the queue"),
+                ("Play", "play", "play", self.play, "Play: start playing the queue"),
                 ("Pause", "transport", "pause", self.pause, "Pause (jingle buttons still play)"),
                 ("Stop", "stop", "stop", self.stop, "Stop playing: the station goes silent"),
-                ("Next", "transport", "next", self.next, "Fade to the next item now")):
-            button = QPushButton(f"  {text}")
+                ("Next", "transport", "next", self.next, "Next: fade to the next item now")):
+            # icons only, to save room; the name is in the tooltip
+            button = QPushButton()
+            button.setAccessibleName(text)
+            button.setFixedWidth(TRANSPORT_WIDTH)
             button.setObjectName(name)
             button.setIcon(theme.icon(icon_name, "#FFFFFF" if name == "play" else theme.STOP_TEXT if name == "stop" else theme.TEXT))
             button.setIconSize(QSize(18, 18))
@@ -2494,6 +2499,8 @@ class StudioWindow(QMainWindow):
         for mode, icon_name, tip in (("playlist", "repeat", "Repeat playlist: each item played goes back to the end of the queue"),
                                      ("track", "repeat-one", "Repeat track: the song on air plays again and again (Next goes on)")):
             button = QPushButton()
+            button.setAccessibleName({"playlist": "Repeat playlist", "track": "Repeat track"}[mode])
+            button.setFixedWidth(TRANSPORT_WIDTH)
             button.setObjectName("repeat")
             button.setCheckable(True)
             button.setIcon(theme.icon(icon_name, theme.TEXT_DIM, theme.CYAN))
@@ -2505,19 +2512,22 @@ class StudioWindow(QMainWindow):
             self.repeat_buttons[mode] = button
         self.show_transport_state("stopped")
         controls.addSpacing(18)
-        self.mic = QPushButton("  Mic")
+        self.mic = QPushButton()
+        self.mic.setAccessibleName("Mic")
+        self.mic.setFixedWidth(TRANSPORT_WIDTH)
         self.mic.setObjectName("mic")
         self.mic.setIcon(theme.icon("mic", theme.TEXT, "#FFFFFF"))
         self.mic.setIconSize(QSize(18, 18))
         self.mic.setMinimumHeight(42)
         self.mic.setCheckable(True)
-        self.mic.setToolTip("Open or close the mic (Ctrl+M); the music dips while it is open")
+        self.mic.setToolTip("Mic: open or close it (Ctrl+M); the music dips while it is open")
         self.mic.clicked.connect(lambda on: self.api.call("POST", "/input/open", {"value": on}, self.mic_switched))
         controls.addWidget(self.mic)
         # mics 2 to 4 (a guest's mic...), shown when set up
         self.more_mics = []
         for number in range(2, 5):
-            button = QPushButton(f"  Mic {number}")
+            button = QPushButton(f" {number}")   # the mic icon and its number; its name in the tooltip
+            button.setAccessibleName(f"Mic {number}")
             button.setObjectName("mic")
             button.setIcon(theme.icon("mic", theme.TEXT, "#FFFFFF"))
             button.setIconSize(QSize(18, 18))
@@ -3466,12 +3476,14 @@ class StudioWindow(QMainWindow):
             other = mics.get(number)
             button.setVisible(other is not None)
             if other:
-                button.setText(f"  {other.get('name') or f'Mic {number}'}")
+                name = other.get("name") or f"Mic {number}"
+                button.setAccessibleName(name)
                 if not button.isDown():
                     button.setChecked(bool(other.get("open")))
                 button.setEnabled(bool(other.get("input")) or bool(other.get("open")))
-                button.setToolTip(f"Open or close {other.get('name')}: {other.get('input')}" if other.get("input")
-                                  else f"No input: {other.get('error')}" if other.get("error") else "No input set")
+                button.setToolTip(f"{name} ({number}): open or close it; {other.get('input')}" if other.get("input")
+                                  else f"{name} ({number}): no input: {other.get('error')}" if other.get("error")
+                                  else f"{name} ({number}): no input set")
         mic = status.get("mic") or {}
         if not self.mic.isDown():
             self.mic.setChecked(bool(mic.get("open")))

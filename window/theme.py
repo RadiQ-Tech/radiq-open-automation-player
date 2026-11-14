@@ -252,12 +252,13 @@ QPushButton#primary, QPushButton#play, QDialog QPushButton:default {{
     border: 1px solid #4F7BFF; color: #FFFFFF; font-weight: 600; }}
 QPushButton#primary:hover, QPushButton#play:hover, QDialog QPushButton:default:hover {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CYAN}, stop:1 #8F74FF); }}
-QPushButton#transport {{ padding: 8px 16px; font-weight: 600; }}
-QPushButton#play {{ padding: 8px 20px; }}
+QPushButton#transport {{ padding: 8px 4px; font-weight: 600; }}
+QPushButton#play {{ padding: 8px 4px; }}
+QPushButton#stop {{ padding: 8px 4px; }}
 QPushButton#play[lit="false"] {{ background: {BUTTON}; border: 1px solid {BORDER}; color: {TEXT}; font-weight: 600; }}
 QPushButton#play[lit="false"]:hover {{ background: {HOVER}; border-color: {BORDER_STRONG}; }}
 QPushButton#transport[lit="true"] {{ background: {WARN_BG}; border-color: {AMBER}; color: {WARN_TEXT}; }}
-QPushButton#repeat {{ padding: 8px 10px; }}
+QPushButton#repeat {{ padding: 8px 4px; }}
 QPushButton#repeat:checked {{ background: {SELECTION}; border-color: {BLUE}; }}
 QPushButton#mute {{ background: transparent; border-color: transparent; padding: 2px; }}
 QPushButton#mute:hover {{ background: {HOVER}; }}
