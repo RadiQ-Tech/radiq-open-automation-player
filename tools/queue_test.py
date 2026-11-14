@@ -193,6 +193,30 @@ def window_checks(media, appdata, engine, results):
             time.sleep(0.02)
         return False
 
+    # the window opened before its engine answers (as when it starts the engine): the saved jingles still
+    # show once the engine is up
+    late_port = PORT + 1
+    late_data = appdata.parent / "late_data"
+    late_data.mkdir()
+    (late_data / "config.json").write_text(json.dumps({"resume_on_start": False}), encoding="utf-8")
+    (late_data / "carts.json").write_text(json.dumps({"duck_db": -8, "groups": [{"name": "Radio jingles", "carts": [
+        {"button": 1, "name": "Saved ID", "file": str(media / "x.wav")}]}]}), encoding="utf-8")
+    early = w.StudioWindow(f"http://127.0.0.1:{late_port}", None, w.options.load_window_settings(appdata / "RadiQ Player" / "window.json"))
+    wait(lambda: "offline" in early.engine_label.text(), 3.0)
+    late = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(late_data), "--listen", f"127.0.0.1:{late_port}"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        shown = wait(lambda: "Saved ID" in early.cart_buttons[1].text(), 10.0)
+        results.append(check("the window opened before the engine: the saved jingles show once it answers", shown,
+                             early.cart_buttons[1].text().replace(chr(10), " | ")))
+    finally:
+        early.timer.stop()
+        early.lists_timer.stop()
+        early.window_settings["engine_with_window"] = False
+        early.close()
+        late.kill()
+        late.wait()
+
     results.append(check("the Queue and Files tabs open first; Log beside Queue, Files before Library",
                          window.tabs.tabText(window.tabs.currentIndex()) == "Queue" and window.tabs.tabText(1) == "Log"
                          and window.side_tabs.tabText(window.side_tabs.currentIndex()) == "Files" and window.side_tabs.tabText(1) == "Library"))

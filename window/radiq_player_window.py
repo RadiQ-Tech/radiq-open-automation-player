@@ -3471,6 +3471,7 @@ class StudioWindow(QMainWindow):
             self.engine_label.setStyleSheet(f"color: {theme.RED};")
             self.engine_label.setToolTip(error or "")
             self.meter.set_levels([])
+            self.engine_up = False
             if not self.tried_start:
                 self.start_engine()
                 self.splash_say("Starting the engine…")
@@ -3483,6 +3484,11 @@ class StudioWindow(QMainWindow):
         if first:
             self.splash_say("Connected to the engine")
             QTimer.singleShot(400, self.splash_done)
+        if not getattr(self, "engine_up", False):
+            # the engine answers (at last, or again after a restart): what is read only once, read now
+            # (the window may have asked before the engine it started was up)
+            self.engine_up = True
+            self.load_carts()
         self.meter.set_levels(status.get("level_db") or [])
         self.show_limiting(status)
         self.engine_label.setText("● Engine online")
