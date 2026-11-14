@@ -120,16 +120,19 @@ them all, in every group.</p>"""),
 <p>A timed event plays a file or a playlist at a set time, on chosen weekdays and dates.</p>
 <ul><li><b>Hard</b>: exactly on time; what is playing fades out.</li>
 <li><b>Soft</b>: after the current song ends.</li></ul>
-<p><i>New event…</i> sets its time as hour, minute and second with AM or PM (12 AM is midnight, 12 PM
-is noon), and, if you want, <b>From</b> (its first day) and <b>Until</b> (its last day): after its last day it
+<p><i>New event…</i>: first <i>Choose files…</i> (the event takes the first file's name; change it if you
+like). Then its times and days, in a grid: set a time (hour, minute and second with AM or PM: 12 AM is
+midnight, 12 PM is noon) and click <i>Add</i>: it becomes a row, every day ticked. Click a box to tick or
+untick that day at that time; click a day (at the top) or a time (at the side) to tick or untick its whole
+column or row. Click a row's box and <i>Change</i> gives it the time set above; <i>Remove</i> takes it out.
+Then, if you want, <b>From</b> (its first day) and <b>Until</b> (its last day): after its last day it
 has expired, stays in the list greyed with "(expired)" and doesn't run. The list shows times with AM/PM.</p>
 <p>RadiQ Desktop adds each ad break and pre-recorded program as an event, and reads the play log to confirm
 they aired. <i>Run now</i> plays an event at once. <i>Edit…</i> (or a double-click on it) changes an event: its
 name, time, days, dates, files and how it starts.</p>
 <p><b>Several times.</b> An event can run at more than one time, each on its own days (e.g. the news at
-7:00 AM Monday to Friday and 9:00 AM Saturday and Sunday): in the event's window, <i>Add time</i> adds one
-to the <b>Times</b> list; choose a time there to change its time and days above; <i>Remove time</i> takes
-it out. The Events list shows a row for each time.</p>
+7:00 AM Monday to Friday and 9:00 AM Saturday and Sunday): a row in the grid for each time. The Events list
+shows a row for each time.</p>
 <p><b>Events at the same time</b> play one after another, as a block: the <b>Order</b> column shows each
 one's place ("1 of 3"). Right-click one › <i>Move</i> › First, Up, Down or Last to change the order.</p>
 <p><b>Right-click an event</b> for <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (it stays in the list,

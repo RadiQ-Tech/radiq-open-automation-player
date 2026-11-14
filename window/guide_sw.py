@@ -108,8 +108,12 @@ makundi yote.</p>"""),
 <p>Tukio la muda linapiga faili au playlist saa iliyowekwa, siku za wiki na tarehe zilizochaguliwa.</p>
 <ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
-<p><i>New event…</i> inaweka saa yake kama saa, dakika na sekunde pamoja na AM au PM (12 AM ni saa sita
-usiku, 12 PM ni saa sita mchana), na ukipenda, <b>From</b> (siku yake ya kwanza) na <b>Until</b> (siku yake ya
+<p><i>New event…</i>: kwanza <i>Choose files…</i> (tukio linachukua jina la faili la kwanza; ukipenda
+libadilishe). Kisha nyakati na siku zake, kwenye jedwali: weka saa (saa, dakika na sekunde pamoja na AM au
+PM: 12 AM ni saa sita usiku, 12 PM ni saa sita mchana) na ubofye <i>Add</i>: inakuwa mstari, siku zote
+zimewekewa alama. Bofya kisanduku kuweka au kuondoa alama ya siku hiyo kwa saa hiyo; bofya siku (juu) au
+saa (pembeni) kuweka au kuondoa alama kwenye safu au mstari wake wote. Bofya kisanduku cha mstari na
+<i>Change</i> inaupa saa iliyowekwa juu; <i>Remove</i> inauondoa. Kisha, ukipenda, <b>From</b> (siku yake ya kwanza) na <b>Until</b> (siku yake ya
 mwisho): baada ya siku yake ya mwisho limeisha muda, linabaki kwenye orodha kwa rangi hafifu na "(expired)"
 na halipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
 <p>RadiQ Desktop inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
@@ -118,8 +122,7 @@ papo hapo. <i>Edit…</i> (au kubofya mara mbili juu yake) inabadilisha tukio: j
 tarehe, faili na jinsi linavyoanza.</p>
 <p><b>Nyakati kadhaa.</b> Tukio linaweza kupigwa zaidi ya wakati mmoja, kila mmoja kwa siku zake (mfano
 habari saa 7:00 AM Jumatatu hadi Ijumaa na 9:00 AM Jumamosi na Jumapili): kwenye dirisha la tukio,
-<i>Add time</i> inaongeza wakati kwenye orodha ya <b>Times</b>; chagua wakati hapo kubadilisha saa na siku
-zake juu; <i>Remove time</i> inauondoa. Orodha ya Events inaonyesha mstari kwa kila wakati.</p>
+mstari kwenye jedwali kwa kila wakati. Orodha ya Events inaonyesha mstari kwa kila wakati.</p>
 <p><b>Matukio ya wakati mmoja</b> yanapigwa moja baada ya jingine, kama kundi: safu ya <b>Order</b>
 inaonyesha nafasi ya kila moja ("1 of 3"). Bofya kulia moja › <i>Move</i> › First, Up, Down au Last
 kubadilisha mpangilio.</p>
