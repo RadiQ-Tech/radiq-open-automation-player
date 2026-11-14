@@ -2862,7 +2862,7 @@ class StudioWindow(QMainWindow):
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:
             self.tried_start = True  # don't start it again by ourselves
-            self.api.call("POST", "/quit", {}, lambda *_: self.footer.setText("The engine was shut down"))
+            self.api.call("POST", "/quit", {"stop": True}, lambda *_: self.footer.setText("The engine was shut down"))
 
     def stop_carts(self):
         self.api.call("POST", "/carts/stop", {}, lambda *_: self.load_carts())
@@ -3381,7 +3381,8 @@ class StudioWindow(QMainWindow):
     def close_engine(self):
         """Asks the engine to quit (its watchdog stops with it), waiting a moment for the answer: the window
         is closing, so the network calls of the event loop would never be sent."""
-        request = urllib.request.Request(self.api.base + "/quit", data=b"{}", method="POST",
+        # stopped on purpose: the next start (opening the window) waits for Play; a crash still plays on
+        request = urllib.request.Request(self.api.base + "/quit", data=b'{"stop": true}', method="POST",
                                          headers={"Content-Type": "application/json", **({"X-RadiQ-Key": self.api.key} if self.api.key else {})})
         try:
             with urllib.request.urlopen(request, timeout=3) as reply:

@@ -240,7 +240,7 @@ class OptionsDialog(QDialog):
                        "The watchdog restarts the engine if it crashes or hangs."),
                   self.resume, self.show_splash),
             group("Closing", self.engine_with_window, self.ask_close,
-                  hint("On: closing the window stops the engine and the music (it starts again with the window). "
+                  hint("On: closing the window stops the engine and the music (it starts again with the window, waiting for Play). "
                        "Off: the engine plays on without the window. Either way, if the window crashes the music "
                        "plays on.")),
             group("Ask first", self.confirm_stop, self.confirm_clear_queue, self.confirm_delete_event,

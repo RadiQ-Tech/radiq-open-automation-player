@@ -101,7 +101,10 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
     match (method, parts.as_slice()) {
         (Method::Get, ["api", "status"]) => Ok(engine.status()),
         (Method::Post, ["api", "play"]) => engine.play(),
-        (Method::Post, ["api", "quit"]) => engine.quit(),
+        (Method::Post, ["api", "quit"]) => {
+            let stop = parse::<Value>(body).ok().and_then(|b| b.get("stop").and_then(|v| v.as_bool())).unwrap_or(false);
+            engine.quit(stop)
+        }
         (Method::Post, ["api", "pause"]) => engine.pause(),
         (Method::Post, ["api", "stop"]) => engine.stop(),
         (Method::Post, ["api", "next"]) => engine.next(),

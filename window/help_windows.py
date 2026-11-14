@@ -26,8 +26,9 @@ CONTACTS = [
 GUIDE = [
     ("start", "Getting started", """
 <p>RadiQ Player is two programs: the <b>engine</b>, which plays the station, and this <b>window</b>, which
-controls it. When you open the window it starts the engine; when you close it, the engine closes too. If
-the window crashes, the music plays on. (To keep the engine playing without the window, turn off <i>Close the
+controls it. When you open the window it starts the engine; when you close it, the engine closes too, and the
+next time you open it nothing plays until you press Play. If the window crashes, the music plays on (and after
+a crash or a power cut the engine plays on where it was). (To keep the engine playing without the window, turn off <i>Close the
 engine when I close the window</i> in <a href="page:options">Settings › Options › General</a>.)</p>
 <p> To have the station play as soon as
 the PC logs in, turn on <i>Start with Windows</i> in <a href="page:options">Settings › Options › General</a>.</p>
