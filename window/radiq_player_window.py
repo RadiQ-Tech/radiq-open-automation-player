@@ -428,12 +428,45 @@ class InputsDialog(QDialog):
         row.addWidget(self.remove_button)
         row.addStretch()
         layout.addLayout(row)
+        # the selected input's level, to check it before opening it (the meter in the bottom bar moves
+        # only while a mic is open)
+        check = QHBoxLayout()
+        self.check_label = QLabel("Level")
+        self.check_label.setObjectName("muted")
+        check.addWidget(self.check_label)
+        self.check_meter = theme.LevelMeter(1, 240)
+        self.check_meter.setToolTip("The selected input's level, open or not (not on air while closed)")
+        check.addWidget(self.check_meter)
+        check.addStretch()
+        layout.addLayout(check)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.list.currentRowChanged.connect(lambda row: self.remove_button.setEnabled(row > 0))
         self.redraw()
+        self.api = getattr(parent, "api", None)
+        self.poll = QTimer(self)
+        self.poll.setInterval(150)
+        self.poll.timeout.connect(self.read_level)
+        if self.api:
+            self.poll.start()
+
+    def read_level(self):
+        def got(status, error):
+            if error or not isinstance(status, dict):
+                return
+            number = self.list.currentRow() + 1
+            mics = {m.get("mic"): m for m in status.get("mics") or []}
+            mic = (status.get("mic") or {}) if number == 1 else mics.get(number) or {}
+            name = (self.inputs[number - 1].get("name") if 0 < number <= len(self.inputs) else None) or f"Mic {number}"
+            self.check_label.setText(f"{name} level" + ("" if mic.get("open") else " (closed, not on air)"))
+            self.check_meter.set_levels([mic.get("level_db")])
+        self.api.call("GET", "/status", done=got)
+
+    def done(self, result):
+        self.poll.stop()
+        super().done(result)
 
     @staticmethod
     def text(number, item):
@@ -2447,7 +2480,7 @@ class StudioWindow(QMainWindow):
             controls.addWidget(button)
             self.more_mics.append(button)
         self.mic_meter = theme.LevelMeter(1, 80)
-        self.mic_meter.setToolTip("Mic level")
+        self.mic_meter.setToolTip("Mic level, while the mic is open")
         controls.addWidget(self.mic_meter)
         controls.addStretch()
         controls.addWidget(self.small_icon("crossfade", "Crossfade between songs"))
@@ -3347,7 +3380,8 @@ class StudioWindow(QMainWindow):
         self.mic.setEnabled(bool(mic.get("input")) or bool(mic.get("open")))
         self.mic.setToolTip(f"Open or close the mic (Ctrl+M): {mic.get('input')}" if mic.get("input")
                             else f"No input: {mic.get('error')}" if mic.get("error") else "No input set: Mic/line… below")
-        self.mic_meter.set_levels([mic.get("level_db")])
+        # flat while the mic is closed (Tools › Mic / line input… shows the level for a check)
+        self.mic_meter.set_levels([mic.get("level_db") if mic.get("open") else None])
         open_names = [m.get("name") or f"Mic {n}" for n, m in sorted(mics.items()) if m.get("open")]
         if len(open_names) > 1 or (open_names and not mic.get("open")):
             self.mic_label.setText("● " + ", ".join("Mic" if n == "Mic 1" else n for n in open_names) + " open")
