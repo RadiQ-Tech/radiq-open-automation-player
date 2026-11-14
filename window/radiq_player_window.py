@@ -26,7 +26,7 @@ from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkReques
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                              QDateEdit, QFrame, QGridLayout, QMenu, QToolBar,
-                             QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
+                             QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QSizePolicy, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
                              QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
                              QVBoxLayout, QWidget)
@@ -3204,42 +3204,76 @@ class StudioWindow(QMainWindow):
         return scroll
 
     def build_carts(self):
+        """Jingle buttons in groups (the station's jingles, a program's own...): 24 per group; the jingles'
+        volume and how far the music dips while one plays; each button can have its own of both, and loop."""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
         top = QHBoxLayout()
-        hint = QLabel("F1-F12 · right-click to set")
-        hint.setObjectName("muted")
-        hint.setToolTip("Click to play, click again to stop  ·  right-click to set a button  ·  F1-F12 play buttons 1-12")
-        top.addWidget(hint)
-        top.addStretch()
-        top.addWidget(QLabel("Dip"))
+        top.setSpacing(6)
+        self.cart_group_box = QComboBox()
+        self.cart_group_box.setToolTip("The group of jingle buttons shown (▶: one of its jingles is playing)")
+        self.cart_group_box.currentIndexChanged.connect(self.cart_group_chosen)
+        top.addWidget(self.cart_group_box, 1)
+        groups = QPushButton()
+        groups.setIcon(theme.icon("edit", theme.TEXT_SOFT))
+        groups.setIconSize(QSize(15, 15))
+        groups.setToolTip("Groups: add, rename, move or delete")
+        groups.clicked.connect(lambda: self.cart_group_menu(groups))
+        top.addWidget(groups)
+        stop = make_button("Stop all", self.stop_carts, "stop")
+        stop.setToolTip("Stop all the jingles playing (in every group)")
+        top.addWidget(stop)
+        layout.addLayout(top)
+        levels = QHBoxLayout()
+        levels.setSpacing(6)
+        levels.addWidget(QLabel("Volume"))
+        self.cart_volume = QSpinBox()
+        self.cart_volume.setRange(-30, 10)
+        self.cart_volume.setSuffix(" dB")
+        self.cart_volume.setMinimumWidth(86)
+        self.cart_volume.setToolTip("The volume of all jingles (each button can add its own: right-click it)")
+        self.cart_volume.editingFinished.connect(self.save_carts)
+        levels.addWidget(self.cart_volume)
+        levels.addSpacing(10)
+        levels.addWidget(QLabel("Music dips"))
         self.duck = QSpinBox()
         self.duck.setRange(0, 40)
         self.duck.setSuffix(" dB")
-        self.duck.setMinimumWidth(100)
-        self.duck.setToolTip("How much quieter the music gets while a jingle plays (0 = not at all)")
+        self.duck.setMinimumWidth(86)
+        self.duck.setToolTip("How much quieter the music (the playlist) gets while a jingle plays; 0 = not at all. "
+                             "A button can have its own: right-click it")
         self.duck.editingFinished.connect(self.save_carts)
-        top.addWidget(self.duck)
-        stop = make_button("Stop all", self.stop_carts, "stop")
-        top.addWidget(stop)
-        layout.addLayout(top)
+        levels.addWidget(self.duck)
+        levels.addStretch()
+        hint = QLabel("F1-F12 · right-click")
+        hint.setObjectName("muted")
+        hint.setToolTip("Click to play, click again to stop  ·  right-click to set a button (file, name, colour, "
+                        "volume, music dip, loop)  ·  F1-F12 play buttons 1-12 of the group shown")
+        levels.addWidget(hint)
+        layout.addLayout(levels)
         grid = QGridLayout()
         grid.setSpacing(8)
         self.cart_buttons = {}
         for n in range(1, 25):
             button = QPushButton()
             button.setMinimumHeight(58)
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)   # 4 equal columns, long names or not
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(lambda _, n=n: self.cart_menu(n))
             button.clicked.connect(lambda _, n=n: self.press_cart(n))
             grid.addWidget(button, (n - 1) // 4, (n - 1) % 4)
             self.cart_buttons[n] = button
-        layout.addLayout(grid)
-        layout.addStretch()
-        self.carts = {}
+        for column in range(4):
+            grid.setColumnStretch(column, 1)
+        layout.addLayout(grid, 1)
+        self.cart_groups = [{"name": "Radio jingles", "carts": {}}]
+        self.cart_group = 0
+        self.carts = self.cart_groups[0]["carts"]
         self.carts_playing = []
-        self.draw_carts({})
+        self.show_cart_groups()
+        self.draw_carts(self.carts)
         return page
 
     def build_events(self):
@@ -3512,6 +3546,8 @@ class StudioWindow(QMainWindow):
             tip += "\nnoise gate closed"
         self.mic_label.setToolTip(tip)
         playing = status.get("carts_playing") or []
+        if self.cart_buttons[1].width() != getattr(self, "carts_drawn_width", None):
+            self.draw_carts(self.carts)   # resized: the names are fitted to the buttons again
         if playing or self.carts_playing:
             self.load_carts()
         self.carts_playing = playing
@@ -3842,41 +3878,137 @@ class StudioWindow(QMainWindow):
     def show_carts(self, answer, error):
         if error or not answer:
             return
-        self.carts = {c["button"]: c for c in answer.get("carts", [])}
+        groups = answer.get("groups") or [{"name": "Radio jingles", "carts": answer.get("carts", [])}]
+        self.cart_groups = [{"name": g.get("name") or f"Group {i + 1}", "carts": {c["button"]: c for c in g.get("carts", [])}}
+                            for i, g in enumerate(groups)]
+        if self.cart_group >= len(self.cart_groups):
+            self.cart_group = 0
+        self.carts = self.cart_groups[self.cart_group]["carts"]
         if not self.duck.hasFocus():
             self.duck.setValue(int(round(-answer.get("duck_db", -8))))
+        if not self.cart_volume.hasFocus():
+            self.cart_volume.setValue(int(round(answer.get("volume_db", 0))))
+        self.show_cart_groups()
         self.draw_carts(self.carts)
 
+    def show_cart_groups(self):
+        """The group list: its names, ▶ before a group with a jingle playing."""
+        box = self.cart_group_box
+        box.blockSignals(True)
+        names = [("▶ " if any(c.get("playing") for c in g["carts"].values()) else "") + g["name"] for g in self.cart_groups]
+        if [box.itemText(i) for i in range(box.count())] != names:
+            box.clear()
+            box.addItems(names)
+        box.setCurrentIndex(self.cart_group)
+        box.blockSignals(False)
+
+    def cart_group_chosen(self, index):
+        if 0 <= index < len(self.cart_groups):
+            self.cart_group = index
+            self.carts = self.cart_groups[index]["carts"]
+            self.draw_carts(self.carts)
+
+    def cart_group_menu(self, anchor):
+        menu = QMenu(self)
+        menu.addAction("Add a group…", self.add_cart_group)
+        menu.addAction("Rename this group…", self.rename_cart_group)
+        move_up = menu.addAction("Move it up", lambda: self.move_cart_group(-1))
+        move_up.setEnabled(self.cart_group > 0)
+        move_down = menu.addAction("Move it down", lambda: self.move_cart_group(1))
+        move_down.setEnabled(self.cart_group < len(self.cart_groups) - 1)
+        menu.addSeparator()
+        delete = menu.addAction("Delete this group…", self.delete_cart_group)
+        delete.setEnabled(len(self.cart_groups) > 1)
+        menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    def add_cart_group(self):
+        name, ok = QInputDialog.getText(self, "Add a group", "Name of the group (e.g. Program 1 jingles):")
+        if ok and name.strip():
+            self.cart_groups.append({"name": name.strip(), "carts": {}})
+            self.cart_group = len(self.cart_groups) - 1
+            self.carts = self.cart_groups[-1]["carts"]
+            self.save_carts()
+
+    def rename_cart_group(self):
+        group = self.cart_groups[self.cart_group]
+        name, ok = QInputDialog.getText(self, "Rename the group", "Name of the group:", text=group["name"])
+        if ok and name.strip():
+            group["name"] = name.strip()
+            self.save_carts()
+
+    def move_cart_group(self, step):
+        i, j = self.cart_group, self.cart_group + step
+        if 0 <= j < len(self.cart_groups):
+            self.cart_groups[i], self.cart_groups[j] = self.cart_groups[j], self.cart_groups[i]
+            self.cart_group = j
+            self.save_carts()
+
+    def delete_cart_group(self):
+        group = self.cart_groups[self.cart_group]
+        if len(self.cart_groups) < 2:
+            return
+        if group["carts"] and QMessageBox.question(self, "Delete the group", f"Delete {group['name']} and its "
+                                                   f"{len(group['carts'])} button(s)? The files stay where they are.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        del self.cart_groups[self.cart_group]
+        self.cart_group = max(0, self.cart_group - 1)
+        self.carts = self.cart_groups[self.cart_group]["carts"]
+        self.save_carts()
+
     def draw_carts(self, carts):
+        self.carts_drawn_width = self.cart_buttons[1].width()
         for n, button in self.cart_buttons.items():
             cart = carts.get(n)
             if not cart:
-                button.setText(f"{n}\n(empty)")
-                button.setToolTip("Right-click or click to choose a file")
-                button.setStyleSheet(f"color: {theme.TEXT_FAINT}; border: 1px dashed {theme.SCROLL}; background: {theme.CART_EMPTY}; border-radius: 10px;")
+                button.setText(str(n))
+                button.setToolTip("Empty: click or right-click to choose a file")
+                button.setStyleSheet(f"color: {theme.TEXT_FAINT}; border: 1px solid {theme.LINE}; background: {theme.CART_EMPTY}; "
+                                     "border-radius: 10px;")
                 continue
             name = cart.get("name") or Path(cart["file"]).stem
-            key = f"F{n}  " if n <= 12 else ""
-            text = f"{key}{name}"
+            # line 1: the name, shortened to fit; line 2: its key and what is set on it (or the time left)
+            room = max(40, button.width() - 36)   # inside its padding and border
+            line1 = button.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, room)
+            marks = [f"F{n}"] if n <= 12 else []
+            if cart.get("loop"):
+                marks.append("↻")
+            if cart.get("volume_db"):
+                marks.append(f"{cart['volume_db']:+g}dB")
+            if cart.get("duck_db") is not None:
+                marks.append(f"↓{-cart['duck_db']:g}")   # the music dips this much
             color = cart.get("color") or theme.CART
             ink = "#FFFFFF" if QColor(color).lightness() < 140 else "#0E1320"  # readable on the button's colour
             if cart.get("playing"):
-                text += f"\n▶ {clock_text(cart.get('remaining') or 0)}"
+                text = f"{line1}\n▶ {clock_text(cart.get('remaining') or 0)}" + ("  ↻" if cart.get("loop") else "")
                 style = f"background: {color}; color: {ink}; border: 2px solid {theme.GREEN}; border-radius: 10px; font-weight: bold;"
             else:
+                line2 = button.fontMetrics().elidedText(" ".join(marks), Qt.TextElideMode.ElideRight, room)
+                text = line1 + ("\n" + line2 if marks else "")
                 style = f"background: {color}; color: {ink}; border: 1px solid {theme.SCROLL}; border-radius: 10px; font-weight: 600;"
             button.setText(text)
-            button.setToolTip(cart["file"])
+            tip = [cart["file"]]
+            if cart.get("loop"):
+                tip.append("Loops until you stop it")
+            if cart.get("volume_db"):
+                tip.append(f"Its volume: {cart['volume_db']:+g} dB")
+            if cart.get("duck_db") is not None:
+                tip.append(f"The music dips {-cart['duck_db']:g} dB while it plays")
+            button.setToolTip("\n".join(tip))
             button.setStyleSheet(style)
+
+    def cart_path(self, n):
+        """The API path of button `n` of the group shown."""
+        return f"/carts/{self.cart_group + 1}/{n}"
 
     def press_cart(self, n):
         cart = self.carts.get(n)
         if not cart:
             self.choose_cart_file(n)
         elif cart.get("playing"):
-            self.api.call("POST", f"/carts/{n}/stop", {}, lambda *_: self.load_carts())
+            self.api.call("POST", self.cart_path(n) + "/stop", {}, lambda *_: self.load_carts())
         else:
-            self.api.call("POST", f"/carts/{n}/play", {}, self.cart_pressed)
+            self.api.call("POST", self.cart_path(n) + "/play", {}, self.cart_pressed)
 
     def cart_pressed(self, _answer, error):
         if error:
@@ -3887,8 +4019,21 @@ class StudioWindow(QMainWindow):
         menu = QMenu(self)
         menu.addAction("Choose file…", lambda: self.choose_cart_file(n))
         if n in self.carts:
+            cart = self.carts[n]
             menu.addAction("Rename…", lambda: self.rename_cart(n))
             menu.addAction("Color…", lambda: self.color_cart(n))
+            menu.addSeparator()
+            menu.addAction(f"Volume… ({cart.get('volume_db', 0):+g} dB)", lambda: self.cart_volume_of(n))
+            dip = cart.get("duck_db")
+            menu.addAction(f"Music dip… ({'as the others' if dip is None else f'{-dip:g} dB'})", lambda: self.cart_dip_of(n))
+            loop = menu.addAction("Loop (play again and again until stopped)", lambda: self.loop_cart(n))
+            loop.setCheckable(True)
+            loop.setChecked(bool(cart.get("loop")))
+            if self.cart_group_box.count() > 1:
+                move = menu.addMenu("Move to group")
+                for index, group in enumerate(self.cart_groups):
+                    if index != self.cart_group:
+                        move.addAction(group["name"], lambda index=index: self.move_cart(n, index))
             menu.addSeparator()
             menu.addAction("Clear", lambda: self.clear_cart(n))
         menu.exec(self.cart_buttons[n].mapToGlobal(self.cart_buttons[n].rect().center()))
@@ -3897,7 +4042,7 @@ class StudioWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, f"Jingle for button {n}", "", AUDIO_FILTER)
         if path:
             old = self.carts.get(n, {})
-            self.carts[n] = {"button": n, "name": old.get("name") or Path(path).stem, "file": os.path.normpath(path), "color": old.get("color")}
+            self.carts[n] = {**old, "button": n, "name": old.get("name") or Path(path).stem, "file": os.path.normpath(path)}
             self.save_carts()
 
     def rename_cart(self, n):
@@ -3912,13 +4057,50 @@ class StudioWindow(QMainWindow):
             self.carts[n]["color"] = color.name()
             self.save_carts()
 
+    def cart_volume_of(self, n):
+        value, ok = QInputDialog.getInt(self, "Volume", f"Volume of {self.carts[n].get('name') or 'this jingle'} in dB "
+                                        "(0 = as the others; -30 to +10):", int(round(self.carts[n].get("volume_db", 0))), -30, 10)
+        if ok:
+            self.carts[n]["volume_db"] = value
+            self.save_carts()
+
+    def cart_dip_of(self, n):
+        dip = self.carts[n].get("duck_db")
+        items = ["As the others"] + [f"{d} dB" for d in (0, 3, 6, 8, 10, 12, 15, 20, 25, 30, 40)]
+        current = 0 if dip is None else max(0, items.index(f"{-int(dip)} dB") if f"{-int(dip)} dB" in items else 0)
+        choice, ok = QInputDialog.getItem(self, "Music dip", "How much the music dips while it plays:", items, current, False)
+        if ok:
+            if choice == items[0]:
+                self.carts[n].pop("duck_db", None)
+            else:
+                self.carts[n]["duck_db"] = -float(choice.split()[0])
+            self.save_carts()
+
+    def loop_cart(self, n):
+        self.carts[n]["loop"] = not self.carts[n].get("loop")
+        self.save_carts()
+
+    def move_cart(self, n, index):
+        """Moves button `n` to the first free button of group `index`."""
+        target = self.cart_groups[index]["carts"]
+        free = next((b for b in range(1, 25) if b not in target), None)
+        if free is None:
+            QMessageBox.information(self, "Move to group", f"{self.cart_groups[index]['name']} has no free button.")
+            return
+        target[free] = {**self.carts.pop(n), "button": free}
+        self.save_carts()
+
     def clear_cart(self, n):
         self.carts.pop(n, None)
         self.save_carts()
 
     def save_carts(self):
-        carts = [{k: c[k] for k in ("button", "name", "file", "color") if c.get(k) is not None} for c in sorted(self.carts.values(), key=lambda c: c["button"])]
-        self.api.call("POST", "/carts", {"duck_db": -self.duck.value(), "carts": carts}, self.carts_saved)
+        keys = ("button", "name", "file", "color", "volume_db", "duck_db", "loop")
+        groups = [{"name": g["name"], "carts": [{k: c[k] for k in keys if c.get(k) is not None}
+                                                for c in sorted(g["carts"].values(), key=lambda c: c["button"])]}
+                  for g in self.cart_groups]
+        self.api.call("POST", "/carts", {"duck_db": -self.duck.value(), "volume_db": self.cart_volume.value(), "groups": groups},
+                      self.carts_saved)
 
     def carts_saved(self, answer, error):
         if error:

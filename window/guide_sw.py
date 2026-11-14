@@ -92,10 +92,17 @@ nyimbo zinachaguliwa ili muziki ufike kwa wakati (kwa vipande vifupi vya kujaza 
 Ifungue kwa <i>Tools › Music scheduling</i>. Kuandaa saa kabla haijawa hewani, ona
 <a href="page:plans">Kurekodi viunganishi mapema</a>.</p>"""),
     ("jingles", "Vitufe vya jingle", """
-<p>Vitufe 24 kwenye kichupo cha Jingles; F1 hadi F12 vinapiga vile kumi na viwili vya kwanza. Jingle
-inapigwa papo hapo juu ya muziki, ambao unashuka wakati inapigwa. Ibofye tena kuisimamisha. Bofya kitufe
-kulia kuchagua faili lake, kulipa jina jipya au rangi. <i>Playback › Stop all jingles</i> inazisimamisha
-zote.</p>"""),
+<p>Kichupo cha Jingles kina makundi ya vitufe 24: jingle za redio, za kipindi fulani, na kadhalika. Chagua
+kundi juu; penseli iliyo kando yake inaongeza, inabadilisha jina, inahamisha au inafuta makundi (▶ kabla ya
+jina la kundi: jingle yake moja inapigwa). F1 hadi F12 vinapiga vitufe kumi na viwili vya kwanza vya kundi
+linaloonekana.</p>
+<p>Jingle inapigwa papo hapo juu ya muziki. Ibofye tena kuisimamisha. <b>Volume</b> ni sauti ya jingle zote,
+na <b>Music dips</b> ni kiasi muziki (playlist) unashuka wakati jingle inapigwa (0 = haushuki).</p>
+<p>Bofya kitufe kulia kuchagua faili lake, kulipa jina, rangi, au kuweka <b>volume</b> yake, <b>music dip</b>
+yake (mfano muziki wa chini ya mtangazaji unaweza kushusha muziki zaidi), <b>loop</b> (inajirudia bila
+pengo mpaka uibofye) au kuihamisha kundi lingine. Kitufe kinaonyesha kilichowekwa: ↻ loop, volume yake kwa
+dB, ↓ music dip yake. <i>Playback › Stop all jingles</i> (au <b>Stop all</b>) inazisimamisha zote, katika
+makundi yote.</p>"""),
     ("events", "Matukio ya muda", """
 <p>Tukio la muda linapiga faili au playlist saa iliyowekwa, siku za wiki na tarehe zilizochaguliwa.</p>
 <ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa.</li>

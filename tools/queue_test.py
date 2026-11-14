@@ -317,6 +317,23 @@ def window_checks(media, appdata, engine, results):
     call("POST", "/stop")
     call("POST", "/queue/clear", {})
 
+    # jingle groups: the window shows them and plays a button of the group chosen
+    call("POST", "/carts", {"duck_db": -8, "volume_db": 0, "groups": [
+        {"name": "Radio jingles", "carts": [{"button": 1, "name": "ID", "file": str(media / "y.wav")}]},
+        {"name": "Program 1", "carts": [{"button": 1, "name": "Intro", "file": str(media / "z.wav"), "loop": True, "volume_db": -6}]}]})
+    window.load_carts()
+    wait(lambda: window.cart_group_box.count() == 2, 4.0)
+    window.cart_group_box.setCurrentIndex(1)
+    shown = window.cart_buttons[1].text()
+    window.press_cart(1)
+    wait(lambda: call("GET", "/status")[1].get("carts_playing") == [[2, 1]], 4.0)
+    results.append(check("Jingles: the groups are listed; a button of the group chosen plays (its marks shown)",
+                         call("GET", "/status")[1].get("carts_playing") == [[2, 1]] and "Intro" in shown and "↻" in shown,
+                         shown.replace(chr(10), " | ")))
+    window.stop_carts()
+    wait(lambda: call("GET", "/status")[1].get("carts_playing") == [], 4.0)
+    window.cart_group_box.setCurrentIndex(0)
+
     # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
     asked = []
     real_question = w.QMessageBox.question

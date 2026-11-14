@@ -104,9 +104,17 @@ are chosen so the music gets there on time (with short fillers if needed).</li>
 Open it with <i>Tools › Music scheduling</i>. To prepare an hour before it is on air, see
 <a href="page:plans">Voice tracking ahead</a>.</p>"""),
     ("jingles", "Jingle buttons", """
-<p>24 buttons on the Jingles tab; F1 to F12 play the first twelve. A jingle plays at once over the music,
-which dips while it plays. Click it again to stop it. Right-click a button to choose its file, rename it
-or give it a colour. <i>Playback › Stop all jingles</i> stops them all.</p>"""),
+<p>The Jingles tab has groups of 24 buttons: the station's jingles, a program's own, and so on. Choose the
+group at the top; the pencil beside it adds, renames, moves or deletes groups (▶ before a group's name: one
+of its jingles is playing). F1 to F12 play the first twelve buttons of the group shown.</p>
+<p>A jingle plays at once over the music. Click it again to stop it. <b>Volume</b> is the volume of all
+jingles, and <b>Music dips</b> how much quieter the music (the playlist) gets while one plays (0 = not at
+all).</p>
+<p>Right-click a button to choose its file, rename it, give it a colour, or set its own <b>volume</b>, its own
+<b>music dip</b> (e.g. a bed under the presenter can dip the music more), <b>loop</b> (it plays again and
+again, without a gap, until you click it) or move it to another group. A button shows what is set on it:
+↻ loop, its volume in dB, ↓ its music dip. <i>Playback › Stop all jingles</i> (or <b>Stop all</b>) stops
+them all, in every group.</p>"""),
     ("events", "Timed events", """
 <p>A timed event plays a file or a playlist at a set time, on chosen weekdays and dates.</p>
 <ul><li><b>Hard</b>: exactly on time; what is playing fades out.</li>
