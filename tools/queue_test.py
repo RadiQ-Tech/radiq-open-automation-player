@@ -536,6 +536,23 @@ def window_checks(media, appdata, engine, results):
     wait(lambda: [e["id"] for e in call("GET", "/events")[1] if e["id"] in ids] == [ids[0], ids[2], ids[1]], 4.0)
     order = [e["id"] for e in call("GET", "/events")[1] if e["id"] in ids]
     results.append(check("...Move › Down one place", order == [ids[0], ids[2], ids[1]], order))
+    # then another row chosen: the list's refreshes leave it chosen (the moved one was selected at every refresh)
+    wait(lambda: [e["id"] for e in window.events if e["id"] in ids] == [ids[0], ids[2], ids[1]], 3.0)
+    # an engine that can't move it (an older one): the list doesn't keep jumping back to it
+    real_call = window.api.call
+    window.api.call = lambda method, path, body=None, done=None, **kw: (done(None, "404 no such route") if path == "/events/order"
+                                                                          else real_call(method, path, body, done, **kw))
+    window.events_table.selectRow(next(r for r in range(window.events_table.rowCount())
+                                       if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == ids[0]))
+    window.move_event("last")
+    window.api.call = real_call
+    other = next(r for r in range(window.events_table.rowCount()) if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == ids[2])
+    window.events_table.selectRow(other)
+    for _ in range(3):
+        window.refresh_lists()
+        wait(lambda: False, 0.4)
+    chosen = [window.events_table.item(i.row(), 0).data(w.Qt.ItemDataRole.UserRole) for i in window.events_table.selectionModel().selectedRows()]
+    results.append(check("...after a move (even one the engine refused), the row chosen stays chosen through refreshes", chosen == [ids[2]], chosen))
     window.enable_event(ids[1], False)
     wait(lambda: any(e["id"] == ids[1] and e.get("enabled") is False for e in call("GET", "/events")[1]), 4.0)
     window.refresh_lists()
