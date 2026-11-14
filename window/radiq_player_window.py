@@ -4868,10 +4868,9 @@ class StudioWindow(QMainWindow):
                 elif off:
                     item.setToolTip("Turned off: it doesn't run (right-click › Enable)")
                 table.setItem(row, column, item)
-            if (event["id"], time) == getattr(self, "moved_event", None):   # the event just moved stays selected
-                table.selectRow(row)
-                if (time, row) != getattr(self, "moved_from", None):   # once it shows in its new place
-                    self.moved_event = None
+            if (event["id"], time) == getattr(self, "moved_event", None):   # the event just moved: selected in its
+                table.selectRow(row)                                          # new place, once (then the user's choice)
+                self.moved_event = None
 
     def show_played(self, played, error):
         """The play log (GET /api/played), newest first: the Log tab's "Played"."""
@@ -5159,9 +5158,14 @@ class StudioWindow(QMainWindow):
         spots = [n for n, i in enumerate(order) if i in block]
         for spot, i in zip(spots, new):
             order[spot] = i
-        self.moved_event = (event_id, _time)
-        self.moved_from = (_time, self.events_table.currentRow())
-        self.api.call("POST", "/events/order", {"ids": order}, self.after)
+        self.api.call("POST", "/events/order", {"ids": order}, lambda payload, error: self.event_moved(event_id, _time, payload, error))
+
+    def event_moved(self, event_id, time, payload, error):
+        """The order is saved: the list (asked for now, after it) selects the event in its new place once. Not
+        before the answer (the list could still be the old one) and never again after (it jumped there at every
+        refresh when the engine couldn't move it)."""
+        self.moved_event = None if error else (event_id, time)
+        self.after(payload, error)
 
     def edit_event(self):
         """Changes the event chosen in the list (its time, days, dates, files...); it keeps its place in RadiQ."""
