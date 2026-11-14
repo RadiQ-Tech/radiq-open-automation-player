@@ -115,7 +115,16 @@ na halipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
 <p>RadiQ Desktop inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
 inasoma kumbukumbu ya vilivyopigwa (play log) kuthibitisha vimeenda hewani. <i>Run now</i> inapiga tukio
 papo hapo. <i>Edit…</i> (au kubofya mara mbili juu yake) inabadilisha tukio: jina, muda, siku,
-tarehe, faili na jinsi linavyoanza.</p>"""),
+tarehe, faili na jinsi linavyoanza.</p>
+<p><b>Nyakati kadhaa.</b> Tukio linaweza kupigwa zaidi ya wakati mmoja, kila mmoja kwa siku zake (mfano
+habari saa 7:00 AM Jumatatu hadi Ijumaa na 9:00 AM Jumamosi na Jumapili): kwenye dirisha la tukio,
+<i>Add time</i> inaongeza wakati kwenye orodha ya <b>Times</b>; chagua wakati hapo kubadilisha saa na siku
+zake juu; <i>Remove time</i> inauondoa. Orodha ya Events inaonyesha mstari kwa kila wakati.</p>
+<p><b>Matukio ya wakati mmoja</b> yanapigwa moja baada ya jingine, kama kundi: safu ya <b>Order</b>
+inaonyesha nafasi ya kila moja ("1 of 3"). Bofya kulia moja › <i>Move</i> › First, Up, Down au Last
+kubadilisha mpangilio.</p>
+<p><b>Bofya kulia tukio</b> kupata <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (linabaki kwenye orodha,
+kwa rangi hafifu na "(off)", na halipigwi), <i>Move</i>, <i>Run now</i> na <i>Delete</i>.</p>"""),
     ("mic", "Mic na voice tracks", """
 <p><i>Tools › Mic / line input…</i> inachagua chanzo cha sauti (mic au line out ya mixer), gain yake na muziki
 ushuke kiasi gani chini yake. Kitufe cha <b>Mic</b> (Ctrl+M) kinaifungua na kuifunga. Sauti inaweza

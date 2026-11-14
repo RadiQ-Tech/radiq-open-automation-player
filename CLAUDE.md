@@ -31,7 +31,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `window/splash.py` the start-up splash (like RadiQ's; `--no-splash` skips it); `window/resources/`
   the logo, the splash photo and radiq.ico (copied from RadiQ's watchdog). `window/options.py` is Settings > Options
   (the window's own settings in `window.json` in the data folder; the engine's via /api/settings),
-  `window/help_windows.py` the Help menu's windows, `window/studio.py` the main window's waveform and queue colours, `window/browser.py` the Files tab and
+  `window/help_windows.py` the Help menu's windows, `window/studio.py` the main window's waveform and queue colours (cells' own text colours need `theme.TextColours`,
+  put on every table and tree by `theme.DarkTitleBars`: Qt 6.7's Windows 11 style ignores them), `window/browser.py` the Files tab and
   the drag-and-drop tables (Library and Files drag out file URLs, the queue takes them). Themes: `theme.PALETTES` (dark, light), made current
   by `theme.use()` before the window is built; use the theme's names, not fixed colours, in new code. `APP_VERSION` in the window
   must equal the engine's version (make_package checks it).
@@ -100,7 +101,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log (and its Played), Ask first, repeat track/playlist, mute,
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
-  window, editing an event: 51 checks. `RADIQ_ENGINE_EXE` runs the
+  window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
+  the Events right-click menu (enable/disable, move), cells' own colours: 65 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
@@ -157,6 +159,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Pause: the mixer holds the timeline of what is paused (`Mixer::render` moves started decks'
   `start_frame`, waiting voices' `at` and pending fades later each buffer; `Clock::paused_frames`), and
   `tick` moves `Active::at` of what waits by as much; a paused status shows `consumed` as the position.
+- Timed events (`schedule.rs`): `Event::slots` (`time`/`days` + `more_times`), `next_at_or_after` the soonest.
+  Events due at one moment fire in `State::events` order (`POST /api/events/order`); each goes after the
+  queued items of the others fired for that moment (`Engine::block_queued`, from `fired`), hard and soft.
 - Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer
   dips the music (`duck`) while any plays, by the most of their `Voice::duck`. Groups (`Carts::groups`; API
   `/carts/{group}/{button}/play`); a looping one's next round is opened by `Engine::loop_carts` at its end. They live in `State::carts_playing`, not `active`, so the

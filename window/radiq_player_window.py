@@ -92,6 +92,15 @@ BUTTON_ICONS = {
 }
 
 
+def full_time(text):
+    """ "7:30" -> "07:30:00" (to sort and compare times)."""
+    try:
+        parts = [int(x) for x in text.split(":")] + [0, 0]
+        return f"{parts[0]:02d}:{parts[1]:02d}:{parts[2]:02d}"
+    except ValueError:
+        return text
+
+
 def time_12(text):
     """ "16:35:00" -> "4:35:00 PM" (and "16:35" -> "4:35 PM")."""
     try:
@@ -100,6 +109,11 @@ def time_12(text):
         return text
     hour, rest = parts[0], parts[1:]
     return f"{hour % 12 or 12}:" + ":".join(f"{x:02d}" for x in rest) + (" PM" if hour >= 12 else " AM")
+
+
+def days_text(days):
+    """[1, 2, 3, 4, 5] -> "Mon Tue Wed Thu Fri"; all or none -> "Every day"."""
+    return "Every day" if not days or len(days) == 7 else " ".join(DAYS[d - 1] for d in days)
 
 
 def date_text(text):
@@ -2242,6 +2256,9 @@ class EventDialog(QDialog):
         self.half.ensurePolished()
         self.half.setMinimumWidth(self.half.fontMetrics().horizontalAdvance("PM") + 8 + 26 + 2 + 30)
         self.half.setToolTip("AM: midnight to noon (12 AM is midnight)  ·  PM: noon to midnight (12 PM is noon)")
+        self.slots = [{"time": f"{start.hour:02d}:{start.minute:02d}:00", "days": list(range(1, 8))}]
+        self.slot = 0   # the time being edited
+        self.loading = False
         self.set_time(start.hour, start.minute, 0)
         clock = QHBoxLayout()
         clock.setSpacing(4)
@@ -2279,7 +2296,29 @@ class EventDialog(QDialog):
         days = QHBoxLayout()
         for box in self.day_boxes:
             box.setChecked(True)
+            box.toggled.connect(self.slot_changed)
             days.addWidget(box)
+        for part in (self.hour, self.minute, self.second):
+            part.valueChanged.connect(self.slot_changed)
+        self.half.currentIndexChanged.connect(self.slot_changed)
+        # its times: the Time and Days above edit the one chosen here
+        self.times_list = QListWidget()
+        self.times_list.setObjectName("times")
+        self.times_list.setMaximumHeight(96)
+        self.times_list.setToolTip("Each time it runs, with its own days. Choose one to change it above; "
+                                   "Add time runs it at another time too (e.g. 07:00 Mon-Fri and 09:00 Sat-Sun)")
+        self.times_list.currentRowChanged.connect(self.choose_slot)
+        add_time = make_button("Add time")
+        add_time.clicked.connect(self.add_slot)
+        self.remove_time = make_button("Remove time")
+        self.remove_time.clicked.connect(self.remove_slot)
+        time_buttons = QVBoxLayout()
+        time_buttons.addWidget(add_time)
+        time_buttons.addWidget(self.remove_time)
+        time_buttons.addStretch()
+        times = QHBoxLayout()
+        times.addWidget(self.times_list, 1)
+        times.addLayout(time_buttons)
         self.hard = QCheckBox("Start exactly on time (fade out what's playing)")
         self.hard.setChecked(True)
         self.files_label = QLabel("No files")
@@ -2289,6 +2328,7 @@ class EventDialog(QDialog):
         form.addRow("Name", self.name)
         form.addRow("Time", clock)
         form.addRow("Days", days)
+        form.addRow("Times", times)
         form.addRow("Dates", dates)
         form.addRow("", self.hard)
         form.addRow("Plays", pick)
@@ -2299,18 +2339,74 @@ class EventDialog(QDialog):
         form.addRow(buttons)
         if event:
             self.load(event)
+        self.show_slots()
+
+    # its times
+    def slot_text(self, slot):
+        return f"{time_12(slot['time'])}  ·  {days_text(slot['days'])}"
+
+    def show_slots(self):
+        self.loading = True
+        self.times_list.clear()
+        for slot in self.slots:
+            self.times_list.addItem(self.slot_text(slot))
+        self.times_list.setCurrentRow(self.slot)
+        self.remove_time.setEnabled(len(self.slots) > 1)
+        self.loading = False
+        self.load_slot()
+
+    def load_slot(self):
+        """Shows the chosen time in the Time and Days boxes."""
+        self.loading = True
+        slot = self.slots[self.slot]
+        try:
+            parts = [int(x) for x in slot["time"].split(":")] + [0]
+            self.set_time(parts[0], parts[1], parts[2])
+        except (ValueError, IndexError):
+            pass
+        days = slot["days"] or list(range(1, 8))
+        for i, box in enumerate(self.day_boxes):
+            box.setChecked(i + 1 in days)
+        self.loading = False
+
+    def slot_changed(self, *_):
+        """The Time or Days boxes changed: the chosen time takes them."""
+        if self.loading:
+            return
+        slot = self.slots[self.slot]
+        slot["time"] = self.time_24()
+        slot["days"] = [i + 1 for i, box in enumerate(self.day_boxes) if box.isChecked()]
+        item = self.times_list.item(self.slot)
+        if item:
+            item.setText(self.slot_text(slot))
+
+    def choose_slot(self, row):
+        if self.loading or row < 0:
+            return
+        self.slot = row
+        self.load_slot()
+
+    def add_slot(self):
+        """Another time: a copy of the chosen one an hour later, to change."""
+        slot = self.slots[self.slot]
+        hour, rest = slot["time"].split(":", 1)
+        self.slots.append({"time": f"{(int(hour) + 1) % 24:02d}:{rest}", "days": list(slot["days"])})
+        self.slot = len(self.slots) - 1
+        self.show_slots()
+
+    def remove_slot(self):
+        if len(self.slots) > 1:
+            del self.slots[self.slot]
+            self.slot = min(self.slot, len(self.slots) - 1)
+            self.show_slots()
 
     def load(self, event):
         """Fills the dialog with an event's own values."""
         self.name.setText(event.get("name", ""))
-        try:
-            parts = [int(x) for x in event["time"].split(":")] + [0]
-            self.set_time(parts[0], parts[1], parts[2])
-        except (KeyError, ValueError, IndexError):
-            pass
-        days = event.get("days") or list(range(1, 8))
-        for i, box in enumerate(self.day_boxes):
-            box.setChecked(i + 1 in days)
+        self.slots = [{"time": event.get("time", "00:00:00"), "days": list(event.get("days") or range(1, 8))}]
+        self.slots += [{"time": m.get("time", "00:00:00"), "days": list(m.get("days") or range(1, 8))}
+                       for m in event.get("more_times") or []]
+        self.slot = 0
         for on, edit, text in ((self.from_on, self.from_date, event.get("start_date")),
                                (self.until_on, self.until_date, event.get("end_date"))):
             date = QDate.fromString(text or "", "yyyy-MM-dd")
@@ -2335,6 +2431,12 @@ class EventDialog(QDialog):
         return f"{hour:02d}:{self.minute.value():02d}:{self.second.value():02d}"
 
     def save(self):
+        if any(not slot["days"] for slot in self.slots):
+            QMessageBox.warning(self, self.title, "Each time needs at least one day.")
+            return
+        if len({(slot["time"], tuple(slot["days"])) for slot in self.slots}) < len(self.slots):
+            QMessageBox.warning(self, self.title, "The same time and days are in the list twice.")
+            return
         if self.from_on.isChecked() and self.until_on.isChecked() and self.until_date.date() < self.from_date.date():
             QMessageBox.warning(self, self.title, "The Until date is before the From date.")
             return
@@ -2353,8 +2455,9 @@ class EventDialog(QDialog):
         replacing it crashed the window as soon as the dialog was shown.)"""
         return {
             "name": self.name.text().strip() or "Event",
-            "time": self.time_24(),
-            "days": [i + 1 for i, box in enumerate(self.day_boxes) if box.isChecked()],
+            "time": self.slots[0]["time"],
+            "days": self.slots[0]["days"],
+            "more_times": [{"time": slot["time"], "days": slot["days"]} for slot in self.slots[1:]],
             "start_date": self.from_date.date().toString("yyyy-MM-dd") if self.from_on.isChecked() else None,
             "end_date": self.until_date.date().toString("yyyy-MM-dd") if self.until_on.isChecked() else None,
             "files": self.files,
@@ -3435,9 +3538,13 @@ class StudioWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 10, 10, 10)
-        self.events_table = QTableWidget(0, 5)
-        self.events_table.setHorizontalHeaderLabels(["Time", "Days", "Name", "Start", "Plays"])
-        self.events_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.events_table = QTableWidget(0, 6)
+        self.events_table.setHorizontalHeaderLabels(["Time", "Order", "Days", "Name", "Start", "Plays"])
+        self.events_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        for column in (0, 1):
+            self.events_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        self.events_table.horizontalHeaderItem(1).setToolTip("Events at the same time play one after another in this order "
+                                                             "(right-click › Move to change it)")
         self.events_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.events_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.events_table.verticalHeader().hide()
@@ -3448,7 +3555,8 @@ class StudioWindow(QMainWindow):
         layout.addWidget(self.events_table)
         row = QHBoxLayout()
         self.events_table.doubleClicked.connect(lambda _index: self.edit_event())
-        self.events_table.setToolTip("Double-click an event to edit it")
+        self.events_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.events_table.customContextMenuRequested.connect(self.events_menu)
         for text, slot in (("New event…", self.new_event), ("Edit…", self.edit_event), ("Run now", self.run_event),
                            ("Delete", self.delete_event)):
             button = make_button(text)
@@ -4621,9 +4729,21 @@ class StudioWindow(QMainWindow):
         table = self.events_table
         table.setRowCount(len(events))
         today = datetime.now().strftime("%Y-%m-%d")
-        for row, event in enumerate(sorted(events, key=lambda e: e["time"])):
-            days = event.get("days") or []
-            when = "Every day" if not days or len(days) == 7 else " ".join(DAYS[d - 1] for d in days)
+        # one row per time an event runs at; those at the same time make a block, in the list's order
+        rows = []
+        for index, event in enumerate(events):
+            slots = [(event["time"], event.get("days") or [])] + [(m["time"], m.get("days") or []) for m in event.get("more_times") or []]
+            for time, days in slots:
+                rows.append((full_time(time), index, event, days))
+        rows.sort(key=lambda r: (r[0], r[1]))
+        blocks = {}
+        for time, _index, _event, _days in rows:
+            blocks[time] = blocks.get(time, 0) + 1
+        table.setRowCount(len(rows))
+        place = {}
+        for row, (time, _index, event, days) in enumerate(rows):
+            place[time] = place.get(time, 0) + 1
+            when = days_text(days)
             start, end = event.get("start_date"), event.get("end_date")
             expired = bool(end) and end < today
             if start and end:
@@ -4632,17 +4752,29 @@ class StudioWindow(QMainWindow):
                 when += f" · from {date_text(start)}"
             elif end:
                 when += f" · until {date_text(end)}"
-            cells = [time_12(event["time"]), when, event["name"] + ("  (expired)" if expired else ""),
+            off = not event.get("enabled", True)
+            in_block = f"{place[time]} of {blocks[time]}" if blocks[time] > 1 else ""
+            cells = [time_12(time), in_block, when,
+                     event["name"] + ("  (expired)" if expired else "") + ("  (off)" if off else ""),
                      "Exactly" if event.get("hard", True) else "After the song",
                      ", ".join(Path(f).name for f in event.get("files", []))]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, event["id"])
-                item.setToolTip(text)
-                if expired:
+                item.setData(Qt.ItemDataRole.UserRole + 1, time)
+                item.setToolTip(text + (f"\nAt {time_12(time)} it plays {place[time]} of {blocks[time]}, after the ones "
+                                        "above it (right-click › Move to change)" if blocks[time] > 1 else ""))
+                if expired or off:
                     item.setForeground(QColor(theme.TEXT_FAINT))
+                if expired:
                     item.setToolTip(f"Expired: its last day was {date_text(end)}; it doesn't run any more")
+                elif off:
+                    item.setToolTip("Turned off: it doesn't run (right-click › Enable)")
                 table.setItem(row, column, item)
+            if (event["id"], time) == getattr(self, "moved_event", None):   # the event just moved stays selected
+                table.selectRow(row)
+                if (time, row) != getattr(self, "moved_from", None):   # once it shows in its new place
+                    self.moved_event = None
 
     def show_played(self, played, error):
         """The play log (GET /api/played), newest first: the Log tab's "Played"."""
@@ -4865,6 +4997,74 @@ class StudioWindow(QMainWindow):
                 QMessageBox.warning(self, "New timed event", "Choose at least one file to play.")
                 return
             self.api.call("POST", "/events", event, self.after)
+
+    def event_by_id(self, event_id):
+        return next((e for e in getattr(self, "events", None) or [] if e.get("id") == event_id), None)
+
+    def selected_block(self):
+        """The selected row's time and the ids of the events at that time, in the list's order."""
+        items = self.events_table.selectedItems()
+        if not items:
+            return None, []
+        time = items[0].data(Qt.ItemDataRole.UserRole + 1)
+        ids = [e["id"] for e in getattr(self, "events", None) or []
+               if time in [full_time(e["time"])] + [full_time(m["time"]) for m in e.get("more_times") or []]]
+        return time, ids
+
+    def events_menu(self, pos):
+        row = self.events_table.rowAt(pos.y())
+        if row < 0:
+            return
+        self.events_table.selectRow(row)
+        event = self.event_by_id(self.selected_event())
+        if event is None:
+            return
+        on = event.get("enabled", True)
+        _time, block = self.selected_block()
+        where = block.index(event["id"]) if event["id"] in block else 0
+        menu = QMenu(self)
+        menu.addAction(theme.icon("edit"), "Edit…", self.edit_event)
+        menu.addAction("Enable", lambda: self.enable_event(event["id"], True)).setEnabled(not on)
+        menu.addAction("Disable", lambda: self.enable_event(event["id"], False)).setEnabled(on)
+        menu.addSeparator()
+        move = menu.addMenu("Move (among the events at this time)")
+        move.setEnabled(len(block) > 1)
+        for text, to, can in (("First", "first", where > 0), ("Up", "up", where > 0),
+                              ("Down", "down", where < len(block) - 1), ("Last", "last", where < len(block) - 1)):
+            move.addAction(text, lambda to=to: self.move_event(to)).setEnabled(can)
+        menu.addAction(theme.icon("play"), "Run now", self.run_event)
+        menu.addSeparator()
+        menu.addAction(theme.icon("trash"), "Delete", self.delete_event)
+        menu.exec(self.events_table.viewport().mapToGlobal(pos))
+
+    def enable_event(self, event_id, on):
+        """Turns an event on or off (off: it stays listed, greyed, and doesn't run)."""
+        event = self.event_by_id(event_id)
+        if event is None:
+            return
+        keep = ("name", "time", "days", "more_times", "start_date", "end_date", "files", "hard", "category", "source")
+        body = {k: event[k] for k in keep if event.get(k) is not None}
+        body["enabled"] = on
+        self.api.call("PUT", f"/events/{event_id}", body, self.after)
+
+    def move_event(self, to):
+        """Moves the selected event first, up, down or last among the events at the same time: they play in
+        that order. The whole list's order is sent (the others keep their places)."""
+        event_id = self.selected_event()
+        _time, block = self.selected_block()
+        if event_id not in block or len(block) < 2:
+            return
+        new = [i for i in block if i != event_id]
+        where = block.index(event_id)
+        at = {"first": 0, "up": max(where - 1, 0), "down": min(where + 1, len(new)), "last": len(new)}[to]
+        new.insert(at, event_id)
+        order = [e["id"] for e in self.events]
+        spots = [n for n, i in enumerate(order) if i in block]
+        for spot, i in zip(spots, new):
+            order[spot] = i
+        self.moved_event = (event_id, _time)
+        self.moved_from = (_time, self.events_table.currentRow())
+        self.api.call("POST", "/events/order", {"ids": order}, self.after)
 
     def edit_event(self):
         """Changes the event chosen in the list (its time, days, dates, files...); it keeps its place in RadiQ."""
