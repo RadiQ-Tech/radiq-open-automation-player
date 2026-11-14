@@ -533,6 +533,8 @@ air, or with headphones, before a station uses it.
 - Pause holds the song where it is: its position and countdown stand still, and it goes on from there;
   the next song and its crossfade come as much later (before, only the sound stopped: the song went on
   counting and the next one came in at its old time). `tools/e2e_test.py` checks it.
+- Options › General › **Ask first**: a Yes/No question before Stop, clearing the queue, deleting a timed event
+  (each its own; off by default: the button does it at once).
 - The Played tab on the right is gone: the play log is the Log tab's *Show › Played* (started, title,
   event; the search finds in it too).
 - `tools/queue_test.py` (17 checks, the engine and the window hidden).

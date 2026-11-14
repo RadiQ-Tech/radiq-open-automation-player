@@ -20,7 +20,8 @@ import updates
 
 WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en",
                    "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": "",
-                   "library_columns": [], "browser_folder": "", "engine_with_window": True}
+                   "library_columns": [], "browser_folder": "", "engine_with_window": True,
+                   "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False}
 
 
 def load_window_settings(path):
@@ -225,6 +226,9 @@ class OptionsDialog(QDialog):
         self.show_splash = QCheckBox("Show the splash while the window starts")
         self.ask_close = QCheckBox("Ask before closing the window")
         self.engine_with_window = QCheckBox("Close the engine when I close the window")
+        self.confirm_stop = QCheckBox("Ask before Stop (the station goes silent)")
+        self.confirm_clear_queue = QCheckBox("Ask before clearing the queue")
+        self.confirm_delete_event = QCheckBox("Ask before deleting a timed event")
         self.check_updates = QCheckBox("Check for a new version once a day")
         self.update_address = QLineEdit()
         self.update_address.setPlaceholderText(updates.DEFAULT_ADDRESS)
@@ -239,6 +243,8 @@ class OptionsDialog(QDialog):
                   hint("On: closing the window stops the engine and the music (it starts again with the window). "
                        "Off: the engine plays on without the window. Either way, if the window crashes the music "
                        "plays on.")),
+            group("Ask first", self.confirm_stop, self.confirm_clear_queue, self.confirm_delete_event,
+                  hint("Off (the default): the button does it at once. On: it asks Yes or No first.")),
             group("Updates", self.check_updates, ("Address", self.update_address),
                   hint("A new version is only shown (at the bottom of the window, and in Help › Check for updates…); "
                        "nothing is downloaded or installed by itself. The download opens in the browser.")))
@@ -345,6 +351,8 @@ class OptionsDialog(QDialog):
         self.show_splash.setChecked(bool(settings["show_splash"]))
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
         self.engine_with_window.setChecked(bool(settings["engine_with_window"]))
+        for key in ("confirm_stop", "confirm_clear_queue", "confirm_delete_event"):
+            getattr(self, key).setChecked(bool(settings[key]))
         self.check_updates.setChecked(bool(settings["check_updates"]))
         address = settings["update_address"] or ""
         self.update_address.setText("" if address == updates.DEFAULT_ADDRESS else address)
@@ -427,6 +435,8 @@ class OptionsDialog(QDialog):
         settings = dict(self.window.window_settings)
         settings.update(show_splash=self.show_splash.isChecked(), ask_before_close=self.ask_close.isChecked(),
                         engine_with_window=self.engine_with_window.isChecked(),
+                        confirm_stop=self.confirm_stop.isChecked(), confirm_clear_queue=self.confirm_clear_queue.isChecked(),
+                        confirm_delete_event=self.confirm_delete_event.isChecked(),
                         theme=self.theme_box.currentData(), check_updates=self.check_updates.isChecked(),
                         update_address=self.update_address.text().strip() or updates.DEFAULT_ADDRESS)
         theme_changed = settings["theme"] != self.saved_window["theme"]

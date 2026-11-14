@@ -4210,7 +4210,7 @@ class StudioWindow(QMainWindow):
         self.api.call("POST", "/pause", {}, self.after)
 
     def stop(self):
-        if QMessageBox.question(self, "Stop", "Stop playing? The station goes silent.") == QMessageBox.StandardButton.Yes:
+        if self.confirmed("confirm_stop", "Stop", "Stop playing? The station goes silent."):
             self.api.call("POST", "/stop", {}, self.after)
 
     def next(self):
@@ -4378,12 +4378,18 @@ class StudioWindow(QMainWindow):
             event.setForeground(QColor(studio.EVENT_COLOUR))
             table.setItem(row, 2, event)
 
+    def confirmed(self, setting, title, question):
+        """Yes at once, unless Options › General › Ask first has this one on: then the user's answer."""
+        if not self.window_settings.get(setting):
+            return True
+        return QMessageBox.question(self, title, question) == QMessageBox.StandardButton.Yes
+
     def remove_queued(self):
         for item_id, _ in self.selected_queue():
             self.api.call("DELETE", f"/queue/{item_id}", None, self.after)
 
     def clear_queue(self):
-        if QMessageBox.question(self, "Clear the queue", "Remove everything waiting in the queue?") == QMessageBox.StandardButton.Yes:
+        if self.confirmed("confirm_clear_queue", "Clear the queue", "Remove everything waiting in the queue?"):
             self.api.call("POST", "/queue/clear", {}, self.after)
 
     def selected_event(self):
@@ -4406,7 +4412,7 @@ class StudioWindow(QMainWindow):
 
     def delete_event(self):
         event_id = self.selected_event()
-        if event_id is not None and QMessageBox.question(self, "Delete event", "Delete this timed event?") == QMessageBox.StandardButton.Yes:
+        if event_id is not None and self.confirmed("confirm_delete_event", "Delete event", "Delete this timed event?"):
             self.api.call("DELETE", f"/events/{event_id}", None, self.after)
 
 
