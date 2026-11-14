@@ -2196,6 +2196,14 @@ def grid_rules(cells, default):
     return rules
 
 
+def fit_to_text(box, sample):
+    """Makes a spin box (or date box) wide enough for `sample` in its own font, at any screen scaling: Qt
+    doesn't count the stylesheet's room for the arrows (22 px) and padding, and Windows 11's own style keeps a
+    margin inside the text too, so the numbers were cut off. Polished first: the stylesheet's font, not Qt's."""
+    box.ensurePolished()
+    box.setMinimumWidth(box.fontMetrics().horizontalAdvance(sample) + 8 + 8 + 22 + 2 + 30)
+
+
 class TwoDigits(QSpinBox):
     """A spin box showing 05, not 5 (minutes and seconds); it wraps round (59 then 00)."""
 
@@ -2204,7 +2212,7 @@ class TwoDigits(QSpinBox):
         self.setRange(low, high)
         self.setWrapping(True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumWidth(64)
+        fit_to_text(self, "00")
 
     def textFromValue(self, value):
         return f"{value:02d}"
@@ -2229,6 +2237,8 @@ class EventDialog(QDialog):
         self.second.setToolTip("Second")
         self.half = QComboBox()
         self.half.addItems(["AM", "PM"])
+        self.half.ensurePolished()
+        self.half.setMinimumWidth(self.half.fontMetrics().horizontalAdvance("PM") + 8 + 26 + 2 + 30)
         self.half.setToolTip("AM: midnight to noon (12 AM is midnight)  ·  PM: noon to midnight (12 PM is noon)")
         self.set_time(start.hour, start.minute, 0)
         clock = QHBoxLayout()
@@ -2254,6 +2264,7 @@ class EventDialog(QDialog):
                                (self.until_on, self.until_date, "Its last day: after it the event has expired and doesn't run")):
             edit.setCalendarPopup(True)
             edit.setDisplayFormat("dd MMM yyyy")
+            fit_to_text(edit, "30 Sep 2026")
             edit.setEnabled(False)
             box.setToolTip(tip)
             edit.setToolTip(tip)
