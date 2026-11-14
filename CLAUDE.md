@@ -102,8 +102,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event: 71 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray: 73 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
+- `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
+  offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
+  again, reopened for a theme, closed on purpose it ends; the start-at-logon Run entry: 9 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was), a watchdog stopping when another engine has its
@@ -154,6 +157,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Picking is `Engine::picker` (what the rules remember) + `Engine::pick` (one song), used by `fill`
   and by `make_plan`. Plans (`plans.rs`, `State::plans`, `plans.json`): an hour's items made ahead;
   `fill` takes them (`take_planned`, `Plan::taken`) when the expected start is in that hour.
+- The window's watchdog (`window/window_watchdog.py`, no Qt): `radiq_player_window.py` runs it first (unless
+  `RADIQ_WINDOW_CHILD=1` or `--no-watchdog`); the window is its child, touches `window.alive` every 2 s (hung
+  after 45 s), exits 0 when closed on purpose, `REOPEN` (75) for a new theme; it ends with `os._exit` (Qt's
+  teardown crashed). One window per data folder: a `QLocalServer` (`instance_name`), a second start sends
+  "show". Tray (`close_to_tray`), logon Run entry "RadiQ Player Window" (`set_window_at_logon`).
 - The window's `Api` holds each network reply and its callback in `pending` until it is done (else
   the garbage collector could free the callback first: an access violation in `finished`).
 - Pause: the mixer holds the timeline of what is paused (`Mixer::render` moves started decks'

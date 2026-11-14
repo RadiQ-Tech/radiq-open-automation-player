@@ -622,6 +622,24 @@ def window_checks(media, appdata, engine, results):
                          loaded == 10 and window.window_settings.get("event_alert_seconds") == 15, (loaded, window.window_settings.get("event_alert_seconds"))))
     window.window_settings["event_alert_seconds"] = 10
 
+    # close to the tray (Options › General › Closing): the window hides, the engine plays on; Show brings it back
+    real_tray = w.QSystemTrayIcon.isSystemTrayAvailable
+    w.QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)   # the offscreen screen has no tray
+    window.show()
+    window.save_window_settings({**window.window_settings, "close_to_tray": True})
+    window.close()
+    app.processEvents()
+    hidden = not window.isVisible() and window.tray is not None and window.tray.isVisible()
+    engine_on = call("GET", "/status")[0] == 200
+    window.bring_to_front()
+    app.processEvents()
+    results.append(check("close to the tray: the window hides (the engine plays on), Show brings it back",
+                         hidden and engine_on and window.isVisible(), (hidden, engine_on)))
+    window.save_window_settings({**window.window_settings, "close_to_tray": False})
+    results.append(check("...turned off: no tray icon", not window.tray.isVisible()))
+    w.QSystemTrayIcon.isSystemTrayAvailable = real_tray
+    window.hide()
+
     # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
     asked = []
     real_question = w.QMessageBox.question

@@ -4,7 +4,7 @@ buttons, timed events and the play log.
 It only talks to the engine's local API; the audio never depends on this window, so closing it (or
 a crash) doesn't stop the music.
 
-    python window/radiq_player_window.py [--api http://127.0.0.1:9310] [--no-splash]
+    python window/radiq_player_window.py [--api http://127.0.0.1:9310] [--no-splash] [--no-watchdog]
 
 The engine's address and key are read from its config.json (listen, password) unless given. When the
 engine isn't running, the window starts it under its watchdog (radiq-engine --supervise), detached:
@@ -21,17 +21,22 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import window_watchdog  # noqa: E402
+
+if __name__ == "__main__":
+    window_watchdog.run_if_needed()   # the window runs as the watchdog's child (opened again after a crash or freeze)
+
 from PyQt6.QtCore import QByteArray, QDate, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                              QDateEdit, QFrame, QGridLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QSizePolicy, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
                              QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QStyle, QStyledItemDelegate, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
-                             QVBoxLayout, QWidget)
+                             QSystemTrayIcon, QVBoxLayout, QWidget)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import theme  # noqa: E402
 import help_windows  # noqa: E402
 import options  # noqa: E402
@@ -76,6 +81,70 @@ def engine_exe():
         if candidate.exists():
             return candidate
     return None
+
+
+LOGON_ENTRY = "RadiQ Player Window"   # the window's start-at-logon entry (the engine's is "RadiQ Player Engine")
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def window_command():
+    """How Windows starts this window at logon: the exe (packaged), else pythonw and this script."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    python = Path(sys.executable)
+    quiet = python.with_name("pythonw.exe")
+    return f'"{quiet if quiet.exists() else python}" "{Path(__file__).resolve()}"'
+
+
+def window_at_logon(name=LOGON_ENTRY):
+    """Whether Windows opens the window at logon (its Run entry)."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.QueryValueEx(key, name)
+            return True
+    except OSError:
+        return False
+
+
+def set_window_at_logon(on, name=LOGON_ENTRY):
+    """Adds or removes the Run entry; returns an error text, or None."""
+    if sys.platform != "win32":
+        return "Only on Windows"
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if on:
+                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, window_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, name)
+                except FileNotFoundError:
+                    pass
+        return None
+    except OSError as error:
+        return str(error)
+
+
+def instance_name():
+    """The local socket the window listens on (one window per data folder)."""
+    import hashlib
+    return "radiq-player-window-" + hashlib.md5(str(engine_data_dir()).lower().encode()).hexdigest()[:12]
+
+
+def tell_running_window(name, command="show"):
+    """Sends a command to a window already open; False if there is none."""
+    socket = QLocalSocket()
+    socket.connectToServer(name)
+    if not socket.waitForConnected(500):
+        return False
+    socket.write((command + "\n").encode())
+    socket.flush()
+    socket.waitForBytesWritten(1000)
+    socket.disconnectFromServer()
+    return True
 
 
 def run_quietly(args):
@@ -2568,6 +2637,13 @@ class StudioWindow(QMainWindow):
         self.api = Api(api_base, key)
         self.window_settings = window_settings or options.load_window_settings(window_settings_path())
         self.closing_quietly = False   # reopening for a new theme: don't ask
+        self.really_quit = False       # File › Close the window, the tray's Close: not just to the tray
+        self.exit_code = None          # for the watchdog: REOPEN (a new theme)
+        self.quit_app_on_close = False   # main(): the program ends when the window really closes
+        self.tray = None
+        self.tray_told = False
+        self.alerted = None            # the event the tray last warned about
+        self.instance_server = None
         self.help_windows = {}
         self.engine_process = None
         self.tried_start = False
@@ -2588,6 +2664,94 @@ class StudioWindow(QMainWindow):
         self.refresh_status()
         self.refresh_lists()
         self.load_carts()
+        self.apply_tray()
+        heartbeat = os.environ.get(window_watchdog.HEARTBEAT_ENV)
+        if heartbeat:   # under the watchdog: it reopens the window if this stops (a freeze)
+            self.heartbeat_file = Path(heartbeat)
+            self.heartbeat = QTimer(self)
+            self.heartbeat.timeout.connect(self.beat)
+            self.heartbeat.start(window_watchdog.HEARTBEAT_SECONDS * 1000)
+            self.beat()
+
+    def beat(self):
+        try:
+            self.heartbeat_file.touch()
+        except OSError:
+            pass
+
+    # --- one window; the tray ---
+
+    def listen_for_others(self, name):
+        """Another start of the player brings this window to the front (it may be in the tray)."""
+        QLocalServer.removeServer(name)
+        self.instance_server = QLocalServer(self)
+        self.instance_server.newConnection.connect(self.other_start)
+        self.instance_server.listen(name)
+
+    def other_start(self):
+        while self.instance_server.hasPendingConnections():
+            socket = self.instance_server.nextPendingConnection()
+            socket.readyRead.connect(lambda socket=socket: self.other_command(socket))
+
+    def other_command(self, socket):
+        for line in bytes(socket.readAll()).decode(errors="replace").split():
+            if line == "show":
+                self.bring_to_front()
+            elif os.environ.get("RADIQ_WINDOW_TEST_HOOKS") == "1":   # tools/window_watchdog_test.py
+                if line == "hang":
+                    time.sleep(3600)
+                elif line == "crash":
+                    raise RuntimeError("a crash, for the test")
+                elif line == "quit":
+                    self.quit_window()
+                elif line == "reopen":
+                    self.reopen()
+                elif line == "close":
+                    self.close()
+                elif line == "state":
+                    socket.write(json.dumps({"visible": self.isVisible(), "tray": bool(self.tray and self.tray.isVisible())}).encode())
+                    socket.flush()
+
+    def bring_to_front(self):
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def apply_tray(self):
+        """The tray icon, while closing the window puts it there (Options › General › Closing)."""
+        wanted = bool(self.window_settings.get("close_to_tray")) and QSystemTrayIcon.isSystemTrayAvailable()
+        if wanted and self.tray is None:
+            self.tray = QSystemTrayIcon(theme.app_icon(), self)
+            self.tray.setToolTip("RadiQ Player")
+            menu = QMenu(self)
+            menu.addAction(theme.app_icon(), "Show RadiQ Player", self.bring_to_front)
+            menu.addSeparator()
+            menu.addAction(theme.icon("exit"), "Close the window", self.quit_window)
+            self.tray.setContextMenu(menu)
+            self.tray.activated.connect(self.tray_clicked)
+        if self.tray is not None:
+            self.tray.setVisible(wanted)
+            if not wanted and not self.isVisible():
+                self.bring_to_front()   # turned off while in the tray: back on screen
+
+    def tray_clicked(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.bring_to_front()
+
+    def window_logon(self):
+        return window_at_logon()
+
+    def set_window_logon(self, on):
+        return set_window_at_logon(on)
+
+    def quit_window(self):
+        """Closes the window for good (not to the tray): File › Close the window, the tray's Close."""
+        self.really_quit = True
+        self.close()
+        self.really_quit = False   # still open: the user said No
 
     # --- layout ---
 
@@ -3007,7 +3171,8 @@ class StudioWindow(QMainWindow):
                                    "Stop the engine and start it again (it plays on if it was playing)"))
         menu.addAction(self.action("Shut down the engine…", "power", self.quit_engine, None, "Stop the engine and its watchdog: nothing plays"))
         menu.addSeparator()
-        menu.addAction(self.action("Close the window", "exit", self.close, "Ctrl+Q", "The engine plays on"))
+        menu.addAction(self.action("Close the window", "exit", self.quit_window, "Ctrl+Q",
+                                   "Closes the window (not to the tray); the engine too if so set in Options"))
         menu = bar.addMenu("&Playback")
         menu.addAction(self.action("Play", "play", self.play))
         menu.addAction(self.action("Pause", "pause", self.pause))
@@ -3711,6 +3876,7 @@ class StudioWindow(QMainWindow):
             choice.setChecked(key == settings["theme"])
         if not options.save_window_settings(window_settings_path(), settings):
             self.footer.setText("⚠ The window's settings couldn't be saved")
+        self.apply_tray()
 
     def show_options(self, page=None):
         options.OptionsDialog(self, page).exec()
@@ -3728,7 +3894,12 @@ class StudioWindow(QMainWindow):
             self.reopen()
 
     def reopen(self):
-        # a new window process (the engine is left alone), then this one closes
+        # a new window process (the engine is left alone), then this one closes; under the watchdog it opens it
+        if os.environ.get(window_watchdog.CHILD_ENV) == "1":
+            self.exit_code = window_watchdog.REOPEN
+            self.closing_quietly = True
+            self.close()
+            return
         args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
         args = [a for a in args if a != "--no-splash"] + ["--no-splash"]
         subprocess.Popen([sys.executable] + args, close_fds=True)
@@ -3765,6 +3936,15 @@ class StudioWindow(QMainWindow):
         self.api.call("POST", "/quit", {}, lambda *_: QTimer.singleShot(2500, self.start_engine))
 
     def closeEvent(self, event):
+        # to the tray (if so set), unless closing for good
+        if self.tray is not None and self.tray.isVisible() and not self.really_quit and not self.closing_quietly:
+            event.ignore()
+            self.hide()
+            if not self.tray_told:
+                self.tray_told = True
+                self.tray.showMessage("RadiQ Player", "Still here, by the clock. Click it to open the window; "
+                                      "right-click › Close the window to close it.", theme.app_icon(), 6000)
+            return
         # closed by the user (not a crash, not reopening for a new theme): the engine closes too, if so set
         with_engine = bool(self.window_settings.get("engine_with_window")) and not self.closing_quietly
         if self.window_settings.get("ask_before_close") and not self.closing_quietly:
@@ -3779,7 +3959,11 @@ class StudioWindow(QMainWindow):
             self.close_engine()
         for window in self.help_windows.values():
             window.close()
+        if self.tray is not None:
+            self.tray.hide()
         super().closeEvent(event)
+        if self.quit_app_on_close:
+            QTimer.singleShot(0, QApplication.instance().quit)
 
     def close_engine(self):
         """Asks the engine to quit (its watchdog stops with it), waiting a moment for the answer: the window
@@ -4892,6 +5076,12 @@ class StudioWindow(QMainWindow):
         else:
             flash = ""
         self.event_alert.setVisible(due)
+        # in the tray: a message once per event
+        if due and self.tray is not None and self.tray.isVisible() and not self.isVisible() \
+                and self.alerted != (event.get("id"), event.get("at")):
+            self.alerted = (event.get("id"), event.get("at"))
+            self.tray.showMessage("RadiQ Player", f"{event['name']} starts in {clock_text(seconds)}",
+                                  QSystemTrayIcon.MessageIcon.Warning, 8000)
         for label in (self.next_event, self.event_alert):
             if label.property("alert") != flash:
                 label.setProperty("alert", flash)
@@ -5236,18 +5426,33 @@ def main():
     app.setStyleSheet(theme.stylesheet())
     titles = theme.DarkTitleBars(app)
     app.installEventFilter(titles)
+    name = instance_name()
+    if tell_running_window(name, "show"):   # already open (maybe in the tray): brought to the front
+        sys.exit(0)
+    app.setQuitOnLastWindowClosed(False)   # the window may be in the tray; it ends the program when really closed
     splash = None
     if "--no-splash" not in args and window_settings["show_splash"]:
         splash = Splash(APP_VERSION)
         splash.show()
         splash.say("Connecting to the engine…")
     window = StudioWindow(api, key, window_settings)
+    window.quit_app_on_close = True
+    window.listen_for_others(name)
+    if "--restarted" in args:
+        window.footer.setText("The window was opened again after it closed unexpectedly (a crash or a freeze). "
+                              "The music wasn't affected.")
     if splash:
         window.splash = splash
         QTimer.singleShot(10000, window.splash_done)  # the engine didn't answer: show the window anyway
     else:
         window.show()
-    sys.exit(app.exec())
+    code = app.exec()
+    code = window.exit_code if window.exit_code is not None else code
+    # ended here, not by Python's clean-up: tearing down Qt's objects then crashed (an access violation), which
+    # the watchdog took for a crash; everything is saved by now
+    sys.stdout and sys.stdout.flush()
+    sys.stderr and sys.stderr.flush()
+    os._exit(code)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,14 @@ a crash or a power cut the engine plays on where it was). (To keep the engine pl
 engine when I close the window</i> in <a href="page:options">Settings › Options › General</a>.)</p>
 <p> To have the station play as soon as
 the PC logs in, turn on <i>Start with Windows</i> in <a href="page:options">Settings › Options › General</a>.</p>
+<p>The window has a watchdog too: if the window crashes, or freezes for 45 seconds, it is opened again by
+itself (the music isn't touched; a line at the bottom says so). Closing it yourself ends it. Opening RadiQ
+Player while it is already open brings the open window to the front.</p>
+<p>In <a href="page:options">Settings › Options › General</a>: <i>Open the player window when I log in to
+Windows</i> (off at first) opens the window at logon; <i>Closing the window puts it by the clock</i> (off at
+first) hides the window in the system tray instead of closing it: click the tray icon to open it, or right-click
+it › <i>Close the window</i> (also <i>File › Close the window</i>, Ctrl+Q) to close it for good. While it is
+in the tray, the alert before a timed event shows there too.</p>
 <ol>
 <li>Add your music folders: <i>Library › Music folders…</i> The library is read in the background.</li>
 <li>Put songs in the <a href="page:queue">queue</a>, or let <a href="page:music">music scheduling</a> fill it.</li>
