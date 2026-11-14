@@ -7,7 +7,7 @@ its subfolders, songs dragged out as files, the Log tab showing the window openi
     python tools/queue_test.py [--log]
 """
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import shutil
 import subprocess
@@ -95,6 +95,7 @@ def engine_checks(media, results):
     repeat_checks(media, results)
     mute_checks(media, results)
     date_checks(media, results)
+    block_checks(media, results)
 
 
 def date_checks(media, results):
@@ -115,6 +116,60 @@ def date_checks(media, results):
     for event in (expired, current):
         if "id" in event:
             call("DELETE", f"/events/{event['id']}")
+
+
+def block_checks(media, results):
+    """Events at the same time play one after another in the list's order (hard and soft); an event can
+    run at several times, each on its own days; one turned off doesn't run."""
+    for name in ("b1", "b2", "b3"):
+        tone(media / f"{name}.wav", 1.0, rate=48000)
+    tone(media / "filler.wav", 4.0, rate=48000)
+    at = (datetime.now() + timedelta(seconds=7)).strftime("%H:%M:%S")
+    made = [call("POST", "/events", {"name": f"Hard {n}", "time": at, "files": [str(media / f"b{n}.wav")]})[1]["id"] for n in (1, 2, 3)]
+    others = [e["id"] for e in call("GET", "/events")[1] if e["id"] not in made]
+    code, answer = call("POST", "/events/order", {"ids": [made[2], made[0], made[1]] + others})
+    order = [e["id"] for e in call("GET", "/events")[1]]
+    results.append(check("events reordered: the list keeps the new order", code == 200 and order[:3] == [made[2], made[0], made[1]], answer))
+    before = len(call("GET", "/played?limit=200")[1])
+    time.sleep(7 + 4.5)
+    plays = titles_since(before)
+    results.append(check("three hard events at the same time play one after another in the list's order", plays == ["b3", "b1", "b2"], plays))
+    for i in made:
+        call("DELETE", f"/events/{i}")
+    # soft: queued after the song, in the list's order too
+    call("POST", "/queue", {"files": [str(media / "filler.wav")]})
+    call("POST", "/play")
+    at = (datetime.now() + timedelta(seconds=2)).strftime("%H:%M:%S")
+    made = [call("POST", "/events", {"name": f"Soft {n}", "time": at, "hard": False, "files": [str(media / f"b{n}.wav")]})[1]["id"]
+            for n in (1, 2, 3)]
+    call("POST", "/events/order", {"ids": [made[1], made[2], made[0]]})
+    before = len(call("GET", "/played?limit=200")[1])
+    time.sleep(4.0 + 4.5)
+    plays = titles_since(before)
+    results.append(check("...soft ones too, after the song", plays[-3:] == ["b2", "b3", "b1"], plays))
+    for i in made:
+        call("DELETE", f"/events/{i}")
+    call("POST", "/stop")
+    call("POST", "/queue/clear", {})
+    # several times, each with its days; off: no next start
+    now = datetime.now()
+    weekday = now.isoweekday()
+    later = (now + timedelta(hours=3)).strftime("%H:%M:%S")
+    sooner = (now + timedelta(minutes=30)).strftime("%H:%M:%S")
+    tomorrow = weekday % 7 + 1
+    code, made = call("POST", "/events", {"name": "Twice", "time": later, "days": [tomorrow], "files": [str(media / "b1.wav")],
+                                          "more_times": [{"time": sooner, "days": [weekday]}, {"time": "25:00", "days": []}]})
+    results.append(check("several times: a wrong one is refused", code == 400, made))
+    code, made = call("POST", "/events", {"name": "Twice", "time": later, "days": [tomorrow], "files": [str(media / "b1.wav")],
+                                          "more_times": [{"time": sooner, "days": [weekday]}]})
+    event = next(e for e in call("GET", "/events")[1] if e["id"] == made["id"])
+    results.append(check("...its next start is the soonest of its times on its days", sooner in (event.get("next_at") or "")
+                         and event.get("more_times") == [{"time": sooner, "days": [weekday]}], event.get("next_at")))
+    body = {k: event[k] for k in ("name", "time", "days", "more_times", "files")}
+    call("PUT", f"/events/{made['id']}", dict(body, enabled=False))
+    event = next(e for e in call("GET", "/events")[1] if e["id"] == made["id"])
+    results.append(check("...turned off: kept, with no next start", event.get("enabled") is False and event.get("next_at") is None, event))
+    call("DELETE", f"/events/{made['id']}")
 
 
 def titles_since(count):
@@ -429,6 +484,77 @@ def window_checks(media, appdata, engine, results):
     code, answer = call("PUT", "/events/987654", {"name": "x", "time": "10:00", "files": []})
     results.append(check("...an event that isn't there: 404", code == 404, (code, answer)))
     call("DELETE", f"/events/{made['id']}")
+
+    # several times in the dialog: loaded as a list, the boxes edit the one chosen, Add time adds one
+    dialog = w.EventDialog(window, {"name": "Twice", "time": "07:00:00", "days": [1, 2, 3, 4, 5], "files": ["a.wav"],
+                                    "more_times": [{"time": "09:00:30", "days": [6, 7]}]})
+    first = dialog.times_list.count()
+    dialog.times_list.setCurrentRow(1)
+    shown = (dialog.time_24(), [b.isChecked() for b in dialog.day_boxes])
+    dialog.minute.setValue(15)
+    dialog.add_slot()
+    data = dialog.event_data()
+    dialog.close()
+    results.append(check("Times: the dialog lists each time; choosing one shows it; changed and one added, all saved",
+                         first == 2 and shown == ("09:00:30", [False] * 5 + [True] * 2) and data["time"] == "07:00:00"
+                         and data["more_times"] == [{"time": "09:15:30", "days": [6, 7]}, {"time": "10:15:30", "days": [6, 7]}],
+                         (first, shown, data.get("more_times"))))
+    # a block: three events at the same time listed "1 of 3"...; the menu moves one first; disable greys it
+    ids = [call("POST", "/events", {"name": f"Block {n}", "time": "23:59:00", "files": [str(media / "x.wav")]})[1]["id"] for n in (1, 2, 3)]
+    window.refresh_lists()
+    wait(lambda: sum(1 for r in range(window.events_table.rowCount()) if "of 3" in window.events_table.item(r, 1).text()) == 3, 4.0)
+    rows = [r for r in range(window.events_table.rowCount()) if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) in ids]
+    marks = [window.events_table.item(r, 1).text() for r in rows]
+    results.append(check("...events at the same time show as a block: 1 of 3, 2 of 3, 3 of 3", marks == ["1 of 3", "2 of 3", "3 of 3"], marks))
+    window.events_table.selectRow(rows[2])
+    window.move_event("first")
+    wait(lambda: [e["id"] for e in call("GET", "/events")[1] if e["id"] in ids] == [ids[2], ids[0], ids[1]], 4.0)
+    order = [e["id"] for e in call("GET", "/events")[1] if e["id"] in ids]
+    results.append(check("...Move › First puts it first among them", order == [ids[2], ids[0], ids[1]], order))
+    window.refresh_lists()
+    wait(lambda: [e["id"] for e in window.events if e["id"] in ids] == [ids[2], ids[0], ids[1]], 3.0)
+    window.events_table.selectRow(next(r for r in range(window.events_table.rowCount())
+                                       if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == ids[2]))
+    window.move_event("down")
+    wait(lambda: [e["id"] for e in call("GET", "/events")[1] if e["id"] in ids] == [ids[0], ids[2], ids[1]], 4.0)
+    order = [e["id"] for e in call("GET", "/events")[1] if e["id"] in ids]
+    results.append(check("...Move › Down one place", order == [ids[0], ids[2], ids[1]], order))
+    window.enable_event(ids[1], False)
+    wait(lambda: any(e["id"] == ids[1] and e.get("enabled") is False for e in call("GET", "/events")[1]), 4.0)
+    window.refresh_lists()
+    wait(lambda: any("(off)" in window.events_table.item(r, 3).text() for r in range(window.events_table.rowCount())), 4.0)
+    off = [window.events_table.item(r, 3).text() for r in range(window.events_table.rowCount()) if "(off)" in window.events_table.item(r, 3).text()]
+    event = next(e for e in call("GET", "/events")[1] if e["id"] == ids[1])
+    results.append(check("...Disable: kept, listed \"(off)\", its files and time unchanged", off == ["Block 2  (off)"]
+                         and event["time"] == "23:59:00" and len(event["files"]) == 1, off))
+    window.enable_event(ids[1], True)
+    wait(lambda: any(e["id"] == ids[1] and e.get("enabled") is True for e in call("GET", "/events")[1]), 4.0)
+    results.append(check("...Enable: on again", next(e for e in call("GET", "/events")[1] if e["id"] == ids[1]).get("enabled") is True))
+    # the right-click menu opens (shown and closed at once)
+    real_exec = w.QMenu.exec
+    menus = []
+    w.QMenu.exec = lambda self, *a: menus.append([x.text() for x in self.actions() if x.text()])
+    row = next(r for r in range(window.events_table.rowCount()) if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == ids[0])
+    window.events_menu(window.events_table.visualRect(window.events_table.model().index(row, 0)).center())
+    w.QMenu.exec = real_exec
+    results.append(check("...the right-click menu: Edit, Enable, Disable, Move, Run now, Delete",
+                         menus and all(any(t.startswith(x) for t in menus[0]) for x in ("Edit", "Enable", "Disable", "Move", "Run now", "Delete")),
+                         menus))
+    # a cell's own text colour is drawn (Windows 11's style drew every cell alike: an event turned off wasn't grey)
+    table = w.QTableWidget(1, 1)
+    table.setItemDelegate(w.theme.TextColours(table))
+    cell = w.QTableWidgetItem("XXXXXXXXXXXX")
+    cell.setForeground(w.QColor("#ff0000"))
+    table.setItem(0, 0, cell)
+    table.resize(300, 120)
+    table.show()
+    app.processEvents()
+    image = table.grab().toImage()
+    red = any(image.pixelColor(x, y).red() > 150 and image.pixelColor(x, y).green() < 80 for x in range(0, 200) for y in range(0, 80))
+    table.close()
+    results.append(check("...a cell's own colour (greyed, amber) is drawn (Windows 11's style ignored it)", red))
+    for i in ids:
+        call("DELETE", f"/events/{i}")
 
     # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
     asked = []

@@ -16,6 +16,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `GET /api/events` | | `[event]`, each with `next_at` (`YYYY-MM-DDTHH:MM:SS`, null if it won't run again), `in_seconds` and `plays` (false for a screen event) |
 | `POST /api/events` | event (below) | `{"id": n}` |
 | `PUT /api/events/{id}` | event (as POST) | `{"id": id}`; it keeps its id, and its `source`/`category` when left out; 404 if none |
+| `POST /api/events/order` | `{"ids": [3, 1, 2]}` | puts the events in this order (any left out keep theirs, after them): events due at the same moment play one after another in this order; `{"ids": [...]}` |
 | `DELETE /api/events/{id}` | | `{"deleted": id}` |
 | `POST /api/events/{id}/run` | `{}` | runs it now, as a hard start |
 | `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?, category?}]` |
@@ -92,6 +93,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 
 - `time`: local time, `HH:MM` or `HH:MM:SS`.
 - `days`: 1 = Monday ... 7 = Sunday; empty = every day. `start_date` / `end_date` (optional) limit it.
+- `more_times` (optional): more times it runs, each on its own days: `[{"time": "09:00", "days": [6, 7]}]`; the dates hold
+  for all of them. `enabled: false` keeps it listed but it doesn't run (set with `PUT`).
 - `hard: true` starts exactly on time, fading out what is playing so it is silent at that moment.
   `hard: false` plays after the current song.
 - `category` and `source` are free labels; RadiQ uses `source: "radiq"` for the events it adds.

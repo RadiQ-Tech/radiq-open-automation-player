@@ -8,6 +8,14 @@ fn yes() -> bool {
     true
 }
 
+/// One more time an event runs at, on its own days (empty = every day).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Slot {
+    pub time: String,
+    #[serde(default)]
+    pub days: Vec<u32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Event {
     #[serde(default)]
@@ -18,6 +26,9 @@ pub struct Event {
     /// ISO weekdays it runs on (1 = Monday ... 7 = Sunday); empty = every day.
     #[serde(default)]
     pub days: Vec<u32>,
+    /// More times it runs, each on its own days (e.g. 07:00 Mon-Fri and 09:00 Sat-Sun).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_times: Vec<Slot>,
     /// First and last day it runs ("YYYY-MM-DD"), if limited.
     #[serde(default)]
     pub start_date: Option<String>,
@@ -53,10 +64,13 @@ fn parse_date(text: &Option<String>) -> Option<NaiveDate> {
 }
 
 impl Event {
-    pub fn runs_on(&self, day: NaiveDate) -> bool {
-        if !self.days.is_empty() && !self.days.contains(&day.weekday().number_from_monday()) {
-            return false;
-        }
+    /// Its times, each with its days: the first (`time`, `days`), then `more_times`.
+    pub fn slots(&self) -> Vec<(&str, &[u32])> {
+        std::iter::once((self.time.as_str(), self.days.as_slice())).chain(self.more_times.iter().map(|s| (s.time.as_str(), s.days.as_slice()))).collect()
+    }
+
+    /// Within its first and last day.
+    fn in_dates(&self, day: NaiveDate) -> bool {
         if parse_date(&self.start_date).is_some_and(|start| day < start) {
             return false;
         }
@@ -66,19 +80,30 @@ impl Event {
         true
     }
 
-    /// Its next start at or after `from`, looking a week ahead.
+    /// Its next start at or after `from`, of any of its times, looking a week ahead.
     pub fn next_at_or_after(&self, from: NaiveDateTime) -> Option<NaiveDateTime> {
-        let time = parse_time(&self.time)?;
-        (0..=7).map(|d| from.date() + Duration::days(d)).filter(|day| self.runs_on(*day)).map(|day| day.and_time(time)).find(|at| *at >= from)
+        self.slots()
+            .into_iter()
+            .filter_map(|(time, days)| {
+                let time = parse_time(time)?;
+                (0..=7)
+                    .map(|d| from.date() + Duration::days(d))
+                    .filter(|day| (days.is_empty() || days.contains(&day.weekday().number_from_monday())) && self.in_dates(*day))
+                    .map(|day| day.and_time(time))
+                    .find(|at| *at >= from)
+            })
+            .min()
     }
 
     /// Checks an event before it is saved.
     pub fn validate(&self) -> Result<(), String> {
-        if parse_time(&self.time).is_none() {
-            return Err(format!("time \"{}\" is not HH:MM or HH:MM:SS", self.time));
-        }
-        if self.days.iter().any(|d| !(1..=7).contains(d)) {
-            return Err("days are 1 (Monday) to 7 (Sunday)".into());
+        for (time, days) in self.slots() {
+            if parse_time(time).is_none() {
+                return Err(format!("time \"{time}\" is not HH:MM or HH:MM:SS"));
+            }
+            if days.iter().any(|d| !(1..=7).contains(d)) {
+                return Err("days are 1 (Monday) to 7 (Sunday)".into());
+            }
         }
         for (name, date) in [("start_date", &self.start_date), ("end_date", &self.end_date)] {
             if date.is_some() && parse_date(date).is_none() {
@@ -168,6 +193,7 @@ mod tests {
             name: "Break".into(),
             time: time.into(),
             days,
+            more_times: vec![],
             start_date: None,
             end_date: None,
             files: vec!["a.mp3".into()],
@@ -197,6 +223,22 @@ mod tests {
         e.end_date = Some("2026-11-12".into());
         assert_eq!(e.next_at_or_after(at("2026-11-11 00:00:00")), Some(at("2026-11-12 09:30:00")));
         assert_eq!(e.next_at_or_after(at("2026-11-12 10:00:00")), None);
+    }
+
+    #[test]
+    fn more_times_each_on_their_days() {
+        // 07:00 Mon-Fri and 09:00:30 Sat-Sun; 2026-11-13 is a Friday
+        let mut e = event("07:00", vec![1, 2, 3, 4, 5]);
+        e.more_times.push(Slot { time: "09:00:30".into(), days: vec![6, 7] });
+        e.more_times.push(Slot { time: "18:00".into(), days: vec![] });
+        assert_eq!(e.next_at_or_after(at("2026-11-13 06:00:00")), Some(at("2026-11-13 07:00:00")));
+        assert_eq!(e.next_at_or_after(at("2026-11-13 07:00:01")), Some(at("2026-11-13 18:00:00")));
+        assert_eq!(e.next_at_or_after(at("2026-11-13 18:00:01")), Some(at("2026-11-14 09:00:30")));
+        assert_eq!(e.next_at_or_after(at("2026-11-14 09:00:31")), Some(at("2026-11-14 18:00:00")));
+        e.end_date = Some("2026-11-13".into());
+        assert_eq!(e.next_at_or_after(at("2026-11-13 18:00:01")), None, "the dates hold for every time");
+        e.more_times[0].time = "9 o'clock".into();
+        assert!(e.validate().is_err());
     }
 
     #[test]

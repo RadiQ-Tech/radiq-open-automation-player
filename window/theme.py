@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTreeView, QWidget
 
 # the window's files (PyInstaller puts them under _MEIPASS)
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -441,10 +441,40 @@ class ReductionMeter(QWidget):
             painter.drawRoundedRect(QRectF(width - fill, 0, fill, 5), 2, 2)
 
 
+class TextColours(QStyledItemDelegate):
+    """Draws a cell's own text colour (an item's setForeground): Windows 11's style (Qt 6.7) draws every cell
+    in one colour whatever the cell says, so greyed, amber or event-coloured rows looked like the others. A
+    coloured cell's background, selection and icon are drawn by the style; its text here."""
+
+    def paint(self, painter, option, index):
+        colour = index.data(Qt.ItemDataRole.ForegroundRole)
+        if colour is None:
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        widget = opt.widget
+        style = widget.style() if widget else QApplication.style()
+        text_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, widget)
+        text = opt.text
+        opt.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+        rect = text_rect   # where the style puts a cell's text (the stylesheet's padding included)
+        painter.save()
+        painter.setFont(opt.font)
+        painter.setPen(colour.color() if hasattr(colour, "color") else QColor(colour))
+        painter.drawText(rect, int(opt.displayAlignment), opt.fontMetrics.elidedText(text, opt.textElideMode, rect.width()))
+        painter.restore()
+
+
 class DarkTitleBars(QObject):
-    """Gives every window and dialog a title bar in the theme's colours (Windows 10 2004+ / 11)."""
+    """Gives every window and dialog a title bar in the theme's colours (Windows 10 2004+ / 11), and every
+    table and tree the cells' own text colours (`TextColours`)."""
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Polish and isinstance(obj, (QTableView, QTreeView)) \
+                and type(obj.itemDelegate()) is QStyledItemDelegate:   # Qt's own, not one set by the window
+            obj.setItemDelegate(TextColours(obj))
         if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow() \
                 and obj.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog) and not obj.property("dark_title"):
             obj.setProperty("dark_title", True)

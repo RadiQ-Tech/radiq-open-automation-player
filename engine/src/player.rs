@@ -1803,6 +1803,8 @@ impl Engine {
             .filter_map(|e| e.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS)).map(|at| (e.clone(), at)))
             .filter(|(e, at)| *at <= now + Duration::seconds(PREPARE_SECONDS) && st.fired.get(&e.id) != Some(at))
             .collect();
+        let mut due = due;
+        due.sort_by_key(|(_, at)| *at); // stable: events at the same moment in the list's order
         for (event, at) in due {
             if event.hard {
                 self.fire_hard(st, &event, at);
@@ -1830,8 +1832,9 @@ impl Engine {
             .iter()
             .find(|a| !a.outgoing && a.deck.started_at().is_none() && a.item.event_id.is_some_and(|id| id != event.id) && a.at.abs_diff(start) <= fade)
             .map(|a| a.item.event_id);
-        if let Some(first) = same_time {
-            let after = st.queue.iter().take_while(|q| q.event_id == first).count();
+        if same_time.is_some() {
+            // after every event of this moment already in (the list's order: they fire in it)
+            let after = self.block_queued(st, event.id, at);
             let items: Vec<QueueItem> = files.iter().map(|f| self.item(st, f, Some(event))).collect();
             for (n, item) in items.into_iter().enumerate() {
                 st.queue.insert(after + n, item);
@@ -1877,6 +1880,8 @@ impl Engine {
             .filter_map(|e| e.next_at_or_after(from).map(|t| (e.clone(), t)))
             .filter(|(e, t)| *t <= until && st.fired.get(&e.id) != Some(t))
             .collect();
+        let mut due = due;
+        due.sort_by_key(|(_, t)| *t);
         for (event, t) in due {
             self.fire_soft(st, &event, t);
         }
@@ -1891,14 +1896,25 @@ impl Engine {
             return;
         }
         self.unschedule(st, 0);
+        // after the events of the same moment queued before it (they fire in the list's order)
+        let after = self.block_queued(st, event.id, at);
         let items: Vec<QueueItem> = files.iter().map(|f| self.item(st, f, Some(event))).collect();
-        for item in items.into_iter().rev() {
-            st.queue.push_front(item);
+        for (n, item) in items.into_iter().enumerate() {
+            st.queue.insert(after + n, item);
         }
         st.play = PlayState::Playing;
         self.send(st, Cmd::Pause(false));
         self.log(&format!("event \"{}\" (soft) queued next", event.name));
         self.save_queue(st);
+    }
+
+    /// How many items at the queue's front belong to other events that fired for the same moment `at`:
+    /// an event of that moment goes after them, so a block plays in the list's order.
+    fn block_queued(&self, st: &State, id: u64, at: NaiveDateTime) -> usize {
+        st.queue
+            .iter()
+            .take_while(|q| q.event_id.is_some_and(|other| other != id && st.fired.get(&other) == Some(&at)))
+            .count()
     }
 
     fn save_queue(&self, st: &State) {
@@ -2362,6 +2378,23 @@ impl Engine {
         st.events[old] = event;
         self.save_events(&st);
         Ok(json!({"id": id}))
+    }
+
+    /// Puts the events in this order (ids; any left out keep their order after them). Events set for the
+    /// same moment play in the list's order.
+    pub fn order_events(&self, ids: &[u64]) -> ApiResult {
+        let mut st = self.lock();
+        let mut rest = std::mem::take(&mut st.events);
+        let mut ordered = Vec::with_capacity(rest.len());
+        for id in ids {
+            if let Some(i) = rest.iter().position(|e| e.id == *id) {
+                ordered.push(rest.remove(i));
+            }
+        }
+        ordered.extend(rest);
+        st.events = ordered;
+        self.save_events(&st);
+        Ok(json!({"ids": st.events.iter().map(|e| e.id).collect::<Vec<_>>()}))
     }
 
     pub fn delete_event(&self, id: u64) -> ApiResult {

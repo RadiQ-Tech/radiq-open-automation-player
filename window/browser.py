@@ -47,7 +47,7 @@ class PathTable(QTableWidget):
         return data
 
 
-class RowFill(QStyledItemDelegate):
+class RowFill(theme.TextColours):
     """Paints a cell's background over its whole rectangle (the stylesheet's item padding would leave a gap
     around it), so a coloured row, such as the song on air, is one band."""
 
