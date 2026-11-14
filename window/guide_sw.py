@@ -109,11 +109,13 @@ makundi yote.</p>"""),
 <ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
 <p><i>New event…</i>: kwanza <i>Choose files…</i> (tukio linachukua jina la faili la kwanza; ukipenda
-libadilishe). Kisha nyakati na siku zake, kwenye jedwali: weka saa (saa, dakika na sekunde pamoja na AM au
-PM: 12 AM ni saa sita usiku, 12 PM ni saa sita mchana) na ubofye <i>Add</i>: inakuwa mstari, siku zote
-zimewekewa alama. Bofya kisanduku kuweka au kuondoa alama ya siku hiyo kwa saa hiyo; bofya siku (juu) au
-saa (pembeni) kuweka au kuondoa alama kwenye safu au mstari wake wote. Bofya kisanduku cha mstari na
-<i>Change</i> inaupa saa iliyowekwa juu; <i>Remove</i> inauondoa. Kisha, ukipenda, <b>From</b> (siku yake ya kwanza) na <b>Until</b> (siku yake ya
+libadilishe). Kisha nyakati na siku zake, kwenye jedwali: mstari kwa kila nusu saa ya siku (<b>Every</b>
+inabadilisha kuwa dakika 5, 10, 15, 20 au saa moja, na inakumbukwa kwa wakati ujao) na safu kwa kila siku.
+Mwanzoni hakuna alama: bofya kisanduku kuweka au kuondoa alama ya siku hiyo kwa saa hiyo; bofya saa
+(pembeni) kuweka alama mstari wake wote, au siku (juu) kuweka siku hiyo kwenye saa zilizokwisha wekewa
+alama. Kwa saa iliyo kati ya mistari (mfano 6:05 PM, au hadi sekunde), iweke kwenye <b>Another time</b>
+(12 AM ni saa sita usiku, 12 PM ni saa sita mchana) na ubofye <i>Add</i>: inapata mstari wake wa kuwekea
+alama. Chini ya jedwali, mstari mmoja unafupisha vilivyowekewa alama. Kisha, ukipenda, <b>From</b> (siku yake ya kwanza) na <b>Until</b> (siku yake ya
 mwisho): baada ya siku yake ya mwisho limeisha muda, linabaki kwenye orodha kwa rangi hafifu na "(expired)"
 na halipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
 <p>RadiQ Desktop inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
@@ -121,8 +123,8 @@ inasoma kumbukumbu ya vilivyopigwa (play log) kuthibitisha vimeenda hewani. <i>R
 papo hapo. <i>Edit…</i> (au kubofya mara mbili juu yake) inabadilisha tukio: jina, muda, siku,
 tarehe, faili na jinsi linavyoanza.</p>
 <p><b>Nyakati kadhaa.</b> Tukio linaweza kupigwa zaidi ya wakati mmoja, kila mmoja kwa siku zake (mfano
-habari saa 7:00 AM Jumatatu hadi Ijumaa na 9:00 AM Jumamosi na Jumapili): kwenye dirisha la tukio,
-mstari kwenye jedwali kwa kila wakati. Orodha ya Events inaonyesha mstari kwa kila wakati.</p>
+habari saa 7:00 AM Jumatatu hadi Ijumaa na 9:00 AM Jumamosi na Jumapili):
+ziwekee alama kwenye jedwali. Orodha ya Events inaonyesha mstari kwa kila wakati.</p>
 <p><b>Matukio ya wakati mmoja</b> yanapigwa moja baada ya jingine, kama kundi: safu ya <b>Order</b>
 inaonyesha nafasi ya kila moja ("1 of 3"). Bofya kulia moja › <i>Move</i> › First, Up, Down au Last
 kubadilisha mpangilio.</p>

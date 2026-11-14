@@ -451,8 +451,8 @@ def window_checks(media, appdata, engine, results):
         app.processEvents()
     data = dialog.event_data()
     dialog.close()
-    results.append(check("New event: the dialog opens (no crash) and gives the event", data.get("name") == "Event" and len(data.get("days", [])) == 7,
-                         data))
+    results.append(check("New event: the dialog opens (no crash) with nothing ticked", data.get("name") == "Event" and not data.get("days")
+                         and data.get("time") is None, data))
 
     # Edit…: the dialog shows the event's own values, and saving changes that event (same id), not a new one
     code, made = call("POST", "/events", {"name": "Morning news", "time": "07:30:15", "days": [1, 3], "files": [str(media / "x.wav")],
@@ -461,13 +461,13 @@ def window_checks(media, appdata, engine, results):
     wait(lambda: any(e.get("id") == made.get("id") for e in getattr(window, "events", None) or []), 4.0)
     event = next(e for e in window.events if e["id"] == made["id"])
     dialog = w.EventDialog(window, event)
-    shown = (dialog.windowTitle(), dialog.time_24(), [d in dialog.days_at("07:30:15") for d in (1, 2, 3)], dialog.until_on.isChecked(),
+    shown = (dialog.windowTitle(), dialog.event_data()["time"], [d in dialog.days_at("07:30:15") for d in (1, 2, 3)], dialog.until_on.isChecked(),
              dialog.from_on.isChecked(), dialog.hard.isChecked(), dialog.event_data()["end_date"], len(dialog.files))
     results.append(check("Edit: the dialog shows the event's time, days, dates, start and files",
                          shown == ("Edit timed event", "07:30:15", [True, False, True], True, False, False, "2030-01-31", 1), shown))
     dialog.close()
     real_exec = w.EventDialog.exec
-    w.EventDialog.exec = lambda self: (self.half.setCurrentIndex(1), self.change_slot(), self.name.setText("Evening news"),
+    w.EventDialog.exec = lambda self: (self.set_days("07:30:15", []), self.set_days("19:30:15", [1, 3]), self.name.setText("Evening news"),
                                        w.QDialog.DialogCode.Accepted)[3]
     row = next(r for r in range(window.events_table.rowCount())
                if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == made["id"])
@@ -485,32 +485,37 @@ def window_checks(media, appdata, engine, results):
     results.append(check("...an event that isn't there: 404", code == 404, (code, answer)))
     call("DELETE", f"/events/{made['id']}")
 
-    # the dialog's grid: a row per time (in time order), a column per day; the files come first, then the name
+    # the dialog's grid: every 30 minutes of the day (and the event's own times), a column per day; files, then name
+    window.window_settings["event_grid_minutes"] = 30
     dialog = w.EventDialog(window, {"name": "Twice", "time": "09:00:30", "days": [6, 7], "files": ["a.wav"],
                                     "more_times": [{"time": "07:00:00", "days": [1, 2, 3, 4, 5]}]})
     form = dialog.layout()
     labels = [form.itemAt(r, w.QFormLayout.ItemRole.LabelRole).widget().text() for r in range(form.rowCount())
               if form.itemAt(r, w.QFormLayout.ItemRole.LabelRole) and form.itemAt(r, w.QFormLayout.ItemRole.LabelRole).widget()]
-    rows = [dialog.grid.verticalHeaderItem(r).text() for r in range(dialog.grid.rowCount())]
-    ticks = [[dialog.grid.item(r, c).text() == "✓" for c in range(7)] for r in range(dialog.grid.rowCount())]
-    results.append(check("Grid: Plays first, then Name; a row per time in order, its days ticked",
-                         labels[:4] == ["Plays", "Name", "Time", "Days"] and rows == ["7:00:00 AM", "9:00:30 AM"]
-                         and ticks == [[True] * 5 + [False] * 2, [False] * 5 + [True] * 2], (labels, rows, ticks)))
-    dialog.toggle_cell(1, 0)   # 9:00:30 on Monday too; it becomes the chosen row
-    chosen = dialog.time_24()
-    dialog.minute.setValue(15)
-    dialog.change_slot()        # 9:15:30
-    dialog.hour.setValue(10)
-    dialog.add_slot()           # 10:15:30, every day
-    dialog.toggle_cell(2, 6)    # not on Sunday
-    dialog.toggle_day(6)        # Sunday: not at every time, so ticked at all of them
-    dialog.toggle_slot(0)       # 7:00: not every day, so every day
+    rows = [dialog.row_time(r) for r in range(dialog.grid.rowCount())]
+    ticked = {dialog.row_time(r): [c + 1 for c in range(7) if dialog.grid.item(r, c).data(w.Qt.ItemDataRole.UserRole)]
+              for r in range(dialog.grid.rowCount())}
+    ticked = {t: d for t, d in ticked.items() if d}
+    results.append(check("Grid: Plays first, then Name; 48 half-hours plus the event's own time, its boxes ticked",
+                         labels[:4] == ["Plays", "Name", "Times", "Days"] and len(rows) == 49 and rows[0] == "00:00:00"
+                         and "09:00:30" in rows and ticked == {"07:00:00": [1, 2, 3, 4, 5], "09:00:30": [6, 7]}, (labels, len(rows), ticked)))
+    row = rows.index("12:00:00")
+    dialog.toggle_cell(row, 0)          # noon Monday
+    dialog.toggle_row(rows.index("07:00:00"))   # 7:00: not every day, so every day
+    dialog.toggle_day(2)                # Wednesday: not at every ticked time, so at all of them
+    dialog.every.setCurrentIndex(dialog.STEPS.index(15))   # every 15 minutes: the ticks stay
+    rows15 = dialog.grid.rowCount()
+    dialog.set_time(18, 5, 0)
+    dialog.add_slot()                   # 6:05 PM: a row of its own, nothing ticked
+    added = "18:05:00" in [dialog.row_time(r) for r in range(dialog.grid.rowCount())] and not dialog.days_at("18:05:00")
     data = dialog.event_data()
     dialog.close()
-    results.append(check("...a box, a time and a day clicked; a time changed and one added: all saved",
-                         chosen == "09:00:30" and data["time"] == "07:00:00" and data["days"] == [1, 2, 3, 4, 5, 6, 7]
-                         and data["more_times"] == [{"time": "09:15:30", "days": [1, 6, 7]}, {"time": "10:15:30", "days": [1, 2, 3, 4, 5, 6, 7]}],
-                         (chosen, data["days"], data["more_times"])))
+    results.append(check("...a box, a time and a day clicked; every 15 minutes (kept for next time); a time of one's own added",
+                         data["time"] == "07:00:00" and data["days"] == [1, 2, 3, 4, 5, 6, 7]
+                         and data["more_times"] == [{"time": "09:00:30", "days": [3, 6, 7]}, {"time": "12:00:00", "days": [1, 3]}]
+                         and rows15 == 96 + 1 and added and window.window_settings.get("event_grid_minutes") == 15,
+                         (data["more_times"], rows15, added, window.window_settings.get("event_grid_minutes"))))
+    window.window_settings["event_grid_minutes"] = 30
     # a block: three events at the same time listed "1 of 3"...; the menu moves one first; disable greys it
     ids = [call("POST", "/events", {"name": f"Block {n}", "time": "23:59:00", "files": [str(media / "x.wav")]})[1]["id"] for n in (1, 2, 3)]
     window.refresh_lists()

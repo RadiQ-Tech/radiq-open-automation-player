@@ -21,7 +21,8 @@ import updates
 WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en",
                    "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": "",
                    "library_columns": [], "browser_folder": "", "engine_with_window": True,
-                   "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False}
+                   "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False,
+                   "event_grid_minutes": 30}
 
 
 def load_window_settings(path):
