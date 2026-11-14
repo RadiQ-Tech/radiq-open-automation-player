@@ -92,6 +92,24 @@ BUTTON_ICONS = {
 }
 
 
+def time_12(text):
+    """ "16:35:00" -> "4:35:00 PM" (and "16:35" -> "4:35 PM")."""
+    try:
+        parts = [int(x) for x in text.split(":")]
+    except ValueError:
+        return text
+    hour, rest = parts[0], parts[1:]
+    return f"{hour % 12 or 12}:" + ":".join(f"{x:02d}" for x in rest) + (" PM" if hour >= 12 else " AM")
+
+
+def date_text(text):
+    """ "2026-12-31" -> "31 Dec 2026"."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
+    except (TypeError, ValueError):
+        return text or ""
+
+
 def make_button(text, slot=None, name=None):
     """A button with the icon its text calls for (BUTTON_ICONS); "↑"/"↓" become icon-only."""
     icon_name = BUTTON_ICONS.get(text)
@@ -2178,16 +2196,72 @@ def grid_rules(cells, default):
     return rules
 
 
+class TwoDigits(QSpinBox):
+    """A spin box showing 05, not 5 (minutes and seconds); it wraps round (59 then 00)."""
+
+    def __init__(self, low, high):
+        super().__init__()
+        self.setRange(low, high)
+        self.setWrapping(True)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumWidth(64)
+
+    def textFromValue(self, value):
+        return f"{value:02d}"
+
+
 class EventDialog(QDialog):
+    """A new timed event: its name, time (hour, minute, second, AM/PM), days, an optional first and last
+    date (it doesn't run outside them: an expired event stays listed but never plays), and its files."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("New timed event")
         self.files = []
         form = QFormLayout(self)
         self.name = QLineEdit()
-        self.time = QTimeEdit()
-        self.time.setDisplayFormat("HH:mm:ss")
-        self.time.setTime(datetime.now().replace(second=0, microsecond=0).time())
+        start = (datetime.now() + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        self.hour = TwoDigits(1, 12)
+        self.hour.setToolTip("Hour (1-12)")
+        self.minute = TwoDigits(0, 59)
+        self.minute.setToolTip("Minute")
+        self.second = TwoDigits(0, 59)
+        self.second.setToolTip("Second")
+        self.half = QComboBox()
+        self.half.addItems(["AM", "PM"])
+        self.half.setToolTip("AM: midnight to noon (12 AM is midnight)  ·  PM: noon to midnight (12 PM is noon)")
+        self.set_time(start.hour, start.minute, 0)
+        clock = QHBoxLayout()
+        clock.setSpacing(4)
+        for i, part in enumerate((self.hour, self.minute, self.second)):
+            if i:
+                colon = QLabel(":")
+                colon.setObjectName("muted")
+                clock.addWidget(colon)
+            clock.addWidget(part)
+        clock.addSpacing(6)
+        clock.addWidget(self.half)
+        clock.addStretch()
+        # optional dates: from (it starts that day) and until (its last day); unticked = no limit
+        today = QDate.currentDate()
+        self.from_on = QCheckBox("From")
+        self.from_date = QDateEdit(today)
+        self.until_on = QCheckBox("Until")
+        self.until_date = QDateEdit(today.addMonths(1))
+        dates = QHBoxLayout()
+        dates.setSpacing(6)
+        for box, edit, tip in ((self.from_on, self.from_date, "The first day it runs (before it, it doesn't)"),
+                               (self.until_on, self.until_date, "Its last day: after it the event has expired and doesn't run")):
+            edit.setCalendarPopup(True)
+            edit.setDisplayFormat("dd MMM yyyy")
+            edit.setEnabled(False)
+            box.setToolTip(tip)
+            edit.setToolTip(tip)
+            box.toggled.connect(edit.setEnabled)
+            dates.addWidget(box)
+            dates.addWidget(edit)
+            dates.addSpacing(8)
+        dates.addStretch()
         self.day_boxes = [QCheckBox(day) for day in DAYS]
         days = QHBoxLayout()
         for box in self.day_boxes:
@@ -2200,15 +2274,34 @@ class EventDialog(QDialog):
         pick = QPushButton("Choose files…")
         pick.clicked.connect(self.pick)
         form.addRow("Name", self.name)
-        form.addRow("Time", self.time)
+        form.addRow("Time", clock)
         form.addRow("Days", days)
+        form.addRow("Dates", dates)
         form.addRow("", self.hard)
         form.addRow("Plays", pick)
         form.addRow("", self.files_label)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+
+    def set_time(self, hour, minute, second):
+        """Shows a 24-hour time as 12-hour with AM/PM."""
+        self.half.setCurrentIndex(1 if hour >= 12 else 0)
+        self.hour.setValue(hour % 12 or 12)
+        self.minute.setValue(minute)
+        self.second.setValue(second)
+
+    def time_24(self):
+        """The time chosen, "HH:MM:SS" (24-hour): 12 AM is 00, 12 PM is 12."""
+        hour = self.hour.value() % 12 + (12 if self.half.currentIndex() == 1 else 0)
+        return f"{hour:02d}:{self.minute.value():02d}:{self.second.value():02d}"
+
+    def save(self):
+        if self.from_on.isChecked() and self.until_on.isChecked() and self.until_date.date() < self.from_date.date():
+            QMessageBox.warning(self, "New timed event", "The Until date is before the From date.")
+            return
+        self.accept()
 
     def pick(self):
         files, _ = QFileDialog.getOpenFileNames(self, "Files to play", "", AUDIO_FILTER)
@@ -2223,8 +2316,10 @@ class EventDialog(QDialog):
         replacing it crashed the window as soon as the dialog was shown.)"""
         return {
             "name": self.name.text().strip() or "Event",
-            "time": self.time.time().toString("HH:mm:ss"),
+            "time": self.time_24(),
             "days": [i + 1 for i, box in enumerate(self.day_boxes) if box.isChecked()],
+            "start_date": self.from_date.date().toString("yyyy-MM-dd") if self.from_on.isChecked() else None,
+            "end_date": self.until_date.date().toString("yyyy-MM-dd") if self.until_on.isChecked() else None,
             "files": self.files,
             "hard": self.hard.isChecked(),
         }
@@ -4485,14 +4580,28 @@ class StudioWindow(QMainWindow):
         self.events = events
         table = self.events_table
         table.setRowCount(len(events))
+        today = datetime.now().strftime("%Y-%m-%d")
         for row, event in enumerate(sorted(events, key=lambda e: e["time"])):
             days = event.get("days") or []
-            cells = [event["time"], "Every day" if not days or len(days) == 7 else " ".join(DAYS[d - 1] for d in days),
-                     event["name"], "Exactly" if event.get("hard", True) else "After the song",
+            when = "Every day" if not days or len(days) == 7 else " ".join(DAYS[d - 1] for d in days)
+            start, end = event.get("start_date"), event.get("end_date")
+            expired = bool(end) and end < today
+            if start and end:
+                when += f" · {date_text(start)} to {date_text(end)}"
+            elif start:
+                when += f" · from {date_text(start)}"
+            elif end:
+                when += f" · until {date_text(end)}"
+            cells = [time_12(event["time"]), when, event["name"] + ("  (expired)" if expired else ""),
+                     "Exactly" if event.get("hard", True) else "After the song",
                      ", ".join(Path(f).name for f in event.get("files", []))]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, event["id"])
+                item.setToolTip(text)
+                if expired:
+                    item.setForeground(QColor(theme.TEXT_FAINT))
+                    item.setToolTip(f"Expired: its last day was {date_text(end)}; it doesn't run any more")
                 table.setItem(row, column, item)
 
     def show_played(self, played, error):

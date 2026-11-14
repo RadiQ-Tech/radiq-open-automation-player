@@ -120,6 +120,9 @@ them all, in every group.</p>"""),
 <p>A timed event plays a file or a playlist at a set time, on chosen weekdays and dates.</p>
 <ul><li><b>Hard</b>: exactly on time; what is playing fades out.</li>
 <li><b>Soft</b>: after the current song ends.</li></ul>
+<p><i>New event…</i> sets its time as hour, minute and second with AM or PM (12 AM is midnight, 12 PM
+is noon), and, if you want, <b>From</b> (its first day) and <b>Until</b> (its last day): after its last day it
+has expired, stays in the list greyed with "(expired)" and doesn't run. The list shows times with AM/PM.</p>
 <p>RadiQ Desktop adds each ad break and pre-recorded program as an event, and reads the play log to confirm
 they aired. <i>Run now</i> plays an event at once.</p>"""),
     ("mic", "Mic and voice tracks", """
