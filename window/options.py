@@ -19,7 +19,8 @@ import theme
 import updates
 
 WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": False, "guide_language": "en",
-                   "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": ""}
+                   "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": "",
+                   "library_columns": []}
 
 
 def load_window_settings(path):
