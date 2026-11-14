@@ -367,6 +367,16 @@ def window_checks(media, appdata, engine, results):
     wait(lambda: call("GET", "/status")[1].get("carts_playing") == [], 4.0)
     window.cart_group_box.setCurrentIndex(0)
 
+    # New event: the dialog opens and takes events (it crashed the window when it replaced Qt's event())
+    dialog = w.EventDialog(window)
+    dialog.show()
+    for _ in range(20):
+        app.processEvents()
+    data = dialog.event_data()
+    dialog.close()
+    results.append(check("New event: the dialog opens (no crash) and gives the event", data.get("name") == "Event" and len(data.get("days", [])) == 7,
+                         data))
+
     # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
     asked = []
     real_question = w.QMessageBox.question

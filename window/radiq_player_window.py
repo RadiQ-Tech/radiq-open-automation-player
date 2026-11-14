@@ -2218,7 +2218,9 @@ class EventDialog(QDialog):
             if not self.name.text():
                 self.name.setText(Path(self.files[0]).stem)
 
-    def event(self):
+    def event_data(self):
+        """The event as the API takes it. (Not `event`: that is Qt's handler for every event the dialog gets;
+        replacing it crashed the window as soon as the dialog was shown.)"""
         return {
             "name": self.name.text().strip() or "Event",
             "time": self.time.time().toString("HH:mm:ss"),
@@ -4709,7 +4711,7 @@ class StudioWindow(QMainWindow):
     def new_event(self):
         dialog = EventDialog(self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            event = dialog.event()
+            event = dialog.event_data()
             if not event["files"]:
                 QMessageBox.warning(self, "New timed event", "Choose at least one file to play.")
                 return
