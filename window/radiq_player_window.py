@@ -3251,11 +3251,12 @@ class StudioWindow(QMainWindow):
         levels.addStretch()
         layout.addLayout(levels)
         grid = QGridLayout()
-        grid.setSpacing(8)
+        grid.setSpacing(6)
+        grid.setContentsMargins(0, 0, 0, 0)
         self.cart_buttons = {}
         for n in range(1, 25):
             button = QPushButton()
-            button.setMinimumHeight(58)
+            button.setMinimumHeight(46)   # two lines; taller when there is room
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)   # 4 equal columns, long names or not
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(lambda _, n=n: self.cart_menu(n))
@@ -3264,9 +3265,19 @@ class StudioWindow(QMainWindow):
             self.cart_buttons[n] = button
         for column in range(4):
             grid.setColumnStretch(column, 1)
-        layout.addLayout(grid, 1)
+        # in a scroll area: a short window scrolls the buttons instead of squeezing them over each other
+        wall = QWidget()
+        wall.setObjectName("cart_wall")
+        wall.setLayout(grid)
+        scroll = QScrollArea()
+        scroll.setObjectName("cart_scroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(wall)
+        layout.addWidget(scroll, 1)
         # under the buttons, where it doesn't squeeze the volume boxes
-        hint = QLabel("Click to play, again to stop · right-click to set a button · F1-F12: buttons 1-12")
+        hint = QLabel("Click: play / stop · right-click: set a button · F1-F12: buttons 1-12")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         hint.setToolTip("Right-click a button to set its file, name, colour, volume, music dip or loop, or move it to another group")
@@ -3973,11 +3984,11 @@ class StudioWindow(QMainWindow):
                 button.setText(str(n))
                 button.setToolTip("Empty: click or right-click to choose a file")
                 button.setStyleSheet(f"color: {theme.TEXT_FAINT}; border: 1px solid {theme.LINE}; background: {theme.CART_EMPTY}; "
-                                     "border-radius: 10px;")
+                                     "border-radius: 10px; padding: 4px 6px;")
                 continue
             name = cart.get("name") or Path(cart["file"]).stem
             # line 1: the name, shortened to fit; line 2: its key and what is set on it (or the time left)
-            room = max(40, button.width() - 36)   # inside its padding and border
+            room = max(40, button.width() - 18)   # inside its padding (6 px a side) and border
             line1 = button.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, room)
             marks = [f"F{n}"] if n <= 12 else []
             if cart.get("loop"):
@@ -3990,11 +4001,11 @@ class StudioWindow(QMainWindow):
             ink = "#FFFFFF" if QColor(color).lightness() < 140 else "#0E1320"  # readable on the button's colour
             if cart.get("playing"):
                 text = f"{line1}\n▶ {clock_text(cart.get('remaining') or 0)}" + ("  ↻" if cart.get("loop") else "")
-                style = f"background: {color}; color: {ink}; border: 2px solid {theme.GREEN}; border-radius: 10px; font-weight: bold;"
+                style = f"background: {color}; color: {ink}; border: 2px solid {theme.GREEN}; border-radius: 10px; padding: 4px 6px; font-weight: bold;"
             else:
                 line2 = button.fontMetrics().elidedText(" ".join(marks), Qt.TextElideMode.ElideRight, room)
                 text = line1 + ("\n" + line2 if marks else "")
-                style = f"background: {color}; color: {ink}; border: 1px solid {theme.SCROLL}; border-radius: 10px; font-weight: 600;"
+                style = f"background: {color}; color: {ink}; border: 1px solid {theme.SCROLL}; border-radius: 10px; padding: 4px 6px; font-weight: 600;"
             button.setText(text)
             tip = [cart["file"]]
             if cart.get("loop"):
