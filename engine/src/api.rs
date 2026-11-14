@@ -124,6 +124,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "log"]) => engine.log_from_window(&parse::<Value>(body)?),
         (Method::Get, ["api", "events"]) => Ok(engine.events()),
         (Method::Post, ["api", "events"]) => engine.add_event(parse::<Event>(body)?),
+        (Method::Put, ["api", "events", id]) => engine.update_event(id_of(id)?, parse::<Event>(body)?),
         (Method::Delete, ["api", "events", id]) => engine.delete_event(id_of(id)?),
         (Method::Post, ["api", "events", id, "run"]) => engine.run_event(id_of(id)?),
         (Method::Get, ["api", "played"]) => {

@@ -15,6 +15,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/queue/clear` | `{}` | |
 | `GET /api/events` | | `[event]`, each with `next_at` (`YYYY-MM-DDTHH:MM:SS`, null if it won't run again), `in_seconds` and `plays` (false for a screen event) |
 | `POST /api/events` | event (below) | `{"id": n}` |
+| `PUT /api/events/{id}` | event (as POST) | `{"id": id}`; it keeps its id, and its `source`/`category` when left out; 404 if none |
 | `DELETE /api/events/{id}` | | `{"deleted": id}` |
 | `POST /api/events/{id}/run` | `{}` | runs it now, as a hard start |
 | `GET /api/played?limit=50` | | newest first: `[{file, title, start_time, event_id?, event_name?, category?}]` |
