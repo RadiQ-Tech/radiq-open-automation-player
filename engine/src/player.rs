@@ -254,6 +254,12 @@ struct State {
     saved_play: Option<PlayState>,
     /// `Clock::paused_frames` when last seen: what was paused since moves the items waiting to start.
     paused_seen: u64,
+    /// Repeat track: the copy of the song on air put first in the queue (its id; kept after it
+    /// starts, harmless then), and the deck it was put there for (once per deck).
+    repeat_copy: Option<u64>,
+    repeated_deck: Option<u64>,
+    /// This PC's output muted (the volume kept; the stream goes on). Not kept after a restart.
+    muted: bool,
     /// Music scheduling: the hour being filled and the next slot of its clock.
     music_hour: Option<NaiveDateTime>,
     music_slot: usize,
@@ -448,6 +454,9 @@ impl Engine {
                 notes,
                 saved_play: None,
                 paused_seen: 0,
+                repeat_copy: None,
+                repeated_deck: None,
+                muted: false,
                 music_hour: None,
                 music_slot: 0,
                 carts_playing: Vec::new(),
@@ -890,6 +899,9 @@ impl Engine {
             self.start_next(st, now + lead, 0);
             return;
         };
+        if !st.active[i].followed {
+            self.repeat_track(st, i);
+        }
         if st.active[i].followed || st.queue.is_empty() {
             return;
         }
@@ -1619,7 +1631,12 @@ impl Engine {
     /// Opens the first playable item of the queue to start at `at`. False when the queue ran out.
     fn start_next(&self, st: &mut State, at: u64, fade_in: u32) -> bool {
         while let Some(item) = st.queue.pop_front() {
+            let copy = (self.repeat_mode() == "playlist" && Self::repeatable(&item)).then(|| item.clone());
             if self.start_item(st, item, at, fade_in) {
+                if let Some(copy) = copy {
+                    let id = Self::new_id(st);
+                    st.queue.push_back(QueueItem { id, auto: false, ..copy });
+                }
                 self.save_queue(st);
                 return true;
             }
@@ -1845,6 +1862,8 @@ impl Engine {
             "next_event": next_event,
             "crossfade_seconds": config.crossfade_seconds,
             "volume": config.volume,
+            "muted": st.muted,
+            "repeat": config.repeat,
             "output_delay_ms": config.output_delay_ms,
             "level_db": self.clock.level_db(),
             "silence": self.silence_state(&st),
@@ -1925,6 +1944,7 @@ impl Engine {
     fn next_in(&self, st: &mut State) -> bool {
         let mut st = st;
         self.unschedule(&mut st, 0);
+        self.drop_repeat_copy(st);
         let now = self.clock.now_frame();
         let fade = self.clock.frames(QUICK_FADE_SECONDS);
         let ids: Vec<u64> = st.active.iter().filter(|a| !a.outgoing).map(|a| a.deck.id).collect();
@@ -3218,8 +3238,79 @@ impl Engine {
             config.save(&self.data_dir);
         }
         let mut st = self.lock();
-        self.send(&mut st, Cmd::Master(volume as f32 / 100.0));
-        Ok(json!({"volume": volume}))
+        if !st.muted {
+            self.send(&mut st, Cmd::Master(volume as f32 / 100.0));
+        }
+        Ok(json!({"volume": volume, "muted": st.muted}))
+    }
+
+    /// Mutes this PC's output, or turns it back to the volume (the stream and the meters go on).
+    pub fn set_muted(&self, muted: bool) -> ApiResult {
+        let volume = self.config.lock().unwrap().volume;
+        let mut st = self.lock();
+        if st.muted != muted {
+            st.muted = muted;
+            self.log(if muted { "output muted" } else { "output unmuted" });
+        }
+        self.send(&mut st, Cmd::Master(if muted { 0.0 } else { volume as f32 / 100.0 }));
+        Ok(json!({"muted": muted, "volume": volume}))
+    }
+
+    fn repeat_mode(&self) -> String {
+        self.config.lock().map(|c| c.repeat.clone()).unwrap_or_default()
+    }
+
+    /// Songs and the like repeat; RadiQ's events (ads, programs) and voice tracks don't.
+    fn repeatable(item: &QueueItem) -> bool {
+        item.event_id.is_none() && item.voice.is_none()
+    }
+
+    /// Repeat track: the song on air (active `i`) is put first in the queue again, once per deck.
+    fn repeat_track(&self, st: &mut State, i: usize) {
+        let deck = st.active[i].deck.id;
+        // only once it is on air (one scheduled after it isn't repeated before it starts)
+        if self.repeat_mode() != "track" || st.repeated_deck == Some(deck) || !Self::repeatable(&st.active[i].item)
+            || st.active[i].deck.started_at().is_none() {
+            return;
+        }
+        st.repeated_deck = Some(deck);
+        let id = Self::new_id(st);
+        let copy = QueueItem { id, auto: false, ..st.active[i].item.clone() };
+        st.queue.push_front(copy);
+        st.repeat_copy = Some(id);
+        self.save_queue(st);
+    }
+
+    /// Takes the repeat-track copy out of the queue (Next by hand, repeat changed); scheduled to
+    /// start but not started yet, it is taken back first.
+    fn drop_repeat_copy(&self, st: &mut State) {
+        if let Some(id) = st.repeat_copy.take() {
+            if st.active.iter().any(|a| a.item.id == id && !a.outgoing && a.deck.started_at().is_none()) {
+                self.unschedule(st, 0);
+            }
+            st.queue.retain(|q| q.id != id);
+            self.save_queue(st);
+        }
+    }
+
+    /// Repeat: "off", "track" or "playlist".
+    pub fn set_repeat(&self, mode: &str) -> ApiResult {
+        if !["off", "track", "playlist"].contains(&mode) {
+            return Err(bad("repeat is off, track or playlist"));
+        }
+        {
+            let mut config = self.config.lock().unwrap();
+            config.repeat = mode.to_string();
+            config.save(&self.data_dir);
+        }
+        let mut st = self.lock();
+        if mode != "track" {
+            // the song on air's copy goes (waiting, or scheduled and not started yet)
+            self.drop_repeat_copy(&mut st);
+            st.repeated_deck = None;
+        }
+        self.log(&format!("repeat: {mode}"));
+        Ok(json!({"repeat": mode}))
     }
 
     pub fn set_crossfade(&self, seconds: f64) -> ApiResult {

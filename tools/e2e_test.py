@@ -7,6 +7,7 @@ Uses a temporary data folder and port 9399. Without --device nothing is played a
 with it the tones play on that sound card (part of its name, e.g. "Speaker"), at --volume (default 30).
 """
 import json
+import os
 import math
 import shutil
 import struct
@@ -21,7 +22,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else ROOT / "engine" / "target" / "release" / ("radiq-engine.exe" if sys.platform == "win32" else "radiq-engine")
+# RADIQ_ENGINE_EXE: test another build (e.g. while the window here runs target/release)
+EXE = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else Path(os.environ["RADIQ_ENGINE_EXE"]) if os.environ.get("RADIQ_ENGINE_EXE") else ROOT / "engine" / "target" / "release" / ("radiq-engine.exe" if sys.platform == "win32" else "radiq-engine")
 PORT = 9399
 
 

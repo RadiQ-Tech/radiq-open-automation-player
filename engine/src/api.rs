@@ -128,6 +128,11 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
             Ok(engine.played(limit))
         }
         (Method::Post, ["api", "volume"]) => engine.set_volume(parse::<Number>(body)?.value.round().max(0.0) as u32),
+        (Method::Post, ["api", "mute"]) => engine.set_muted(parse::<Toggle>(body)?.value),
+        (Method::Post, ["api", "repeat"]) => {
+            let body = parse::<Value>(body)?;
+            engine.set_repeat(body.get("value").and_then(|v| v.as_str()).unwrap_or(""))
+        }
         (Method::Post, ["api", "crossfade"]) => engine.set_crossfade(parse::<Number>(body)?.value),
         (Method::Get, ["api", "settings"]) => Ok(engine.settings()),
         (Method::Post, ["api", "settings"]) => engine.set_settings(&parse::<Value>(body)?),

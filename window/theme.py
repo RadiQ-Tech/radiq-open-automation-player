@@ -97,6 +97,9 @@ _ICONS = {
     "power": '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
     "volume": '<path d="M11 5 6 9H2v6h4l5 4z" fill="{c}"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+    "volume-off": '<path d="M11 5 6 9H2v6h4l5 4z" fill="{c}"/><path d="m22 9-6 6M16 9l6 6"/>',
+    "repeat": '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+    "repeat-one": '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/>',
     "crossfade": '<path d="M2 17c6 0 8-10 14-10h6M2 7c6 0 8 10 14 10h6"/><path d="m19 4 3 3-3 3M19 14l3 3-3 3"/>',
     "edit": '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
     "up": '<path d="m18 15-6-6-6 6"/>',
@@ -251,6 +254,13 @@ QPushButton#primary:hover, QPushButton#play:hover, QDialog QPushButton:default:h
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CYAN}, stop:1 #8F74FF); }}
 QPushButton#transport {{ padding: 8px 16px; font-weight: 600; }}
 QPushButton#play {{ padding: 8px 20px; }}
+QPushButton#play[lit="false"] {{ background: {BUTTON}; border: 1px solid {BORDER}; color: {TEXT}; font-weight: 600; }}
+QPushButton#play[lit="false"]:hover {{ background: {HOVER}; border-color: {BORDER_STRONG}; }}
+QPushButton#transport[lit="true"] {{ background: {WARN_BG}; border-color: {AMBER}; color: {WARN_TEXT}; }}
+QPushButton#repeat {{ padding: 8px 10px; }}
+QPushButton#repeat:checked {{ background: {SELECTION}; border-color: {BLUE}; }}
+QPushButton#mute {{ background: transparent; border-color: transparent; padding: 2px; }}
+QPushButton#mute:hover {{ background: {HOVER}; }}
 QPushButton#stop {{ color: {STOP_TEXT}; }}
 QPushButton#stop:hover {{ border-color: {STOP_HOVER_BORDER}; background: {STOP_HOVER_BG}; }}
 QPushButton#mic {{ padding: 8px 16px; font-weight: 600; }}

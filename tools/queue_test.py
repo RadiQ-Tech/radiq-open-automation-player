@@ -91,6 +91,81 @@ def engine_checks(media, results):
     results.append(check("a window line without a message is refused", code == 400, answer.get("error")))
     call("POST", "/stop")
     call("POST", "/queue/clear", {})
+    repeat_checks(media, results)
+    mute_checks(media, results)
+
+
+def titles_since(count):
+    """What started after the first `count` plays, oldest first."""
+    played = call("GET", "/played?limit=200")[1]
+    return [p["title"] for p in reversed(played)][count:]
+
+
+def repeat_checks(media, results):
+    for name in ("r1", "r2"):
+        tone(media / f"{name}.wav", 1.5, rate=48000)
+    code, answer = call("POST", "/repeat", {"value": "sometimes"})
+    results.append(check("repeat: a wrong mode is refused", code == 400, answer.get("error")))
+    # repeat track: the song on air again and again; Next goes on to the next song
+    call("POST", "/repeat", {"value": "track"})
+    before = len(call("GET", "/played?limit=200")[1])
+    call("POST", "/queue", {"files": [str(media / "r1.wav"), str(media / "r2.wav")]})
+    call("POST", "/play")
+    time.sleep(4.0)
+    status = call("GET", "/status")[1]
+    plays = titles_since(before)
+    results.append(check("repeat track: the song plays again and again (r2 waits)", status.get("repeat") == "track"
+                         and len(plays) >= 3 and set(plays) == {"r1"} and "r2.wav" in names(call("GET", "/queue")[1]), plays))
+    call("POST", "/next")
+    time.sleep(0.6)
+    status = call("GET", "/status")[1]
+    results.append(check("...Next goes on to the next song", (status.get("now_playing") or {}).get("title") == "r2"
+                         and "r1.wav" not in names(call("GET", "/queue")[1]), (status.get("now_playing") or {}).get("title")))
+    call("POST", "/repeat", {"value": "off"})
+    time.sleep(2.0)
+    status = call("GET", "/status")[1]
+    plays = titles_since(before)
+    results.append(check("...turned off: it isn't played again", plays[-1] == "r2" and plays.count("r2") == 1
+                         and not status.get("now_playing") and not call("GET", "/queue")[1], plays[-3:]))
+    call("POST", "/stop")
+    call("POST", "/queue/clear", {})
+    # repeat playlist: each item played goes back to the end of the queue
+    call("POST", "/repeat", {"value": "playlist"})
+    before = len(call("GET", "/played?limit=200")[1])
+    call("POST", "/queue", {"files": [str(media / "r1.wav"), str(media / "r2.wav")]})
+    call("POST", "/play")
+    time.sleep(6.6)
+    plays = titles_since(before)
+    results.append(check("repeat playlist: r1, r2, r1, r2... (each goes back to the end)", plays[:4] == ["r1", "r2", "r1", "r2"], plays))
+    call("POST", "/repeat", {"value": "off"})
+    call("POST", "/stop")
+    call("POST", "/queue/clear", {})
+    results.append(check("...the mode is kept in the settings", call("GET", "/status")[1].get("repeat") == "off"))
+
+
+def mute_checks(media, results):
+    call("POST", "/volume", {"value": 80})
+    call("POST", "/queue", {"files": [str(media / "x.wav")]})
+    call("POST", "/play")
+    time.sleep(0.8)
+    loud = max(call("GET", "/status")[1].get("level_db") or [-100])
+    call("POST", "/mute", {"value": True})
+    time.sleep(3.5)   # the meter falls 20 dB a second
+    status = call("GET", "/status")[1]
+    quiet = max(status.get("level_db") or [0])
+    results.append(check("mute: this PC's output silent, the volume kept", status.get("muted") is True and status.get("volume") == 80
+                         and loud > -40 and quiet <= -60 and status.get("state") == "playing", f"{loud} dB -> {quiet} dB"))
+    call("POST", "/volume", {"value": 70})
+    time.sleep(1.0)
+    still = max(call("GET", "/status")[1].get("level_db") or [0])
+    call("POST", "/mute", {"value": False})
+    time.sleep(0.6)
+    status = call("GET", "/status")[1]
+    back = max(status.get("level_db") or [-100])
+    results.append(check("...a volume change while muted stays muted; unmuted, it plays at the volume", still <= -60 and back > -40
+                         and status.get("muted") is False and status.get("volume") == 70, f"{still} dB, then {back} dB"))
+    call("POST", "/stop")
+    call("POST", "/queue/clear", {})
 
 
 def window_checks(media, appdata, engine, results):
@@ -201,6 +276,46 @@ def window_checks(media, appdata, engine, results):
     window.log_filter.setCurrentIndex(window.log_filter.findData("all"))
     results.append(check("Log: back to everything", window.log_table.columnCount() == 2
                          and window.log_table.horizontalHeaderItem(1).text() == "What happened", window.log_table.columnCount()))
+
+    # the transport: Play lit while playing, Pause lit while paused; repeat and mute as the engine has them
+    call("POST", "/queue", {"files": [str(media / "x.wav"), str(media / "y.wav")]})
+    call("POST", "/play")
+    window.refresh_status()
+    wait(lambda: window.transport_buttons["play"].property("lit") is True, 4.0)
+    play_lit = window.transport_buttons["play"].property("lit") is True and window.transport_buttons["pause"].property("lit") is False
+    window.pause()
+    wait(lambda: window.transport_buttons["pause"].property("lit") is True, 4.0)
+    results.append(check("Play lit while playing; paused, Pause is lit and Play isn't", play_lit
+                         and window.transport_buttons["pause"].property("lit") is True and window.transport_buttons["play"].property("lit") is False))
+    window.play()
+    window.repeat_buttons["track"].click()
+    window.mute.click()
+    wait(lambda: call("GET", "/status")[1].get("muted") is True and call("GET", "/status")[1].get("repeat") == "track", 4.0)
+    status = call("GET", "/status")[1]
+    window.refresh_status()
+    wait(lambda: window.mute.property("muted") is True, 4.0)
+    results.append(check("the repeat track button and the speaker (mute) reach the engine and show it",
+                         status.get("repeat") == "track" and status.get("muted") is True and window.repeat_buttons["track"].isChecked()
+                         and not window.repeat_buttons["playlist"].isChecked() and window.mute.isChecked(), (status.get("repeat"), status.get("muted"))))
+    window.repeat_buttons["playlist"].click()
+    wait(lambda: call("GET", "/status")[1].get("repeat") == "playlist", 4.0)
+    results.append(check("...repeat playlist instead (one at a time)", call("GET", "/status")[1].get("repeat") == "playlist"
+                         and not window.repeat_buttons["track"].isChecked()))
+    window.repeat_buttons["playlist"].click()
+    window.mute.click()
+    wait(lambda: call("GET", "/status")[1].get("repeat") == "off" and call("GET", "/status")[1].get("muted") is False, 4.0)
+    status = call("GET", "/status")[1]
+    results.append(check("...clicked again: repeat off, unmuted", status.get("repeat") == "off" and status.get("muted") is False,
+                         (status.get("repeat"), status.get("muted"))))
+    window.refresh_lists()
+    wait(lambda: any(r.get("title") == "y" and "id" in r and "on_air" not in r for r in getattr(window, "queue_rows", [])), 4.0)
+    row = next(i for i, r in enumerate(window.queue_rows) if r.get("title") == "y" and "on_air" not in r)
+    window.queue_list.cellDoubleClicked.emit(row, 3)
+    wait(lambda: (call("GET", "/status")[1].get("now_playing") or {}).get("title") == "y", 4.0)
+    results.append(check("double-click a song in the queue: it plays now",
+                         (call("GET", "/status")[1].get("now_playing") or {}).get("title") == "y"))
+    call("POST", "/stop")
+    call("POST", "/queue/clear", {})
 
     # Options › General › Ask first: off by default (Clear at once); on, it asks (No keeps the queue)
     asked = []

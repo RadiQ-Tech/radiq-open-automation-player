@@ -14,6 +14,7 @@ import html
 import json
 import os
 import subprocess
+import time
 import urllib.request
 import sys
 from datetime import datetime, timedelta
@@ -2474,6 +2475,7 @@ class StudioWindow(QMainWindow):
         controls = QHBoxLayout(bar)
         controls.setContentsMargins(14, 10, 14, 10)
         controls.setSpacing(8)
+        self.transport_buttons = {}
         for text, name, icon_name, slot, tip in (
                 ("Play", "play", "play", self.play, "Start playing the queue"),
                 ("Pause", "transport", "pause", self.pause, "Pause (jingle buttons still play)"),
@@ -2487,6 +2489,21 @@ class StudioWindow(QMainWindow):
             button.setToolTip(tip)
             button.clicked.connect(slot)
             controls.addWidget(button)
+            self.transport_buttons[text.lower()] = button
+        self.repeat_buttons = {}
+        for mode, icon_name, tip in (("playlist", "repeat", "Repeat playlist: each item played goes back to the end of the queue"),
+                                     ("track", "repeat-one", "Repeat track: the song on air plays again and again (Next goes on)")):
+            button = QPushButton()
+            button.setObjectName("repeat")
+            button.setCheckable(True)
+            button.setIcon(theme.icon(icon_name, theme.TEXT_DIM, theme.CYAN))
+            button.setIconSize(QSize(18, 18))
+            button.setMinimumHeight(42)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda on, m=mode: self.set_repeat(m if on else "off"))
+            controls.addWidget(button)
+            self.repeat_buttons[mode] = button
+        self.show_transport_state("stopped")
         controls.addSpacing(18)
         self.mic = QPushButton("  Mic")
         self.mic.setObjectName("mic")
@@ -2525,7 +2542,15 @@ class StudioWindow(QMainWindow):
         self.crossfade.editingFinished.connect(lambda: self.api.call("POST", "/crossfade", {"value": self.crossfade.value()}, self.after))
         controls.addWidget(self.crossfade)
         controls.addSpacing(14)
-        controls.addWidget(self.small_icon("volume", "Volume of this PC's output (not the stream)"))
+        self.mute = QPushButton()
+        self.mute.setObjectName("mute")
+        self.mute.setCheckable(True)
+        self.mute.setIcon(theme.icon("volume", theme.TEXT_DIM))
+        self.mute.setIconSize(QSize(18, 18))
+        self.mute.setToolTip("Mute this PC's output (click again to unmute); the stream goes on")
+        self.mute.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mute.clicked.connect(self.set_muted)
+        controls.addWidget(self.mute)
         self.volume = QSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setFixedWidth(120)
@@ -2567,6 +2592,29 @@ class StudioWindow(QMainWindow):
                     f"voice {abs(mid):.1f}, treble {abs(high):.1f} dB)")
         for widget in (self.limit_meter, self.limit_label):
             widget.setToolTip(tip)
+
+    def show_transport_state(self, state):
+        """Play lit while playing, Pause lit (amber) while paused; the repeat buttons as the engine has them."""
+        play, pause = self.transport_buttons["play"], self.transport_buttons["pause"]
+        for button, lit, icon_name, on_colour in ((play, state == "playing", "play", "#FFFFFF"),
+                                                  (pause, state == "paused", "pause", theme.WARN_TEXT)):
+            if button.property("lit") != lit:
+                button.setProperty("lit", lit)
+                button.setIcon(theme.icon(icon_name, on_colour if lit else theme.TEXT))
+                button.style().unpolish(button)
+                button.style().polish(button)
+
+    def set_muted(self, on):
+        self.toggles_held = time.monotonic() + 1.5   # a status already on its way doesn't flip it back
+        self.api.call("POST", "/mute", {"value": on}, self.after)
+
+    def set_repeat(self, mode):
+        self.toggles_held = time.monotonic() + 1.5
+        for name, button in self.repeat_buttons.items():
+            button.setChecked(name == mode)
+        self.api.call("POST", "/repeat", {"value": mode}, self.after)
+        self.footer.setText({"off": "Repeat off", "track": "Repeat track: the song on air plays again",
+                             "playlist": "Repeat playlist: what plays goes back to the end of the queue"}[mode])
 
     def small_icon(self, name, tip):
         label = QLabel()
@@ -2858,6 +2906,7 @@ class StudioWindow(QMainWindow):
         self.queue_list.setColumnWidth(6, 160)
         self.queue_list.setIconSize(QSize(16, 16))
         self.queue_list.cellClicked.connect(self.queue_cell_clicked)
+        self.queue_list.cellDoubleClicked.connect(self.queue_double_clicked)
         self.queue_list.dropped.connect(self.queue_dropped)
         self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.queue_list.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -3518,6 +3567,18 @@ class StudioWindow(QMainWindow):
                                    if event else "")
         if not self.volume.isSliderDown():
             self.volume.setValue(int(status.get("volume") or 0))
+        self.show_transport_state(state)
+        if time.monotonic() >= getattr(self, "toggles_held", 0):   # not just after a click (a status on its way)
+            repeat = status.get("repeat") or "off"
+            for name, button in self.repeat_buttons.items():
+                button.setChecked(name == repeat)
+            muted = bool(status.get("muted"))
+            if self.mute.property("muted") != muted:
+                self.mute.setProperty("muted", muted)
+                self.mute.setIcon(theme.icon("volume-off", theme.RED) if muted else theme.icon("volume", theme.TEXT_DIM))
+                self.mute.setToolTip("Muted: this PC's output is silent (the stream goes on). Click to unmute" if muted
+                                     else "Mute this PC's output (click again to unmute); the stream goes on")
+            self.mute.setChecked(muted)
         if not self.crossfade.hasFocus():
             self.crossfade.setValue(float(status.get("crossfade_seconds") or 0))
         problems = []
@@ -4229,6 +4290,15 @@ class StudioWindow(QMainWindow):
         if "on_air" in entry:
             self.stop()
         elif "id" in entry:
+            self.api.call("POST", f"/queue/{entry['id']}/play", {}, self.after)
+            self.footer.setText(f"Playing now: {entry.get('title', '')}")
+
+    def queue_double_clicked(self, row, column):
+        """Double-click a waiting song: it plays now (as ▶ does)."""
+        if column == 1 or row >= len(getattr(self, "queue_rows", [])):
+            return   # the ▶ column already played it on the first click
+        entry = self.queue_rows[row]
+        if "id" in entry and "on_air" not in entry and "marker" not in entry:
             self.api.call("POST", f"/queue/{entry['id']}/play", {}, self.after)
             self.footer.setText(f"Playing now: {entry.get('title', '')}")
 
