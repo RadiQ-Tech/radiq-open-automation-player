@@ -15,8 +15,10 @@ inaendelea kupiga pale ilipokuwa).
 <a href="page:options">Settings › Options › General</a>.)</p>
 <p> Ili redio ianze kupiga mara tu kompyuta inapowashwa,
 washa <i>Start with Windows</i> katika <a href="page:options">Settings › Options › General</a>.</p>
-<p>Dirisha nalo lina mlinzi (watchdog): dirisha likikwama, au likiganda kwa sekunde 45, linafunguliwa tena
-lenyewe (muziki haugusiwi; mstari wa chini unaeleza). Ukilifunga mwenyewe, linaisha. Ukifungua RadiQ Player
+<p>Dirisha nalo lina mlinzi (watchdog). Ukiwasha <i>Open the window again if it crashes or freezes</i>
+(imezimwa mwanzoni; <a href="page:options">Settings › Options › General</a>), dirisha likikwama, au likiganda
+kwa sekunde 45, linafunguliwa tena lenyewe (muziki haugusiwi; mstari wa chini unaeleza). Ukilifunga mwenyewe,
+linafungwa kila mara. Ukifungua RadiQ Player
 ikiwa tayari imefunguliwa, dirisha lililo wazi linaletwa mbele.</p>
 <p>Katika <a href="page:options">Settings › Options › General</a>: <i>Open the player window when I log in to
 Windows</i> (imezimwa mwanzoni) inafungua dirisha unapoingia Windows; <i>Closing the window puts it by the

@@ -106,7 +106,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
-  again, reopened for a theme, closed on purpose it ends; the start-at-logon Run entry: 9 checks.
+  again, reopened for a theme, closed on purpose it ends, reopening off (`restart_window`, the default) a crash ends
+  it; the start-at-logon Run entry: 10 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was), a watchdog stopping when another engine has its
