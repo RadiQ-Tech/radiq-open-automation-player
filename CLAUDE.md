@@ -31,7 +31,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `window/splash.py` the start-up splash (like RadiQ's; `--no-splash` skips it); `window/resources/`
   the logo, the splash photo and radiq.ico (copied from RadiQ's watchdog). `window/options.py` is Settings > Options
   (the window's own settings in `window.json` in the data folder; the engine's via /api/settings),
-  `window/help_windows.py` the Help menu's windows, `window/studio.py` the main window's waveform and log colours. Themes: `theme.PALETTES` (dark, light), made current
+  `window/help_windows.py` the Help menu's windows, `window/studio.py` the main window's waveform and queue colours, `window/browser.py` the Files tab and
+  the drag-and-drop tables (Library and Files drag out file URLs, the queue takes them). Themes: `theme.PALETTES` (dark, light), made current
   by `theme.use()` before the window is built; use the theme's names, not fixed colours, in new code. `APP_VERSION` in the window
   must equal the engine's version (make_package checks it).
 - CI: `.github/workflows/build.yml` builds, packages and runs the no-sound-card tests on Windows,
@@ -93,6 +94,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   start or outside the library, after a mix point, expected starts vs the play log, the limit, off: 12 checks.
 - `python tools/import_test.py` - cue points from mAirList's .mmd and RadioBOSS's database (port 9359):
   read, played, changed, own points first, cleared, imported/kept/missing/refused, replace: 13 checks.
+- `python tools/queue_test.py` - the queue, Files and Log tabs (port 9358): folders added as songs,
+  played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log: 17 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was): 12 checks, port 9396.

@@ -49,6 +49,15 @@ the loudness target in <a href="page:options">Options › Sound › Files</a>.</
 <p>The queue is what plays next, top first, with the time each item is expected on air (<i>Starts</i>).
 <i>File › Add files…</i> (Ctrl+O) adds to the end, <i>Play next…</i> (Ctrl+Shift+O) puts files first.
 Playlists (.m3u, .m3u8, .pls) are opened into their songs. Select rows and press Delete to remove them.</p>
+<p>The song on air is the first row, green, with ■ to stop. Click ▶ on any other row to play it now (the song
+on air fades out quickly). Drag songs or whole folders onto the queue from <b>Files</b>, the <b>Library</b> or
+Windows Explorer: they go where you drop them (a line shows where); a folder brings all its songs, in name
+order.</p>
+<p><b>Files</b> (beside the Library) shows this PC's folders: choose one to see its songs, or type in the
+search to find songs in it and all its subfolders. Double-click a song, use <i>Add to queue</i> or
+<i>Play next</i>, or drag it. It opens at the folder you used last.</p>
+<p>The <b>Log</b> tab (beside the Queue) shows what happened, newest first: the player and engine starting,
+each song on air, the mic, events, problems (in red). <i>Show</i> picks one kind; type to find a line.</p>
 <p>The silence at the start and end of each file is trimmed, and every file plays at the same loudness, with a
 limiter so nothing is louder than -1 dBFS (<a href="page:options">Options › Sound › Files</a>). There too, the
 <b>On-air processor</b> (Gentle, Standard, Loud) evens out the whole station in three bands (bass, voice,

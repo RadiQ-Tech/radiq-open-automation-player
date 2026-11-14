@@ -36,6 +36,7 @@ import options  # noqa: E402
 import studio  # noqa: E402
 import updates  # noqa: E402
 import cue_import  # noqa: E402
+import browser  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.16.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -2274,7 +2275,9 @@ class StudioWindow(QMainWindow):
         column.addWidget(self.build_deck())
         self.tabs = QTabWidget()
         self.tabs.setIconSize(QSize(16, 16))
-        self.tabs.addTab(self.build_queue(), theme.icon("queue", theme.TEXT_DIM), "Log")
+        self.tabs.addTab(self.build_queue(), theme.icon("queue", theme.TEXT_DIM), "Queue")
+        self.tabs.addTab(self.build_log(), theme.icon("history", theme.TEXT_DIM), "Log")
+        self.tabs.setCurrentIndex(0)
         # music scheduling is set-up work: its own window (Tools › Music scheduling), opened from beside the tab
         open_music = QPushButton("  Music scheduling…")
         open_music.setObjectName("flat")
@@ -2313,9 +2316,11 @@ class StudioWindow(QMainWindow):
         self.side_tabs.setIconSize(QSize(15, 15))
         self.side_tabs.tabBar().setExpanding(False)
         right.setMinimumWidth(420)
-        for build, name, icon_name in ((self.build_library, "Library", "library"), (self.build_carts, "Jingles", "grid"),
-                                       (self.build_events, "Events", "calendar"), (self.build_played, "Played", "history")):
+        for build, name, icon_name in ((self.build_files, "Files", "folder"), (self.build_library, "Library", "library"),
+                                       (self.build_carts, "Jingles", "grid"), (self.build_events, "Events", "calendar"),
+                                       (self.build_played, "Played", "history")):
             self.side_tabs.addTab(build(), theme.icon(icon_name, theme.TEXT_DIM), name)
+        self.side_tabs.setCurrentIndex(0)
         side.addWidget(self.side_tabs)
         split.addWidget(right)
         split.setStretchFactor(0, 3)
@@ -2470,7 +2475,7 @@ class StudioWindow(QMainWindow):
         controls.setContentsMargins(14, 10, 14, 10)
         controls.setSpacing(8)
         for text, name, icon_name, slot, tip in (
-                ("Play", "play", "play", self.play, "Start playing the log"),
+                ("Play", "play", "play", self.play, "Start playing the queue"),
                 ("Pause", "transport", "pause", self.pause, "Pause (jingle buttons still play)"),
                 ("Stop", "stop", "stop", self.stop, "Stop playing: the station goes silent"),
                 ("Next", "transport", "next", self.next, "Fade to the next item now")):
@@ -2625,7 +2630,7 @@ class StudioWindow(QMainWindow):
                                    "Plan a coming hour's music and record the links between its songs"))
         menu.addAction(self.action("Music scheduling", "music", self.show_music_window, None,
                                    "Categories, hour clocks and the week"))
-        menu.addAction(self.action("Jingle buttons", "grid", lambda: self.side_tabs.setCurrentIndex(1)))
+        menu.addAction(self.action("Jingle buttons", "grid", lambda: self.side_tabs.setCurrentIndex(2)))
         menu.addSeparator()
         menu.addAction(a["stream"])
         menu.addAction(a["input"])
@@ -2831,22 +2836,29 @@ class StudioWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setContentsMargins(6, 6, 6, 8)
-        self.queue_list = QTableWidget(0, 6)
+        self.queue_list = browser.QueueTable(0, 7)
         self.queue_list.setObjectName("log")
-        self.queue_list.setHorizontalHeaderLabels(["", "Starts", "Title", "Type", "Length", "File"])
-        self.queue_list.horizontalHeaderItem(1).setToolTip("When it is expected on air (while playing), allowing for "
+        self.queue_list.setHorizontalHeaderLabels(["", "", "Starts", "Title", "Type", "Length", "File"])
+        self.queue_list.horizontalHeaderItem(2).setToolTip("When it is expected on air (while playing), allowing for "
                                                            "mix points, crossfades and RadiQ's events")
+        self.queue_list.setToolTip("▶ plays a song now, ■ stops · drop songs or folders here from Files, the Library "
+                                   "or Windows Explorer")
         header = self.queue_list.horizontalHeader()
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         header.setMinimumSectionSize(5)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self.queue_list.setWordWrap(False)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.queue_list.setColumnWidth(0, 5)
-        self.queue_list.setColumnWidth(1, 76)
-        self.queue_list.setColumnWidth(3, 130)
-        self.queue_list.setColumnWidth(4, 60)
-        self.queue_list.setColumnWidth(5, 170)
+        self.queue_list.setColumnWidth(1, 34)
+        self.queue_list.setColumnWidth(2, 76)
+        self.queue_list.setColumnWidth(4, 120)
+        self.queue_list.setColumnWidth(5, 60)
+        self.queue_list.setColumnWidth(6, 160)
+        self.queue_list.setIconSize(QSize(16, 16))
+        self.queue_list.cellClicked.connect(self.queue_cell_clicked)
+        self.queue_list.dropped.connect(self.queue_dropped)
         self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.queue_list.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.queue_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -2897,7 +2909,8 @@ class StudioWindow(QMainWindow):
         self.library_info.setObjectName("muted")
         self.library_info.setWordWrap(True)
         layout.addWidget(self.library_info)
-        self.library_table = QTableWidget(0, 7)
+        self.library_table = browser.PathTable(0, 7)
+        self.library_table.setToolTip("Drag songs onto the queue, or double-click one")
         self.library_table.setHorizontalHeaderLabels(["Artist", "Title", "Length", "Rotation", "Tempo", "Mood", "File"])
         header = self.library_table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -2921,10 +2934,9 @@ class StudioWindow(QMainWindow):
         self.library_table.setAlternatingRowColors(True)
         self.library_table.doubleClicked.connect(lambda _: self.queue_from_library(False))
         layout.addWidget(self.library_table)
-        self.library_table.setDragEnabled(False)
         row = QHBoxLayout()
         row.setSpacing(6)
-        for text, slot in (("Add to log", lambda: self.queue_from_library(False)), ("Play next", lambda: self.queue_from_library(True))):
+        for text, slot in (("Add to queue", lambda: self.queue_from_library(False)), ("Play next", lambda: self.queue_from_library(True))):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
@@ -3092,7 +3104,7 @@ class StudioWindow(QMainWindow):
         self.smooth_tempo = QCheckBox("No slow song straight to a fast one")
         self.smooth_tempo.setToolTip("Slow to fast (or fast to slow) only through a medium song, so the tempo "
                                      "changes smoothly. Songs without a tempo don't count.")
-        for row, pairs in enumerate(((("Other hours", self.default_clock), ("Songs kept in the log", self.keep_queued)),
+        for row, pairs in enumerate(((("Other hours", self.default_clock), ("Songs kept in the queue", self.keep_queued)),
                                      (("Same song again after", self.song_gap), ("Same artist again after", self.artist_gap)),
                                      (("Same tempo in a row", self.same_tempo), ("Same mood in a row", self.same_mood)))):
             for side, (text, field) in enumerate(pairs):
@@ -3367,6 +3379,9 @@ class StudioWindow(QMainWindow):
             return
         first = not self.status
         self.status = status
+        if first and not self.window_logged:
+            self.window_logged = True
+            self.api.call("POST", "/log", {"message": f"opened (RadiQ Player {APP_VERSION})"}, lambda *_: self.read_log())
         if first:
             self.splash_say("Connected to the engine")
             QTimer.singleShot(400, self.splash_done)
@@ -3454,7 +3469,7 @@ class StudioWindow(QMainWindow):
         elif idle:
             self.state.setText("●  WAITING")
             self.state.setStyleSheet(f"background: {theme.WARN_BG}; color: {theme.WARN_TEXT};")
-            self.state.setToolTip("Playing, but the log is empty: nothing is on air. Add songs, turn on music "
+            self.state.setToolTip("Playing, but the queue is empty: nothing is on air. Add songs, turn on music "
                                   "scheduling, or wait for the next timed event.")
         else:
             self.state.setText(f"●  {state.upper()}" if state == "playing" else state.upper())
@@ -3482,7 +3497,7 @@ class StudioWindow(QMainWindow):
         else:
             self.title.setText("Nothing on air")
             music_on = (status.get("music") or {}).get("enabled")
-            self.subtitle.setText("" if not idle else "The log is empty: add songs from the Library"
+            self.subtitle.setText("" if not idle else "The queue is empty: add songs from Files or the Library"
                                   + ("" if music_on else ", or turn on Music scheduling") + ".")
             self.source_chip.hide()
             self.progress.setValue(0)
@@ -3536,7 +3551,7 @@ class StudioWindow(QMainWindow):
         self.api.call("GET", f"/waveform?points=600&file={quote(file)}", None, got, timeout=30000)
 
     def library_tab_shown(self):
-        if self.side_tabs.currentIndex() == 0 and not self.library_loaded:
+        if self.side_tabs.currentIndex() == 1 and not self.library_loaded:
             self.refresh_library()
 
     def refresh_library(self):
@@ -3645,8 +3660,8 @@ class StudioWindow(QMainWindow):
 
     def cue_queued(self):
         rows = sorted({index.row() for index in self.queue_list.selectedIndexes()})
-        item = self.queue_list.item(rows[0], 2) if rows else None
-        if item is None:
+        item = self.queue_list.item(rows[0], 3) if rows else None
+        if item is None or not item.toolTip():
             self.footer.setText("Select a song in the queue first")
             return
         self.cue_points(item.toolTip())
@@ -4064,13 +4079,14 @@ class StudioWindow(QMainWindow):
         self.api.call("GET", "/queue", done=self.show_queue)
         self.api.call("GET", "/events", done=self.show_events)
         self.api.call("GET", "/played?limit=200", done=self.show_played)
+        self.read_log()
 
     def selected_queue(self):
         """The selected queue items: [(id, title)], top first."""
         table = self.queue_list
         rows = sorted({index.row() for index in table.selectedIndexes()})
-        return [(table.item(row, 0).data(Qt.ItemDataRole.UserRole), table.item(row, 2).text()) for row in rows
-                if table.item(row, 0) and table.item(row, 0).data(Qt.ItemDataRole.UserRole) is not None and table.item(row, 2)]
+        return [(table.item(row, 0).data(Qt.ItemDataRole.UserRole), table.item(row, 3).text()) for row in rows
+                if table.item(row, 0) and table.item(row, 0).data(Qt.ItemDataRole.UserRole) is not None and table.item(row, 3)]
 
     def show_queue(self, queue, error):
         if error or queue is None:
@@ -4082,13 +4098,17 @@ class StudioWindow(QMainWindow):
             self.queue_history.pop(next(iter(self.queue_history)))
         table = self.queue_list
         selected = {item_id for item_id, _ in self.selected_queue()}
-        # the next timed event, as a line in the log where it comes (while playing, the items have times)
+        # the next timed event, as a line where it comes (while playing, the items have times)
         rows = list(queue)
         event = (self.status or {}).get("next_event")
         if event and event.get("at") and any(e.get("starts_at") for e in queue):
             at = event["at"]
             place = next((i for i, e in enumerate(queue) if (e.get("starts_at") or "") >= at), len(queue))
             rows.insert(place, {"marker": event})
+        now = (self.status or {}).get("now_playing")
+        if now:
+            rows.insert(0, {"on_air": now})
+        self.queue_rows = rows
         table.clearSpans()
         table.setRowCount(len(rows))
         table.clearSelection()
@@ -4104,28 +4124,55 @@ class StudioWindow(QMainWindow):
                 font.setBold(True)
                 item.setFont(font)
                 table.setItem(row, 0, item)
-                for column in range(1, 6):
+                for column in range(1, 7):
                     table.setItem(row, column, None)
-                table.setSpan(row, 0, 1, 6)
+                table.setSpan(row, 0, 1, 7)
+                continue
+            if "on_air" in entry:
+                playing = entry["on_air"]
+                remaining = playing.get("remaining")
+                cells = ("", "", "ON AIR", playing.get("title") or "", (playing.get("event_name") or self.on_air_source(playing) or ""),
+                         ("-" + studio.length_text(remaining)) if remaining is not None else "", Path(playing.get("file", "")).name)
+                for column, text in enumerate(cells):
+                    item = QTableWidgetItem(text)
+                    item.setToolTip(playing.get("file", ""))
+                    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    item.setBackground(QColor(theme.OK_BG))
+                    item.setForeground(QColor(theme.OK_TEXT if column in (2, 3) else theme.TEXT_DIM))
+                    if column == 0:
+                        item.setBackground(QColor(theme.GREEN))
+                    if column == 1:
+                        item.setIcon(theme.icon("stop", theme.RED))
+                        item.setToolTip("Stop playing (the station goes silent)")
+                    if column == 5:
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    if column in (2, 3):
+                        font = item.font()
+                        font.setBold(True)
+                        item.setFont(font)
+                    table.setItem(row, column, item)
                 continue
             starts = (entry.get("starts_at") or "")[11:19]
             colour = studio.item_colour(entry)
-            cells = ("", starts, entry["title"], studio.item_kind(entry), studio.length_text(entry.get("seconds")), Path(entry["file"]).name)
+            cells = ("", "", starts, entry["title"], studio.item_kind(entry), studio.length_text(entry.get("seconds")), Path(entry["file"]).name)
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setToolTip(entry["file"])
                 item.setData(Qt.ItemDataRole.UserRole, entry["id"])
                 if column == 0:
                     item.setBackground(QColor(colour))
-                elif column == 3:
+                elif column == 1:
+                    item.setIcon(theme.icon("play", theme.CYAN))
+                    item.setToolTip(f"Play {entry['title']} now")
+                elif column == 4:
                     item.setForeground(QColor(colour))
-                elif column in (1, 4, 5):
+                elif column in (2, 5, 6):
                     item.setForeground(QColor(theme.TEXT_DIM))
-                if column == 4:
+                if column == 5:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 table.setItem(row, column, item)
             if entry["id"] in selected:
-                for column in range(6):
+                for column in range(7):
                     table.item(row, column).setSelected(True)
 
     def show_events(self, events, error):
@@ -4175,6 +4222,130 @@ class StudioWindow(QMainWindow):
         files, _ = QFileDialog.getOpenFileNames(self, "Add to the queue", "", AUDIO_FILTER)
         if files:
             self.api.call("POST", "/queue", {"files": [os.path.normpath(f) for f in files], "next": next_up}, self.after)
+
+    def queue_cell_clicked(self, row, column):
+        """▶ plays that song now; ■ (the song on air) stops."""
+        if column != 1 or row >= len(getattr(self, "queue_rows", [])):
+            return
+        entry = self.queue_rows[row]
+        if "on_air" in entry:
+            self.stop()
+        elif "id" in entry:
+            self.api.call("POST", f"/queue/{entry['id']}/play", {}, self.after)
+            self.footer.setText(f"Playing now: {entry.get('title', '')}")
+
+    def queue_dropped(self, paths, row):
+        """Files or folders dropped on the queue: they go where they were dropped (before the row there)."""
+        rows = getattr(self, "queue_rows", [])
+        before = [r for r in rows[:row] if "id" in r and "marker" not in r and "on_air" not in r]
+        body = {"files": paths}
+        if before:
+            body["after"] = before[-1]["id"]
+        elif any("id" in r for r in rows[row:]):
+            body["next"] = True   # before the first waiting song: it plays next
+        self.api.call("POST", "/queue", body, self.after)
+        self.footer.setText(f"{len(paths)} item(s) added to the queue")
+
+    def build_files(self):
+        self.file_browser = browser.FileBrowser(self.window_settings.get("browser_folder") or "")
+        self.file_browser.add.connect(self.add_paths)
+        self.file_browser.folder_changed.connect(
+            lambda folder: self.save_window_settings({**self.window_settings, "browser_folder": folder}))
+        return self.file_browser
+
+    def add_paths(self, paths, next_up):
+        self.api.call("POST", "/queue", {"files": paths, "next": next_up}, self.after)
+        self.footer.setText(f"{len(paths)} added {'to play next' if next_up else 'to the queue'}")
+
+    def build_log(self):
+        """What happened, as it happens: the engine (and window) starting, each song on air, the mic, events,
+        errors; newest first. From the engine's log (GET /api/log)."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(6, 6, 6, 8)
+        top = QHBoxLayout()
+        self.log_filter = QComboBox()
+        for text, key in (("Everything", "all"), ("On air", "air"), ("Problems", "problems"), ("Start and stop", "start")):
+            self.log_filter.addItem(text, key)
+        self.log_filter.currentIndexChanged.connect(lambda _: self.redraw_log())
+        top.addWidget(QLabel("Show"))
+        top.addWidget(self.log_filter)
+        self.log_search = QLineEdit()
+        self.log_search.setPlaceholderText("Find in the log…")
+        self.log_search.setClearButtonEnabled(True)
+        self.log_search.textChanged.connect(lambda _: self.redraw_log())
+        top.addWidget(self.log_search, 1)
+        open_file = make_button("Open the log file", self.open_engine_log)
+        top.addWidget(open_file)
+        layout.addLayout(top)
+        self.log_table = QTableWidget(0, 2)
+        self.log_table.setHorizontalHeaderLabels(["Time", "What happened"])
+        header = self.log_table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.log_table.setColumnWidth(0, 150)
+        self.log_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.log_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.log_table.setShowGrid(False)
+        self.log_table.setWordWrap(False)
+        self.log_table.verticalHeader().hide()
+        self.log_table.verticalHeader().setDefaultSectionSize(26)
+        self.log_table.setAlternatingRowColors(True)
+        layout.addWidget(self.log_table)
+        self.log_lines = []      # (time, text), oldest first
+        self.log_end = None
+        self.log_reading = False
+        self.window_logged = False
+        return page
+
+    @staticmethod
+    def log_kind(text):
+        lower = text.lower()
+        if any(w in lower for w in ("error", "failed", "skipped", "silence:", "silent", "lost", "can't", "cannot", "not found",
+                                    "dead air", "down", "crash", "refused", "⚠")) and "sound back" not in lower:
+            return "problems"
+        if lower.startswith(("on air", "event", "played now", "voice track", "jingle")) or " on air" in lower:
+            return "air"
+        if any(w in lower for w in ("started", "watchdog", "engine ", "window:", "api on", "quit", "stopping", "restart")):
+            return "start"
+        return "other"
+
+    def read_log(self):
+        if self.log_reading:
+            return
+        self.log_reading = True
+        after = "" if self.log_end is None else f"&after={self.log_end}"
+
+        def got(answer, error):
+            self.log_reading = False
+            if error or not isinstance(answer, dict):
+                return
+            lines = [(line.get("time") or "", line.get("text") or "") for line in answer.get("lines") or []]
+            if answer.get("end", 0) < (self.log_end or 0):
+                self.log_lines = []   # the log was made new
+            self.log_end = answer.get("end", self.log_end)
+            if lines:
+                self.log_lines = (self.log_lines + lines)[-3000:]
+                self.redraw_log()
+        self.api.call("GET", f"/log?limit=500{after}", None, got)
+
+    def redraw_log(self):
+        key = self.log_filter.currentData()
+        words = self.log_search.text().lower().split()
+        shown = [(t, x) for t, x in reversed(self.log_lines)
+                 if (key == "all" or self.log_kind(x) == key) and all(w in x.lower() for w in words)][:1500]
+        table = self.log_table
+        table.setRowCount(len(shown))
+        colours = {"problems": theme.RED, "air": theme.TEXT_STRONG, "start": theme.CYAN, "other": theme.TEXT_SOFT}
+        for row, (time_text, text) in enumerate(shown):
+            when = QTableWidgetItem(time_text[:19])
+            when.setForeground(QColor(theme.TEXT_DIM))
+            when.setToolTip(time_text)
+            what = QTableWidgetItem(text)
+            what.setToolTip(text)
+            what.setForeground(QColor(colours[self.log_kind(text)]))
+            table.setItem(row, 0, when)
+            table.setItem(row, 1, what)
 
     def remove_queued(self):
         for item_id, _ in self.selected_queue():

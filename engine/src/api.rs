@@ -112,6 +112,13 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         }
         (Method::Post, ["api", "queue", "clear"]) => engine.queue_clear(),
         (Method::Delete, ["api", "queue", id]) => engine.queue_remove(id_of(id)?),
+        (Method::Post, ["api", "queue", id, "play"]) => engine.queue_play(id_of(id)?),
+        (Method::Get, ["api", "log"]) => {
+            let after = query_value(query, "after").and_then(|v| v.parse().ok());
+            let limit = query_value(query, "limit").and_then(|v| v.parse().ok()).unwrap_or(300);
+            engine.log_lines(after, limit)
+        }
+        (Method::Post, ["api", "log"]) => engine.log_from_window(&parse::<Value>(body)?),
         (Method::Get, ["api", "events"]) => Ok(engine.events()),
         (Method::Post, ["api", "events"]) => engine.add_event(parse::<Event>(body)?),
         (Method::Delete, ["api", "events", id]) => engine.delete_event(id_of(id)?),

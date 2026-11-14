@@ -2005,7 +2005,10 @@ impl Engine {
                 return Err(bad("overlaps are 0 to 30 s"));
             }
         }
-        let expanded = expand(files);
+        let expanded = expand(&with_folders(files));
+        if expanded.is_empty() {
+            return Err(bad("no audio files there"));
+        }
         self.loudness.request(&expanded, true);
         let mut st = self.lock();
         let items: Vec<QueueItem> = expanded
@@ -2049,6 +2052,79 @@ impl Engine {
         st.edited = true;
         self.save_queue(&st);
         Ok(json!({"added": count}))
+    }
+
+    /// Plays a queued item now: what is on air fades out quickly and it starts (as Next), playing
+    /// from a stop or a pause too.
+    pub fn queue_play(&self, id: u64) -> ApiResult {
+        let mut st = self.lock();
+        // an item already scheduled to start comes back to the queue first
+        self.unschedule(&mut st, 0);
+        let Some(i) = st.queue.iter().position(|q| q.id == id) else {
+            return Err((404, "not in the queue".into()));
+        };
+        if let Some(item) = st.queue.remove(i) {
+            self.log(&format!("played now by hand: {}", item.title));
+            st.queue.push_front(item);
+        }
+        st.edited = true;
+        let started = self.next_in(&mut st);
+        Ok(json!({"started": started}))
+    }
+
+    /// The engine log's lines after byte `after` (none: the last `limit`), and where it ends now (to
+    /// ask for what comes next).
+    pub fn log_lines(&self, after: Option<u64>, limit: usize) -> ApiResult {
+        use std::io::{Read, Seek, SeekFrom};
+        let limit = limit.clamp(1, 2000);
+        let path = self.data_dir.join("engine.log");
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            return Ok(json!({"lines": [], "end": 0}));
+        };
+        let end = file.metadata().map(|m| m.len()).unwrap_or(0);
+        // a log made new (smaller than where the reader was): from its start
+        let from = match after {
+            Some(a) if a <= end => a,
+            Some(_) => 0,
+            None => end.saturating_sub(256 * 1024),
+        };
+        let from = from.max(end.saturating_sub(4 * 1024 * 1024));
+        let mut bytes = Vec::new();
+        if file.seek(SeekFrom::Start(from)).is_ok() {
+            let _ = file.take(end - from).read_to_end(&mut bytes);
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines: Vec<&str> = text.lines().collect();
+        // a tail read starts in the middle of a line: that part is left out
+        if after.is_none() && from > 0 && !lines.is_empty() {
+            lines.remove(0);
+        }
+        // a line still being written (no newline yet) waits for the next read
+        let mut through = end;
+        if !text.ends_with('\n') {
+            if let Some(last) = lines.pop() {
+                through = end - last.len() as u64;
+            }
+        }
+        let skip = lines.len().saturating_sub(limit);
+        let lines: Vec<Value> = lines[skip..]
+            .iter()
+            .map(|line| match line.get(..23).filter(|t| t.as_bytes().get(4) == Some(&b'-')) {
+                Some(time) => json!({"time": time, "text": line[23..].trim_start()}),
+                None => json!({"time": null, "text": line}),
+            })
+            .collect();
+        Ok(json!({"lines": lines, "end": through}))
+    }
+
+    /// A line in the engine log from the window (it opened, for example).
+    pub fn log_from_window(&self, body: &Value) -> ApiResult {
+        let Some(message) = body["message"].as_str().map(str::trim).filter(|m| !m.is_empty()) else {
+            return Err(bad("message is missing"));
+        };
+        let message: String = message.chars().filter(|c| !c.is_control()).take(200).collect();
+        self.log(&format!("window: {message}"));
+        Ok(json!({"logged": true}))
     }
 
     pub fn queue_remove(&self, id: u64) -> ApiResult {
@@ -3489,6 +3565,23 @@ fn url_encode(text: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+/// Folders given to the queue: their audio files (subfolders too), in name order.
+fn with_folders(files: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for file in files {
+        let path = std::path::Path::new(file);
+        if path.is_dir() {
+            let mut found = Vec::new();
+            library::walk(path, &mut found);
+            found.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+            out.extend(found.into_iter().map(|p| p.to_string_lossy().to_string()));
+        } else {
+            out.push(file.clone());
+        }
+    }
+    out
 }
 
 fn log_line(data_dir: &std::path::Path, message: &str) {
