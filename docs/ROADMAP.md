@@ -539,7 +539,8 @@ air, or with headphones, before a station uses it.
   own volume, its own music dip, **loop** (the next round scheduled where the last ends: no gap) and move to
   another group. The tab's layout tidied (equal columns, the name and its marks fitted to the button).
   `carts.json` keeps `groups` (an old file's buttons become the first group); the mixer dips the music by the
-  most of the jingles playing (`Voice::duck`). `tools/cart_test.py` (23 checks).
+  most of the jingles playing (`Voice::duck`). Volume and Music dips are each group's own (`CartGroup::volume_db`,
+  `duck_db`; unset: the top-level ones) and change a jingle playing at once. `tools/cart_test.py` (26 checks).
 - Closing the window (or File › Shut down the engine) quits with `{"stop": true}`: the next start waits for
   Play; a crash or power cut still plays on. The queue's coloured rows are filled edge to edge (`browser.RowFill`).
 - The transport: Play lit while playing, Pause lit (amber) while paused. **Repeat playlist** (each item started

@@ -83,6 +83,22 @@ def group_checks(media, results):
     louder = level()
     results.append(check("...changed while a jingle plays, it turns at once (-10 -> 0 dB)", abs(louder - MUSIC_DB) < 0.5, f"{turned} -> {louder} dBFS"))
     call("POST", "/carts/stop")
+    # a group's own volume: only its jingles
+    own = {**setup, "groups": [setup["groups"][0], {**setup["groups"][1], "volume_db": -10}]}
+    code, answer = call("POST", "/carts", own)
+    time.sleep(1.2)
+    call("POST", "/carts/1/2/play")
+    time.sleep(0.6)
+    first = level()
+    call("POST", "/carts/stop")
+    time.sleep(1.2)
+    call("POST", "/carts/2/1/play")
+    time.sleep(0.6)
+    second = level()
+    results.append(check("a group's own volume (-10 dB) turns only its jingles", code == 200 and answer["groups"][1]["volume_db"] == -10
+                         and answer["groups"][0]["volume_db"] == 0 and abs(first - MUSIC_DB) < 0.5 and abs(second - (MUSIC_DB - 16)) < 0.5,
+                         f"group 1: {first}, group 2 (its own -10, the button's -6): {second} dBFS"))
+    call("POST", "/carts/stop")
     call("POST", "/carts", setup)
     played = call("GET", "/played?limit=10")[1]
     results.append(check("...the play log says which group", any(p.get("category") == "Jingle button 1 (Program 1)" for p in played),

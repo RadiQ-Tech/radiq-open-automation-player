@@ -74,6 +74,12 @@ pub struct CartGroup {
     pub name: String,
     #[serde(default)]
     pub carts: Vec<Cart>,
+    /// This group's jingles' volume (dB, -30 to +10); unset: `Carts::volume_db`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_db: Option<f64>,
+    /// How far the music dips under this group's jingles (dB, -40 to 0); unset: `Carts::duck_db`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duck_db: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,7 +116,7 @@ impl Carts {
         if !self.carts.is_empty() || self.groups.is_empty() {
             let carts = std::mem::take(&mut self.carts);
             if self.groups.is_empty() {
-                self.groups.push(CartGroup { name: "Radio jingles".into(), carts });
+                self.groups.push(CartGroup { name: "Radio jingles".into(), carts, volume_db: None, duck_db: None });
             } else {
                 self.groups[0].carts = carts;
             }
@@ -135,6 +141,12 @@ impl Carts {
             return Err(format!("{MAX_CART_GROUPS} groups at most"));
         }
         for group in &self.groups {
+            if group.volume_db.is_some_and(|v| !(-30.0..=10.0).contains(&v)) {
+                return Err(format!("{}: volume_db is -30 to 10", group.name));
+            }
+            if group.duck_db.is_some_and(|d| !(-40.0..=0.0).contains(&d)) {
+                return Err(format!("{}: duck_db is -40 to 0", group.name));
+            }
             let mut seen = std::collections::HashSet::new();
             for cart in &group.carts {
                 let at = format!("button {} of {}", cart.button, group.name);
@@ -156,6 +168,12 @@ impl Carts {
             }
         }
         Ok(())
+    }
+
+    /// A group's (1 = the first) jingle volume and music dip, dB: its own, else the shared ones.
+    fn levels(&self, group: u32) -> (f64, f64) {
+        let own = self.groups.get((group as usize).saturating_sub(1));
+        (own.and_then(|g| g.volume_db).unwrap_or(self.volume_db), own.and_then(|g| g.duck_db).unwrap_or(self.duck_db))
     }
 
     fn find(&self, group: u32, button: u32) -> Option<&Cart> {
@@ -3243,7 +3261,8 @@ impl Engine {
                         value
                     })
                     .collect();
-                json!({"name": group.name, "carts": list})
+                let (volume_db, duck_db) = carts.levels(group_no);
+                json!({"name": group.name, "carts": list, "volume_db": volume_db, "duck_db": duck_db})
             })
             .collect();
         let first = groups.first().and_then(|g| g.get("carts").cloned()).unwrap_or(json!([]));
@@ -3265,8 +3284,9 @@ impl Engine {
         let mut changes = Vec::new();
         for c in st.carts_playing.iter_mut().filter(|c| !c.stopping) {
             let Some(cart) = carts.find(c.group, c.button) else { continue };
-            let to = 10f32.powf((carts.volume_db + cart.volume_db - c.opened_db) as f32 / 20.0);
-            let dip = 10f32.powf(cart.duck_db.unwrap_or(carts.duck_db) as f32 / 20.0);
+            let (volume_db, duck_db) = carts.levels(c.group);
+            let to = 10f32.powf((volume_db + cart.volume_db - c.opened_db) as f32 / 20.0);
+            let dip = 10f32.powf(cart.duck_db.unwrap_or(duck_db) as f32 / 20.0);
             if c.again.is_some() {
                 c.again = Some(cart.clone());
             }
@@ -3288,7 +3308,8 @@ impl Engine {
             let carts = self.carts.lock().unwrap();
             let missing = if group == 1 { format!("no jingle on button {button}") } else { format!("no jingle on button {button} of group {group}") };
             let cart = carts.find(group, button).cloned().ok_or((404, missing))?;
-            (cart, carts.volume_db, carts.duck_db)
+            let (volume_db, duck_db) = carts.levels(group);
+            (cart, volume_db, duck_db)
         };
         let mut st = self.lock();
         self.stop_cart_in(&mut st, group, button);
@@ -3322,10 +3343,7 @@ impl Engine {
 
     /// Looping jingles: once a round's length is known, the next round is scheduled where it ends.
     fn loop_carts(&self, st: &mut State) {
-        let (volume_db, duck_db) = {
-            let carts = self.carts.lock().unwrap();
-            (carts.volume_db, carts.duck_db)
-        };
+        let carts = self.carts.lock().unwrap().clone();
         let due: Vec<(usize, u64)> = st.carts_playing.iter().enumerate()
             .filter(|(_, c)| c.again.is_some() && !c.stopping && !c.deck.failed.load(Ordering::Acquire))
             .filter_map(|(i, c)| Some((i, c.deck.started_at()? + c.deck.final_length()?)))
@@ -3338,6 +3356,7 @@ impl Engine {
             if st.carts_playing[i].deck.final_length().is_some_and(|l| l < self.clock.frames(0.2)) {
                 continue;
             }
+            let (volume_db, duck_db) = carts.levels(group);
             let _ = self.open_cart(st, group, &cart, volume_db, duck_db, end.max(now + self.clock.frames(CART_LEAD_SECONDS)));
         }
     }

@@ -3234,8 +3234,8 @@ class StudioWindow(QMainWindow):
         self.cart_volume.setSuffix(" dB")
         self.cart_volume.setMinimumWidth(104)   # room for "-30 dB" beside the arrows
         self.cart_volume.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.cart_volume.setToolTip("The volume of all jingles, on top of the loudness levelling (each button can add its own: "
-                                    "right-click it). It changes a jingle playing too.")
+        self.cart_volume.setToolTip("The volume of this group's jingles, on top of the loudness levelling (each button can add "
+                                    "its own: right-click it). It changes a jingle playing too.")
         self.cart_volume.valueChanged.connect(self.cart_levels_changed)
         levels.addWidget(self.cart_volume)
         levels.addSpacing(10)
@@ -3245,8 +3245,8 @@ class StudioWindow(QMainWindow):
         self.duck.setSuffix(" dB")
         self.duck.setMinimumWidth(104)   # room for "-30 dB" beside the arrows
         self.duck.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.duck.setToolTip("How much quieter the music (the playlist) gets while a jingle plays; 0 = not at all. "
-                             "A button can have its own: right-click it")
+        self.duck.setToolTip("How much quieter the music (the playlist) gets while a jingle of this group plays; 0 = not "
+                             "at all. A button can have its own: right-click it")
         self.duck.valueChanged.connect(self.cart_levels_changed)
         levels.addWidget(self.duck)
         # the arrows and typing save a moment after the last change (not only on Enter)
@@ -3288,7 +3288,8 @@ class StudioWindow(QMainWindow):
         hint.setWordWrap(True)
         hint.setToolTip("Right-click a button to set its file, name, colour, volume, music dip or loop, or move it to another group")
         layout.addWidget(hint)
-        self.cart_groups = [{"name": "Radio jingles", "carts": {}}]
+        self.cart_groups = [{"name": "Radio jingles", "carts": {}, "volume_db": 0, "duck_db": -8}]
+        self.cart_levels = (0, -8)
         self.cart_group = 0
         self.carts = self.cart_groups[0]["carts"]
         self.carts_playing = []
@@ -3902,23 +3903,33 @@ class StudioWindow(QMainWindow):
         self.api.call("GET", "/carts", done=self.show_carts)
 
     def show_carts(self, answer, error):
-        if error or not answer:
-            return
+        if error or not answer or self.cart_levels_timer.isActive():
+            return   # (a change of the user's is about to be saved: its answer shows them)
         groups = answer.get("groups") or [{"name": "Radio jingles", "carts": answer.get("carts", [])}]
-        self.cart_groups = [{"name": g.get("name") or f"Group {i + 1}", "carts": {c["button"]: c for c in g.get("carts", [])}}
+        self.cart_levels = (answer.get("volume_db", 0), answer.get("duck_db", -8))   # for a group without its own
+        self.cart_groups = [{"name": g.get("name") or f"Group {i + 1}", "carts": {c["button"]: c for c in g.get("carts", [])},
+                             "volume_db": g.get("volume_db", self.cart_levels[0]), "duck_db": g.get("duck_db", self.cart_levels[1])}
                             for i, g in enumerate(groups)]
         if self.cart_group >= len(self.cart_groups):
             self.cart_group = 0
         self.carts = self.cart_groups[self.cart_group]["carts"]
         if not self.cart_levels_timer.isActive():   # not while a change of the user's is about to be saved
-            for box, value in ((self.duck, int(round(-answer.get("duck_db", -8)))), (self.cart_volume, int(round(answer.get("volume_db", 0))))):
-                box.blockSignals(True)   # set from the engine: not a change to save
-                box.setValue(value)
-                box.blockSignals(False)
+            self.show_cart_levels()
         self.show_cart_groups()
         self.draw_carts(self.carts)
 
+    def show_cart_levels(self):
+        """The volume and music dip of the group shown."""
+        group = self.cart_groups[self.cart_group]
+        for box, value in ((self.duck, int(round(-group.get("duck_db", -8)))), (self.cart_volume, int(round(group.get("volume_db", 0))))):
+            box.blockSignals(True)   # set from the engine or the group chosen: not a change to save
+            box.setValue(value)
+            box.blockSignals(False)
+
     def cart_levels_changed(self, _value):
+        group = self.cart_groups[self.cart_group]   # this group's, not every group's
+        group["volume_db"] = self.cart_volume.value()
+        group["duck_db"] = -self.duck.value()
         self.cart_levels_timer.start()
 
     def show_cart_groups(self):
@@ -3934,8 +3945,12 @@ class StudioWindow(QMainWindow):
 
     def cart_group_chosen(self, index):
         if 0 <= index < len(self.cart_groups):
+            if self.cart_levels_timer.isActive():   # the last group's change first
+                self.cart_levels_timer.stop()
+                self.save_carts()
             self.cart_group = index
             self.carts = self.cart_groups[index]["carts"]
+            self.show_cart_levels()
             self.draw_carts(self.carts)
 
     def cart_group_menu(self, anchor):
@@ -3954,7 +3969,7 @@ class StudioWindow(QMainWindow):
     def add_cart_group(self):
         name, ok = QInputDialog.getText(self, "Add a group", "Name of the group (e.g. Program 1 jingles):")
         if ok and name.strip():
-            self.cart_groups.append({"name": name.strip(), "carts": {}})
+            self.cart_groups.append({"name": name.strip(), "carts": {}, "volume_db": 0, "duck_db": self.cart_levels[1]})
             self.cart_group = len(self.cart_groups) - 1
             self.carts = self.cart_groups[-1]["carts"]
             self.save_carts()
@@ -4126,11 +4141,11 @@ class StudioWindow(QMainWindow):
 
     def save_carts(self):
         keys = ("button", "name", "file", "color", "volume_db", "duck_db", "loop")
-        groups = [{"name": g["name"], "carts": [{k: c[k] for k in keys if c.get(k) is not None}
-                                                for c in sorted(g["carts"].values(), key=lambda c: c["button"])]}
+        groups = [{"name": g["name"], "volume_db": g.get("volume_db", 0), "duck_db": g.get("duck_db", -8),
+                   "carts": [{k: c[k] for k in keys if c.get(k) is not None} for c in sorted(g["carts"].values(), key=lambda c: c["button"])]}
                   for g in self.cart_groups]
-        self.api.call("POST", "/carts", {"duck_db": -self.duck.value(), "volume_db": self.cart_volume.value(), "groups": groups},
-                      self.carts_saved)
+        volume_db, duck_db = self.cart_levels
+        self.api.call("POST", "/carts", {"duck_db": duck_db, "volume_db": volume_db, "groups": groups}, self.carts_saved)
 
     def carts_saved(self, answer, error):
         if error:
