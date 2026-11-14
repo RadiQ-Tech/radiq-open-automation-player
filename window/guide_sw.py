@@ -22,9 +22,13 @@ washa <i>Start with Windows</i> katika <a href="page:options">Settings › Optio
 <p>Juu ya dirisha kuna wimbo ulio hewani, umefika wapi, kinachofuata, saa na tukio lijalo la muda. Kibao
 kinaonyesha PLAYING, PAUSED au STOPPED; kinakuwa chekundu na DEAD AIR <a href="page:silence">kengele ya
 ukimya</a> inapolia, na ENGINE OFFLINE dirisha lisipoifikia engine.</p>
-<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> (inauliza kwanza) na <b>Next</b> zinaongoza foleni. Kisanduku cha
-crossfade kinaweka nyimbo zipishane kwa sekunde ngapi (0 = bila pengo). Sauti (volume) ni ya kompyuta hii
-tu, si ya stream.</p>
+<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> na <b>Next</b> zinaongoza foleni (Stop inaweza kuuliza kwanza:
+Options › General › Ask first). Play inawaka wakati inapiga, Pause (rangi ya machungwa) ikiwa imesimamishwa
+kwa muda; wimbo uliosimamishwa unaendelea pale ulipoishia. Kando yake, <b>Repeat playlist</b> (kila
+kilichopigwa kinarudi mwisho wa foleni) na <b>Repeat track</b> (wimbo ulio hewani unarudiwa tena na tena;
+Next inaenda wimbo unaofuata). Matukio ya RadiQ na voice tracks hayarudiwi. Kisanduku cha crossfade
+kinaweka nyimbo zipishane kwa sekunde ngapi (0 = bila pengo). Sauti (volume) ni ya kompyuta hii tu, si ya
+stream; bofya spika kuzima sauti na tena kuirudisha (stream inaendelea).</p>
 <p>Kando ya mita ya sauti, <b>LIM</b> inaonyesha limiter inapunguza redio kiasi gani ili chochote kisizidi
 -1 dBFS: rangi ya machungwa mara kwa mara ni kawaida; nyekundu (zaidi ya dB 6) maana yake muziki uko juu
 mno: punguza loudness target katika <a href="page:options">Options › Sound › Files</a>.</p>
@@ -34,7 +38,7 @@ mno: punguza loudness target katika <a href="page:options">Options › Sound ›
 <i>File › Add files…</i> (Ctrl+O) inaongeza mwishoni, <i>Play next…</i> (Ctrl+Shift+O) inaweka faili mbele.
 Playlist (.m3u, .m3u8, .pls) zinafunguliwa kuwa nyimbo zake. Chagua mistari na ubonyeze Delete kuiondoa.</p>
 <p>Wimbo ulio hewani ni mstari wa kwanza, wa kijani, wenye ■ ya kusimamisha. Bofya ▶ kwenye mstari mwingine
-wowote kuupiga sasa hivi (wimbo ulio hewani unafifia haraka). Buruta nyimbo au folda nzima kwenye foleni
+wowote, au ubofye mara mbili, kuupiga sasa hivi (wimbo ulio hewani unafifia haraka). Buruta nyimbo au folda nzima kwenye foleni
 kutoka <b>Files</b>, <b>Library</b> au Windows Explorer: zinaingia pale unapoziachia (mstari unaonyesha
 wapi); folda inaleta nyimbo zake zote, kwa mpangilio wa majina.</p>
 <p><b>Files</b> (kando ya Library) inaonyesha folda za kompyuta hii: chagua moja kuona nyimbo zake, au andika

@@ -41,8 +41,12 @@ the PC logs in, turn on <i>Start with Windows</i> in <a href="page:options">Sett
 next timed event. The badge says PLAYING, PAUSED or STOPPED; it turns red with DEAD AIR when the
 <a href="page:silence">silence alarm</a> goes off, and with ENGINE OFFLINE when the window can't reach the
 engine.</p>
-<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> (it asks first) and <b>Next</b> control the queue. The crossfade
-box sets how much songs overlap (0 = gapless). The volume is this PC's output only, not the stream.</p>
+<p><b>Play</b>, <b>Pause</b>, <b>Stop</b> and <b>Next</b> control the queue (Stop can ask first: Options ›
+General › Ask first). Play is lit while playing, Pause (amber) while paused; a paused song goes on from where
+it was. Beside them, <b>Repeat playlist</b> (each item played goes back to the end of the queue) and <b>Repeat
+track</b> (the song on air plays again and again; Next goes on to the next song). RadiQ's events and voice
+tracks are never repeated. The crossfade box sets how much songs overlap (0 = gapless). The volume is this
+PC's output only, not the stream; click the speaker to mute it and again to unmute (the stream goes on).</p>
 <p>Next to the level meter, <b>LIM</b> shows how much the limiter is turning the station down so nothing is
 louder than -1 dBFS: amber is normal now and then; red (more than 6 dB) means the music is too loud: lower
 the loudness target in <a href="page:options">Options › Sound › Files</a>.</p>
@@ -51,8 +55,8 @@ the loudness target in <a href="page:options">Options › Sound › Files</a>.</
 <p>The queue is what plays next, top first, with the time each item is expected on air (<i>Starts</i>).
 <i>File › Add files…</i> (Ctrl+O) adds to the end, <i>Play next…</i> (Ctrl+Shift+O) puts files first.
 Playlists (.m3u, .m3u8, .pls) are opened into their songs. Select rows and press Delete to remove them.</p>
-<p>The song on air is the first row, green, with ■ to stop. Click ▶ on any other row to play it now (the song
-on air fades out quickly). Drag songs or whole folders onto the queue from <b>Files</b>, the <b>Library</b> or
+<p>The song on air is the first row, green, with ■ to stop. Click ▶ on any other row, or double-click it, to play it
+now (the song on air fades out quickly). Drag songs or whole folders onto the queue from <b>Files</b>, the <b>Library</b> or
 Windows Explorer: they go where you drop them (a line shows where); a folder brings all its songs, in name
 order.</p>
 <p><b>Files</b> (beside the Library) shows this PC's folders: choose one to see its songs, or type in the
