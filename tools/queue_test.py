@@ -461,14 +461,14 @@ def window_checks(media, appdata, engine, results):
     wait(lambda: any(e.get("id") == made.get("id") for e in getattr(window, "events", None) or []), 4.0)
     event = next(e for e in window.events if e["id"] == made["id"])
     dialog = w.EventDialog(window, event)
-    shown = (dialog.windowTitle(), dialog.time_24(), [b.isChecked() for b in dialog.day_boxes][:3], dialog.until_on.isChecked(),
+    shown = (dialog.windowTitle(), dialog.time_24(), [d in dialog.days_at("07:30:15") for d in (1, 2, 3)], dialog.until_on.isChecked(),
              dialog.from_on.isChecked(), dialog.hard.isChecked(), dialog.event_data()["end_date"], len(dialog.files))
     results.append(check("Edit: the dialog shows the event's time, days, dates, start and files",
                          shown == ("Edit timed event", "07:30:15", [True, False, True], True, False, False, "2030-01-31", 1), shown))
     dialog.close()
     real_exec = w.EventDialog.exec
-    w.EventDialog.exec = lambda self: (self.half.setCurrentIndex(1), self.name.setText("Evening news"),
-                                       w.QDialog.DialogCode.Accepted)[2]
+    w.EventDialog.exec = lambda self: (self.half.setCurrentIndex(1), self.change_slot(), self.name.setText("Evening news"),
+                                       w.QDialog.DialogCode.Accepted)[3]
     row = next(r for r in range(window.events_table.rowCount())
                if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == made["id"])
     window.events_table.selectRow(row)
@@ -485,20 +485,32 @@ def window_checks(media, appdata, engine, results):
     results.append(check("...an event that isn't there: 404", code == 404, (code, answer)))
     call("DELETE", f"/events/{made['id']}")
 
-    # several times in the dialog: loaded as a list, the boxes edit the one chosen, Add time adds one
-    dialog = w.EventDialog(window, {"name": "Twice", "time": "07:00:00", "days": [1, 2, 3, 4, 5], "files": ["a.wav"],
-                                    "more_times": [{"time": "09:00:30", "days": [6, 7]}]})
-    first = dialog.times_list.count()
-    dialog.times_list.setCurrentRow(1)
-    shown = (dialog.time_24(), [b.isChecked() for b in dialog.day_boxes])
+    # the dialog's grid: a row per time (in time order), a column per day; the files come first, then the name
+    dialog = w.EventDialog(window, {"name": "Twice", "time": "09:00:30", "days": [6, 7], "files": ["a.wav"],
+                                    "more_times": [{"time": "07:00:00", "days": [1, 2, 3, 4, 5]}]})
+    form = dialog.layout()
+    labels = [form.itemAt(r, w.QFormLayout.ItemRole.LabelRole).widget().text() for r in range(form.rowCount())
+              if form.itemAt(r, w.QFormLayout.ItemRole.LabelRole) and form.itemAt(r, w.QFormLayout.ItemRole.LabelRole).widget()]
+    rows = [dialog.grid.verticalHeaderItem(r).text() for r in range(dialog.grid.rowCount())]
+    ticks = [[dialog.grid.item(r, c).text() == "✓" for c in range(7)] for r in range(dialog.grid.rowCount())]
+    results.append(check("Grid: Plays first, then Name; a row per time in order, its days ticked",
+                         labels[:4] == ["Plays", "Name", "Time", "Days"] and rows == ["7:00:00 AM", "9:00:30 AM"]
+                         and ticks == [[True] * 5 + [False] * 2, [False] * 5 + [True] * 2], (labels, rows, ticks)))
+    dialog.toggle_cell(1, 0)   # 9:00:30 on Monday too; it becomes the chosen row
+    chosen = dialog.time_24()
     dialog.minute.setValue(15)
-    dialog.add_slot()
+    dialog.change_slot()        # 9:15:30
+    dialog.hour.setValue(10)
+    dialog.add_slot()           # 10:15:30, every day
+    dialog.toggle_cell(2, 6)    # not on Sunday
+    dialog.toggle_day(6)        # Sunday: not at every time, so ticked at all of them
+    dialog.toggle_slot(0)       # 7:00: not every day, so every day
     data = dialog.event_data()
     dialog.close()
-    results.append(check("Times: the dialog lists each time; choosing one shows it; changed and one added, all saved",
-                         first == 2 and shown == ("09:00:30", [False] * 5 + [True] * 2) and data["time"] == "07:00:00"
-                         and data["more_times"] == [{"time": "09:15:30", "days": [6, 7]}, {"time": "10:15:30", "days": [6, 7]}],
-                         (first, shown, data.get("more_times"))))
+    results.append(check("...a box, a time and a day clicked; a time changed and one added: all saved",
+                         chosen == "09:00:30" and data["time"] == "07:00:00" and data["days"] == [1, 2, 3, 4, 5, 6, 7]
+                         and data["more_times"] == [{"time": "09:15:30", "days": [1, 6, 7]}, {"time": "10:15:30", "days": [1, 2, 3, 4, 5, 6, 7]}],
+                         (chosen, data["days"], data["more_times"])))
     # a block: three events at the same time listed "1 of 3"...; the menu moves one first; disable greys it
     ids = [call("POST", "/events", {"name": f"Block {n}", "time": "23:59:00", "files": [str(media / "x.wav")]})[1]["id"] for n in (1, 2, 3)]
     window.refresh_lists()
