@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorD
                              QDateEdit, QFrame, QGridLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
-                             QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
+                             QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
                              QVBoxLayout, QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -269,7 +269,7 @@ class SongRulesDialog(QDialog):
             self.tempo.setCurrentIndex(max(self.tempo.findData(current.get("tempo")), 0))
         self.rotation.setToolTip("How often the music scheduler picks it, against the other songs of its category "
                                  "(always within the separation rules)")
-        self.tempo.setToolTip("For the rule on the Music tab: at most so many songs of one tempo in a row")
+        self.tempo.setToolTip("For the rule in Music scheduling: at most so many songs of one tempo in a row")
         form.addRow("Rotation", self.rotation)
         form.addRow("Tempo", self.tempo)
         self.mood = QComboBox()
@@ -283,7 +283,7 @@ class SongRulesDialog(QDialog):
             self.mood.setCurrentText(current.get("mood") or self.NONE)
         self.mood.lineEdit().setMaxLength(30)
         self.mood.setToolTip("A word of your own (Worship, Love, Party…): pick one or type a new one. For the mood "
-                             "rules on the Music tab and the moods an hour clock prefers.")
+                             "rules in Music scheduling and the moods an hour clock prefers.")
         form.addRow("Mood", self.mood)
         layout.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -2275,7 +2275,34 @@ class StudioWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setIconSize(QSize(16, 16))
         self.tabs.addTab(self.build_queue(), theme.icon("queue", theme.TEXT_DIM), "Log")
-        self.tabs.addTab(self.build_music(), theme.icon("music", theme.TEXT_DIM), "Music scheduling")
+        # music scheduling is set-up work: its own window (Tools › Music scheduling), opened from beside the tab
+        open_music = QPushButton("  Music scheduling…")
+        open_music.setObjectName("flat")
+        open_music.setIcon(theme.icon("music", theme.TEXT_SOFT))
+        open_music.setIconSize(QSize(15, 15))
+        open_music.setToolTip("Categories, hour clocks, the week and the rules")
+        open_music.clicked.connect(self.show_music_window)
+        self.tabs.setCornerWidget(open_music, Qt.Corner.TopRightCorner)
+        self.music_window = QDialog(self)
+        self.music_window.setWindowTitle("Music scheduling")
+        self.music_window.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        self.music_window.resize(1180, 760)
+        holder = QVBoxLayout(self.music_window)
+        holder.setContentsMargins(6, 6, 6, 6)
+        holder.addWidget(self.build_music(), 1)
+        row = QHBoxLayout()
+        row.setContentsMargins(10, 4, 10, 6)
+        row.addStretch()
+        save = QPushButton("Save")
+        save.setObjectName("primary")
+        save.setMinimumWidth(110)
+        save.setToolTip("Save everything in this window: categories, clocks, the week, the rules and timing")
+        save.clicked.connect(self.save_music)
+        row.addWidget(save)
+        close = QPushButton("Close")
+        close.clicked.connect(self.music_window.close)
+        row.addWidget(close)
+        holder.addLayout(row)
         column.addWidget(self.tabs, 1)
         split.addWidget(left)
         right = QWidget()
@@ -2303,7 +2330,6 @@ class StudioWindow(QMainWindow):
         self.update_found = None
         QTimer.singleShot(15000, self.daily_update_check)
         self.side_tabs.currentChanged.connect(lambda _: self.library_tab_shown())
-        self.tabs.currentChanged.connect(lambda index: index == 1 and self.load_music())
         QTimer.singleShot(0, self.library_tab_shown)
         for n in range(1, 13):
             QShortcut(QKeySequence(f"F{n}"), self, activated=lambda n=n: self.press_cart(n))
@@ -2597,7 +2623,7 @@ class StudioWindow(QMainWindow):
         menu.addAction(a["voice"])
         menu.addAction(self.action("Voice tracking ahead…", "calendar", self.plan_ahead, None,
                                    "Plan a coming hour's music and record the links between its songs"))
-        menu.addAction(self.action("Music scheduling", "music", lambda: self.tabs.setCurrentIndex(1), None,
+        menu.addAction(self.action("Music scheduling", "music", self.show_music_window, None,
                                    "Categories, hour clocks and the week"))
         menu.addAction(self.action("Jingle buttons", "grid", lambda: self.side_tabs.setCurrentIndex(1)))
         menu.addSeparator()
@@ -2919,9 +2945,18 @@ class StudioWindow(QMainWindow):
         return page
 
     def build_music(self):
+        # it scrolls when the window is short: the deck on air takes the top of this column
+        scroll = QScrollArea()
+        scroll.setObjectName("music_scroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page = QWidget()
+        page.setObjectName("music_page")
+        scroll.setWidget(page)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
         top = QHBoxLayout()
         self.music_on = QCheckBox("Fill the queue automatically from the hour clocks")
         self.music_on.setToolTip("While playing, the queue is kept topped up with songs; RadiQ's events still cut in")
@@ -2933,7 +2968,10 @@ class StudioWindow(QMainWindow):
         top.addWidget(self.music_info)
         layout.addLayout(top)
 
-        columns = QHBoxLayout()
+        columns_holder = QWidget()
+        columns_holder.setMinimumHeight(360)
+        columns = QHBoxLayout(columns_holder)
+        columns.setContentsMargins(0, 0, 0, 0)
         # categories
         box = QGroupBox("Categories")
         inner = QVBoxLayout(box)
@@ -2947,13 +2985,15 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
-        columns.addWidget(box, 1)
+        box.setMinimumWidth(290)
+        columns.addWidget(box, 3)
         # clocks and their slots
         box = QGroupBox("Hour clocks")
         inner = QVBoxLayout(box)
         self.clock_list = QListWidget()
         self.clock_list.setObjectName("bordered")
         self.clock_list.currentRowChanged.connect(lambda _: self.show_slots())
+        self.clock_list.setMinimumHeight(70)
         self.clock_list.setMaximumHeight(110)
         inner.addWidget(self.clock_list)
         row = QHBoxLayout()
@@ -2974,17 +3014,19 @@ class StudioWindow(QMainWindow):
         inner.addWidget(QLabel("Plays in turn, round and round through the hour:"))
         self.slot_list = QListWidget()
         self.slot_list.setObjectName("bordered")
+        self.slot_list.setMinimumHeight(80)
         inner.addWidget(self.slot_list)
         row = QHBoxLayout()
         self.slot_category = QComboBox()
-        self.slot_category.setMinimumWidth(150)
+        self.slot_category.setMinimumWidth(110)
         row.addWidget(self.slot_category, 1)
         for text, slot in (("Add", self.add_slot), ("Remove", self.remove_slot), ("↑", lambda: self.move_slot(-1)), ("↓", lambda: self.move_slot(1))):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
-        columns.addWidget(box, 1)
+        box.setMinimumWidth(380)
+        columns.addWidget(box, 4)
         # the week
         box = QGroupBox("Week: which clock runs when")
         inner = QVBoxLayout(box)
@@ -3000,104 +3042,95 @@ class StudioWindow(QMainWindow):
         inner.addWidget(self.week)
         row = QHBoxLayout()
         self.week_clock = QComboBox()
-        self.week_clock.setMinimumWidth(150)
+        self.week_clock.setMinimumWidth(110)
         row.addWidget(self.week_clock, 1)
-        button = QPushButton("Set for the selected hours")
+        button = QPushButton("Set")
+        button.setToolTip("Set the chosen clock for the hours selected in the week")
         button.clicked.connect(self.set_week_cells)
         row.addWidget(button)
         inner.addLayout(row)
-        columns.addWidget(box, 3)
-        layout.addLayout(columns, 1)
+        box.setMinimumWidth(300)
+        columns.addWidget(box, 4)
+        layout.addWidget(columns_holder, 1)
 
-        row = QHBoxLayout()
-        form = QFormLayout()
+        def grid_box(title):
+            box = QGroupBox(title)
+            grid = QGridLayout(box)
+            grid.setHorizontalSpacing(10)
+            grid.setVerticalSpacing(8)
+            grid.setColumnStretch(4, 1)
+            grid.setColumnMinimumWidth(2, 180)
+            return box, grid
+
+        def label(text):
+            shown = QLabel(text)
+            shown.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            return shown
+
+        # the rules
+        box, grid = grid_box("Rules")
         self.default_clock = QComboBox()
-        self.default_clock.setMinimumWidth(210)
         self.default_clock.setToolTip("For the hours the week leaves empty")
-        form.addRow("Other hours", self.default_clock)
-        row.addLayout(form)
-        form = QFormLayout()
+        self.keep_queued = QSpinBox()
+        self.keep_queued.setRange(1, 20)
         self.song_gap = QSpinBox()
-        self.song_gap.setMinimumWidth(130)
         self.song_gap.setRange(0, 7 * 24 * 60)
         self.song_gap.setSuffix(" min")
-        form.addRow("Same song again after", self.song_gap)
-        row.addLayout(form)
-        form = QFormLayout()
         self.artist_gap = QSpinBox()
-        self.artist_gap.setMinimumWidth(130)
         self.artist_gap.setRange(0, 24 * 60)
         self.artist_gap.setSuffix(" min")
-        form.addRow("Same artist again after", self.artist_gap)
-        row.addLayout(form)
-        form = QFormLayout()
-        self.keep_queued = QSpinBox()
-        self.keep_queued.setMinimumWidth(80)
-        self.keep_queued.setRange(1, 20)
-        form.addRow("Songs kept in the queue", self.keep_queued)
-        row.addLayout(form)
-        row.addStretch()
-        save = QPushButton("Save")
-        save.setObjectName("primary")
-        save.clicked.connect(self.save_music)
-        row.addWidget(save)
-        layout.addLayout(row)
-        # timing: the songs before RadiQ's events (and the top of the hour) are picked to reach them on time
-        row = QHBoxLayout()
-        self.time_events = QCheckBox("Time the music to RadiQ's events")
-        self.time_events.setToolTip("Near an event, the songs are picked so the music reaches it on time "
-                                    "(a hard event doesn't cut a song in the middle; a soft one doesn't wait).")
-        row.addWidget(self.time_events)
-        self.time_hour = QCheckBox("and to the top of every hour")
-        self.time_hour.setToolTip("The hour's clock then starts at :00")
-        row.addWidget(self.time_hour)
-        form = QFormLayout()
-        self.timing_filler = QComboBox()
-        self.timing_filler.setMinimumWidth(170)
-        self.timing_filler.setToolTip("Short items (jingles, IDs) that fill the last seconds")
-        form.addRow("Fillers", self.timing_filler)
-        row.addLayout(form)
-        form = QFormLayout()
-        self.timing_overrun = QSpinBox()
-        self.timing_overrun.setMinimumWidth(90)
-        self.timing_overrun.setRange(0, 60)
-        self.timing_overrun.setSuffix(" s")
-        self.timing_overrun.setToolTip("How far the music may run past the event: a hard event fades it out there, "
-                                       "a soft one waits")
-        form.addRow("Run past it at most", self.timing_overrun)
-        row.addLayout(form)
-        row.addStretch()
-        layout.addLayout(row)
-        # the tempo and mood rules
-        row = QHBoxLayout()
-        form = QFormLayout()
         self.same_tempo = QSpinBox()
-        self.same_tempo.setMinimumWidth(110)
         self.same_tempo.setRange(0, 10)
         self.same_tempo.setSpecialValueText("no rule")
         self.same_tempo.setToolTip("At most this many songs of one tempo in a row (set a song's tempo with "
                                    "Song rules… in the Library)")
-        form.addRow("Same tempo in a row at most", self.same_tempo)
-        row.addLayout(form)
-        form = QFormLayout()
-        self.smooth_tempo = QCheckBox("No slow song straight to a fast one")
-        self.smooth_tempo.setToolTip("Slow to fast (or fast to slow) only through a medium song, so the tempo "
-                                     "changes smoothly. Songs without a tempo don't count.")
-        form.addRow("Tempo changes", self.smooth_tempo)
-        row.addLayout(form)
-        form = QFormLayout()
         self.same_mood = QSpinBox()
-        self.same_mood.setMinimumWidth(110)
         self.same_mood.setRange(0, 10)
         self.same_mood.setSpecialValueText("no rule")
         self.same_mood.setToolTip("At most this many songs of one mood in a row (set a song's mood with "
                                   "Song rules… in the Library)")
-        form.addRow("Same mood in a row at most", self.same_mood)
-        row.addLayout(form)
-        row.addStretch()
-        layout.addLayout(row)
+        self.smooth_tempo = QCheckBox("No slow song straight to a fast one")
+        self.smooth_tempo.setToolTip("Slow to fast (or fast to slow) only through a medium song, so the tempo "
+                                     "changes smoothly. Songs without a tempo don't count.")
+        for row, pairs in enumerate(((("Other hours", self.default_clock), ("Songs kept in the log", self.keep_queued)),
+                                     (("Same song again after", self.song_gap), ("Same artist again after", self.artist_gap)),
+                                     (("Same tempo in a row", self.same_tempo), ("Same mood in a row", self.same_mood)))):
+            for side, (text, field) in enumerate(pairs):
+                field.setMinimumWidth(240 if isinstance(field, QComboBox) else 130)
+                grid.addWidget(label(text), row, side * 2)
+                grid.addWidget(field, row, side * 2 + 1)
+        grid.addWidget(self.smooth_tempo, 3, 1, 1, 3)
+        layout.addWidget(box)
+
+        # timing: the songs before RadiQ's events (and the top of the hour) are picked to reach them on time
+        box, grid = grid_box("Timing")
+        self.time_events = QCheckBox("Time the music to RadiQ's events")
+        self.time_events.setToolTip("Near an event, the songs are picked so the music reaches it on time "
+                                    "(a hard event doesn't cut a song in the middle; a soft one doesn't wait).")
+        self.time_hour = QCheckBox("and to the top of every hour")
+        self.time_hour.setToolTip("The hour's clock then starts at :00")
+        self.timing_filler = QComboBox()
+        self.timing_filler.setToolTip("Short items (jingles, IDs) that fill the last seconds")
+        self.timing_overrun = QSpinBox()
+        self.timing_overrun.setRange(0, 60)
+        self.timing_overrun.setSuffix(" s")
+        self.timing_overrun.setToolTip("How far the music may run past the event: a hard event fades it out there, "
+                                       "a soft one waits")
+        checks = QHBoxLayout()
+        checks.setSpacing(18)
+        checks.addWidget(self.time_events)
+        checks.addWidget(self.time_hour)
+        checks.addStretch()
+        grid.addLayout(checks, 0, 0, 1, 4)
+        for side, (text, field) in enumerate((("Fillers", self.timing_filler), ("Run past it at most", self.timing_overrun))):
+            field.setMinimumWidth(240 if isinstance(field, QComboBox) else 130)
+            grid.addWidget(label(text), 1, side * 2)
+            grid.addWidget(field, 1, side * 2 + 1)
+        layout.addWidget(box)
+
+        layout.addStretch()
         self.music = {}
-        return page
+        return scroll
 
     def build_carts(self):
         page = QWidget()
@@ -3805,6 +3838,12 @@ class StudioWindow(QMainWindow):
         self.show_carts(answer, None)
 
     # --- music scheduling ---
+
+    def show_music_window(self):
+        self.load_music()
+        self.music_window.show()
+        self.music_window.raise_()
+        self.music_window.activateWindow()
 
     def load_music(self):
         self.api.call("GET", "/music", done=self.show_music)

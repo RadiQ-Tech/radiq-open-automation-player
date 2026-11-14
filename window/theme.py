@@ -345,6 +345,7 @@ QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:hover {{ background: {LINE}; }}
 QTableWidget#log::item {{ padding: 4px 8px; }}
 QPushButton::menu-indicator {{ image: none; width: 0px; }}
+QScrollArea#music_scroll, QWidget#music_page {{ background: transparent; }}
 QTabWidget#side QTabBar::tab {{ padding: 9px 10px 9px 8px; margin-right: 2px; }}
 """
 
