@@ -1,6 +1,7 @@
 """Checks the engine's watchdog (radiq-engine --supervise) and the start-at-logon entry:
 
-- one engine and one watchdog per data folder;
+- one engine and one watchdog per data folder; a watchdog stops when another engine has its folder or
+  its address (so Quit leaves nothing running);
 - a killed engine is started again and plays on (resume_on_start), with the next song;
 - a crash (panic) and a hang (no answer for 30 s) are restarted too;
 - POST /api/quit ends the engine and the watchdog;
@@ -98,6 +99,35 @@ def main():
         results.append(check("a second engine on the same data folder refuses", second.returncode == 5, f"exit code {second.returncode}"))
         again = subprocess.run([str(EXE), "--supervise", *args], capture_output=True, timeout=10)
         results.append(check("a second watchdog quits", again.returncode == 0, f"exit code {again.returncode}"))
+
+        # a watchdog on another data folder but the same address: it never takes the port over
+        other = work / "other"
+        stray = subprocess.run([str(EXE), "--supervise", "--device", "null", "--data-dir", str(other), "--listen", f"127.0.0.1:{PORT}"],
+                               capture_output=True, timeout=20)
+        other_log = (other / "engine.log").read_text(encoding="utf-8", errors="replace") if (other / "engine.log").exists() else ""
+        results.append(check("a watchdog whose address another engine answers stops (no retrying for the port)",
+                             stray.returncode == 0 and "another engine answers" in other_log, f"exit code {stray.returncode}"))
+
+        # an engine started by hand, then a watchdog for its folder: the watchdog stops; Quit leaves nothing
+        hand_data = work / "hand"
+        hand_api = "http://127.0.0.1:9395/api"
+        hand = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(hand_data), "--listen", "127.0.0.1:9395"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def hand_up():
+            try:
+                with urllib.request.urlopen(hand_api + "/status", timeout=2) as r:
+                    return json.loads(r.read())
+            except Exception:
+                return None
+        wait_for(hand_up, 10)
+        late = subprocess.run([str(EXE), "--supervise", "--device", "null", "--data-dir", str(hand_data), "--listen", "127.0.0.1:9395"],
+                              capture_output=True, timeout=20)
+        results.append(check("a watchdog for a folder an engine already uses stops", late.returncode == 0, f"exit code {late.returncode}"))
+        urllib.request.urlopen(urllib.request.Request(hand_api + "/quit", data=b"{}", method="POST"), timeout=3).read()
+        hand.wait(10)
+        time.sleep(3)
+        results.append(check("...so when that engine quits, nothing starts it again", hand_up() is None))
 
         # killed: started again, plays on with the next song
         old = status()
