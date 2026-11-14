@@ -3232,7 +3232,8 @@ class StudioWindow(QMainWindow):
         self.cart_volume = QSpinBox()
         self.cart_volume.setRange(-30, 10)
         self.cart_volume.setSuffix(" dB")
-        self.cart_volume.setMinimumWidth(86)
+        self.cart_volume.setMinimumWidth(104)   # room for "-30 dB" beside the arrows
+        self.cart_volume.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.cart_volume.setToolTip("The volume of all jingles (each button can add its own: right-click it)")
         self.cart_volume.editingFinished.connect(self.save_carts)
         levels.addWidget(self.cart_volume)
@@ -3241,17 +3242,13 @@ class StudioWindow(QMainWindow):
         self.duck = QSpinBox()
         self.duck.setRange(0, 40)
         self.duck.setSuffix(" dB")
-        self.duck.setMinimumWidth(86)
+        self.duck.setMinimumWidth(104)   # room for "-30 dB" beside the arrows
+        self.duck.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.duck.setToolTip("How much quieter the music (the playlist) gets while a jingle plays; 0 = not at all. "
                              "A button can have its own: right-click it")
         self.duck.editingFinished.connect(self.save_carts)
         levels.addWidget(self.duck)
         levels.addStretch()
-        hint = QLabel("F1-F12 · right-click")
-        hint.setObjectName("muted")
-        hint.setToolTip("Click to play, click again to stop  ·  right-click to set a button (file, name, colour, "
-                        "volume, music dip, loop)  ·  F1-F12 play buttons 1-12 of the group shown")
-        levels.addWidget(hint)
         layout.addLayout(levels)
         grid = QGridLayout()
         grid.setSpacing(8)
@@ -3268,6 +3265,12 @@ class StudioWindow(QMainWindow):
         for column in range(4):
             grid.setColumnStretch(column, 1)
         layout.addLayout(grid, 1)
+        # under the buttons, where it doesn't squeeze the volume boxes
+        hint = QLabel("Click to play, again to stop · right-click to set a button · F1-F12: buttons 1-12")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        hint.setToolTip("Right-click a button to set its file, name, colour, volume, music dip or loop, or move it to another group")
+        layout.addWidget(hint)
         self.cart_groups = [{"name": "Radio jingles", "carts": {}}]
         self.cart_group = 0
         self.carts = self.cart_groups[0]["carts"]
