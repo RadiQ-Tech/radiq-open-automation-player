@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from e2e_test import EXE, check, tone  # noqa: E402
 
 PORT = 9358
+KEEP = []   # Qt objects kept alive until os._exit (see window_checks)
 API = f"http://127.0.0.1:{PORT}/api"
 
 
@@ -316,6 +317,38 @@ def window_checks(media, appdata, engine, results):
                 return True
             time.sleep(0.02)
         return False
+
+    # the cue points window: Listen without a headphones output says so on a line of its own (the file's
+    # details stay) with a link to choose them; a marker near the end has its name on the left of its line
+    cue = w.CueDialog(window, str(media / "x.wav"))
+    cue.resize(780, 600)
+    cue.show()
+    wait(lambda: bool(cue.wave.peaks) and "Length" in cue.about.text(), 10.0)
+    details = cue.about.text()
+    use, box, _ = cue.fields["mix"]
+    use.setChecked(True)
+    box.setValue(29.8)
+    cue.listen_mix()
+    told = wait(lambda: "No headphones output" in cue.listen_note.text() and cue.listen_note.isVisible(), 5.0)
+    opened = []
+    real_options = window.show_options
+    window.show_options = lambda page=None: opened.append(page)
+    cue.listen_note.linkActivated.emit("options")
+    window.show_options = real_options
+    from PyQt6.QtGui import QPainter, QImage
+    image = QImage(cue.wave.size(), QImage.Format.Format_ARGB32)
+    painter = QPainter(image)
+    width = painter.fontMetrics().horizontalAdvance("mix")
+    edge = cue.wave.width() - 4
+    at = cue.wave.label(painter, edge, 12, "mix")   # right at the edge: on the left of the line
+    middle = cue.wave.label(painter, 100, 12, "mix")
+    painter.end()
+    cue.close()
+    wait(lambda: not window.api.pending, 5.0)   # its requests answered before it goes (a reply to a gone dialog crashed)
+    results.append(check("cue points: Listen without headphones says so under Listen, the file's details kept; "
+                         "the link opens Options › Output; a label at the edge is drawn on the left",
+                         told and cue.about.text() == details and opened == ["Output"] and cue.listen_note.isHidden()
+                         and at + width < edge and middle > 100, (cue.listen_note.text()[:60], opened, at, middle)))
 
     # the window opened before its engine answers (as when it starts the engine): the saved jingles still
     # show once the engine is up
@@ -806,6 +839,9 @@ def window_checks(media, appdata, engine, results):
     except subprocess.TimeoutExpired:
         code = None
     results.append(check("setting on: closing the window closes the engine", code == 0, f"exit code {code}"))
+    # the window's Qt objects are kept until the test ends with os._exit, as the window itself does: freeing
+    # them here crashed now and then (an access violation in Qt's teardown, after every check had passed)
+    KEEP.append(dict(locals()))
 
 
 def main():
