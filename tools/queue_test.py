@@ -604,6 +604,26 @@ def window_checks(media, appdata, engine, results):
     results.append(check("...the right-click menu: Edit, Enable, Disable, Move, Run now, Delete",
                          menus and all(any(t.startswith(x) for t in menus[0]) for x in ("Edit", "Enable", "Disable", "Move", "Run now", "Delete")),
                          menus))
+    # the Events menu in the menu bar: everything about events, for the one chosen in the list; greyed without one
+    bar_menu = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Events")
+    window.events_table.selectRow(row)   # Block 1, enabled, first of its block
+    window.update_events_menu()
+    texts = [x.text() for x in bar_menu.actions() if x.text()]
+    acts = window.event_menu_actions
+    chosen_ok = (acts["edit"].isEnabled() and "Block 1" in acts["edit"].text() and acts["disable"].isEnabled()
+                 and not acts["enable"].isEnabled() and not acts["up"].isEnabled() and acts["down"].isEnabled())
+    window.events_table.clearSelection()
+    window.update_events_menu()
+    none_ok = not any(acts[k].isEnabled() for k in ("edit", "enable", "disable", "run", "delete")) and not window.event_move_menu.isEnabled()
+    playback = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Playback")
+    settings_menu = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Settings")
+    icons = [x.icon().cacheKey() for x in settings_menu.actions() if x.text().replace("&", "") in ("Options…", "Theme")]
+    results.append(check("the Events menu: new, show the list, edit/enable/disable/move/run/delete the chosen one (greyed "
+                         "without one), the reminder; not in Playback; Theme's icon not Options'",
+                         all(any(t.startswith(x) for t in texts) for x in ("New timed event", "Show the events list", "Edit", "Enable",
+                                                                            "Disable", "Move", "Run now", "Delete", "Reminder"))
+                         and chosen_ok and none_ok and not any("event" in x.text().lower() for x in playback.actions())
+                         and len(icons) == 2 and icons[0] != icons[1], (texts, chosen_ok, none_ok, icons)))
     # a cell's own text colour is drawn (Windows 11's style drew every cell alike: an event turned off wasn't grey)
     table = w.QTableWidget(1, 1)
     table.setItemDelegate(w.theme.TextColours(table))

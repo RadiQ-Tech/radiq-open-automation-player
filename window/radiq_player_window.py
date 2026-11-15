@@ -3194,7 +3194,7 @@ class StudioWindow(QMainWindow):
             "stream": self.action("Streaming…", "stream", self.edit_stream, None, "Send the station to an Icecast or Shoutcast server"),
             "input": self.action("Mic / line input…", "mic", self.edit_input, None, "Which input the Mic button opens, its gain and the dip"),
             "silence": self.action("Silence alarm…", "bell", self.edit_silence, None, "What to do when the station goes silent"),
-            "event": self.action("New timed event…", "calendar", self.new_event, None, "Play something at a set time"),
+            "event": self.action("New timed event…", "calendar", self.new_event, "Ctrl+E", "Play something at a set time"),
             "options": self.action("Options…", "sliders", lambda: self.show_options(), "Ctrl+,",
                                    "Start-up, theme, sound card, trimming and loudness"),
         }
@@ -3217,12 +3217,11 @@ class StudioWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(self.action("Mic on / off", "mic", lambda: self.mic.click(), "Ctrl+M"))
         menu.addAction(self.action("Stop all jingles", "stop", self.stop_carts))
-        menu.addSeparator()
-        menu.addAction(a["event"])
         menu = bar.addMenu("&Library")
         menu.addAction(a["folders"])
         menu.addAction(a["rescan"])
         menu.addAction(a["import_cues"])
+        self.build_events_menu(bar.addMenu("&Events"), a["event"])
         menu = bar.addMenu("&Tools")
         menu.addAction(a["voice"])
         menu.addAction(self.action("Voice tracking ahead…", "calendar", self.plan_ahead, None,
@@ -3239,7 +3238,7 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Open the engine log", "file", self.open_engine_log))
         menu = bar.addMenu("&Settings")
         menu.addAction(a["options"])
-        themes = menu.addMenu(theme.icon("sliders"), "Theme")
+        themes = menu.addMenu(theme.icon("palette"), "Theme")
         self.theme_actions = {}
         for key, name in theme.THEMES.items():
             choice = QAction(name, self)
@@ -3281,6 +3280,57 @@ class StudioWindow(QMainWindow):
                 a[key].setIconText(" " + short[key])
                 tools.addAction(a[key])
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tools)
+
+    def build_events_menu(self, menu, new_event):
+        """Everything about timed events in one menu. Edit, Enable/Disable, Move, Run now and Delete act on the
+        event chosen in the Events list (as its right-click menu does); without one they are greyed."""
+        menu.addAction(new_event)
+        menu.addAction(self.action("Show the events list", "queue", self.show_events_tab, None,
+                                   "The Events tab on the right: every timed event, its times and days"))
+        menu.addSeparator()
+        self.event_menu_actions = {
+            "edit": self.action("Edit the chosen event…", "edit", self.edit_event),
+            "enable": self.action("Enable", "check", lambda: self.enable_chosen_event(True)),
+            "disable": self.action("Disable", "clear", lambda: self.enable_chosen_event(False)),
+        }
+        for key in ("edit", "enable", "disable"):
+            menu.addAction(self.event_menu_actions[key])
+        self.event_move_menu = menu.addMenu(theme.icon("up"), "Move (among the events at its time)")
+        for text, to in (("First", "first"), ("Up", "up"), ("Down", "down"), ("Last", "last")):
+            self.event_menu_actions[to] = self.event_move_menu.addAction(text, lambda to=to: self.move_event(to))
+        self.event_menu_actions["run"] = self.action("Run now", "play", self.run_event)
+        self.event_menu_actions["delete"] = self.action("Delete…", "trash", self.delete_event)
+        menu.addAction(self.event_menu_actions["run"])
+        menu.addAction(self.event_menu_actions["delete"])
+        menu.addSeparator()
+        menu.addAction(self.action("Reminder before events…", "bell", lambda: self.show_options("General"), None,
+                                   "How many seconds before an event the window reminds you (Options › General)"))
+        menu.aboutToShow.connect(self.update_events_menu)
+        self.update_events_menu()
+
+    def show_events_tab(self):
+        self.side_tabs.setCurrentIndex(3)
+
+    def update_events_menu(self):
+        """Greys what can't be done to the event chosen in the Events list (none chosen: all of it)."""
+        event = self.event_by_id(self.selected_event()) if hasattr(self, "events_table") else None
+        on = bool(event) and event.get("enabled", True)
+        _time, block = self.selected_block() if event else (None, [])
+        where = block.index(event["id"]) if event and event["id"] in block else 0
+        can = {"edit": bool(event), "run": bool(event), "delete": bool(event), "enable": bool(event) and not on,
+               "disable": on, "first": where > 0, "up": where > 0,
+               "down": where < len(block) - 1, "last": where < len(block) - 1}
+        for key, ok in can.items():
+            self.event_menu_actions[key].setEnabled(ok)
+        self.event_move_menu.setEnabled(len(block) > 1)
+        name = event["name"] if event else ""
+        short = name if len(name) <= 30 else name[:28] + "…"
+        self.event_menu_actions["edit"].setText(f"Edit “{short}”…" if event else "Edit the chosen event… (choose one in the list)")
+
+    def enable_chosen_event(self, on):
+        event_id = self.selected_event()
+        if event_id is not None:
+            self.enable_event(event_id, on)
 
     def build_status_bar(self):
         bar = self.statusBar()
@@ -3415,6 +3465,7 @@ class StudioWindow(QMainWindow):
             "Ctrl+O\tAdd files to the queue",
             "Ctrl+Shift+O\tPlay files next",
             "Ctrl+R\tVoice tracks",
+            "Ctrl+E\tNew timed event",
             "Delete\tRemove the selected queue items",
             "Ctrl+Q\tClose the window (the engine plays on)")))
 

@@ -131,6 +131,9 @@ them all, in every group.</p>"""),
 <p>A timed event plays a file or a playlist at a set time, on chosen weekdays and dates.</p>
 <ul><li><b>Hard</b>: exactly on time; what is playing fades out.</li>
 <li><b>Soft</b>: after the current song ends.</li></ul>
+<p>The <b>Events</b> menu has everything about them: <i>New timed event…</i> (Ctrl+E), <i>Show the events
+list</i>, and for the event chosen in the list <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
+<i>Run now</i> and <i>Delete</i>; <i>Reminder before events…</i> sets the reminder.</p>
 <p><i>New event…</i>: first <i>Choose files…</i> (the event takes the first file's name; change it if you
 like). Then its times and days, in a grid: a row for every half hour of the day (<b>Every</b> changes
 that to 5, 10, 15, 20 minutes or an hour, and is kept for next time) and a column for each day. Nothing is
