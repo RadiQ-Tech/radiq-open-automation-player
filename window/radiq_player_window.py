@@ -29,7 +29,7 @@ if __name__ == "__main__":
 
 from PyQt6.QtCore import QByteArray, QDate, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPen, QShortcut
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                              QDateEdit, QFrame, QGridLayout, QLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QSizePolicy, QHeaderView, QInputDialog,
@@ -2422,6 +2422,53 @@ class TickCell(QStyledItemDelegate):
         painter.restore()
 
 
+class TimesHeader(QHeaderView):
+    """The event grid's times (at the side), drawn here: the stylesheet's header colour hid a ticked time's own
+    (in the accent colour); the time under the mouse is brighter (a click ticks its whole row)."""
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Vertical, parent)
+        self.setSectionsClickable(True)
+        self.setMouseTracking(True)
+        self.over = -1
+
+    def mouseMoveEvent(self, event):
+        index = self.logicalIndexAt(event.position().toPoint())
+        if index != self.over:
+            self.over = index
+            self.viewport().update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.over = -1
+        self.viewport().update()
+        super().leaveEvent(event)
+
+    def paintSection(self, painter, rect, index):
+        painter.save()
+        painter.fillRect(rect, QColor(theme.PANEL))
+        painter.setPen(QColor(theme.LINE))
+        painter.drawLine(rect.topRight(), rect.bottomRight())
+        model = self.model()
+        text = model.headerData(index, Qt.Orientation.Vertical, Qt.ItemDataRole.DisplayRole) or ""
+        ticked = model.headerData(index, Qt.Orientation.Vertical, Qt.ItemDataRole.ForegroundRole) is not None
+        font = QFont(self.font())
+        font.setPointSizeF(9)
+        font.setWeight(QFont.Weight.Bold if ticked else QFont.Weight.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QColor(theme.CYAN if ticked else theme.TEXT if index == self.over else theme.TEXT_DIM))
+        painter.drawText(rect.adjusted(8, 0, -6, 0), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), str(text))
+        painter.restore()
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        font = QFont(self.font())
+        font.setPointSizeF(9)
+        font.setWeight(QFont.Weight.Bold)
+        size.setWidth(QFontMetrics(font).horizontalAdvance("12:00:00 PM") + 16)
+        return size
+
+
 class EventDialog(QDialog):
     """A new timed event: its files, name, times and days (a grid: a row for every time of the day, every 30
     minutes or as the user chooses, and a column per day; a ticked box = it runs then; nothing ticked at
@@ -2493,6 +2540,7 @@ class EventDialog(QDialog):
         self.grid = QTableWidget(0, 7)
         self.grid.setObjectName("bordered")
         self.grid.setHorizontalHeaderLabels(DAYS)
+        self.grid.setVerticalHeader(TimesHeader(self.grid))
         self.grid.setItemDelegate(TickCell(self.grid))
         self.grid.setMouseTracking(True)
         self.grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -2579,7 +2627,8 @@ class EventDialog(QDialog):
             header = QTableWidgetItem(time_12(time[:5] if time.endswith(":00") else time))
             header.setData(Qt.ItemDataRole.UserRole, time)
             header.setToolTip("Click to tick or untick every day at this time")
-            if self.ticks.get(time):
+            if self.ticks.get(time):   # a ticked time stands out (the headers are already semi-bold)
+                header.setForeground(QColor(theme.CYAN))
                 font = header.font()
                 font.setBold(True)
                 header.setFont(font)
