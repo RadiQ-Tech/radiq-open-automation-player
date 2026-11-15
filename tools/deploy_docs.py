@@ -308,14 +308,24 @@ def user_guide(path, info):
 
 # ---------------------------------------------------------------- deployment guide
 
+SYSTEM_LABEL = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
+
+
+def systems(info):
+    """Each system's zip in the release: {system: {name, url, size, sha256, sha512, runs_on}}."""
+    return info.get("systems") or {"windows": {"name": info["zip_name"], "url": info["download_url"],
+                                               "runs_on": info["runs_on"], **info["files"]["zip"]}}
+
+
 def deployment(path, info):
     files = info["files"]
     story = [release_table(info), Spacer(1, 6)]
-    story += [p(f"Download RadiQ Player {info['version']}", "h3"),
-              p(f"New PCs: the package ({size(files['zip']['size'])}):"), p(info["download_url"], "link")]
+    story += [p(f"Download RadiQ Player {info['version']}", "h3")]
+    for system, z in systems(info).items():
+        story += [p(f"{SYSTEM_LABEL[system]} ({z['runs_on']}), {size(z['size'])}:"), p(z["url"], "link")]
     if info.get("published"):
-        story.append(p(f"Published and checked {long_date(info['published'])}: the link downloads this release, and the "
-                       f"update file ({info['metadata_url']}) points to it with the matching SHA-512."))
+        story.append(p(f"Published and checked {long_date(info['published'])}: each link downloads this release, and the "
+                       f"update file ({info['metadata_url']}) points to them with the matching SHA-512."))
     else:
         story.append(Paragraph("Not uploaded yet: the links work once the release is published (section 6). "
                                "Check each one before sending this guide.", S["note"]))
@@ -324,6 +334,10 @@ def deployment(path, info):
         [info["folder_name"] + "\\", "The player, ready to run: RadiQ Player.exe (the window), radiq-engine.exe (the "
          "engine and its watchdog), _internal, README.txt. No station data inside."],
         [info["zip_name"], "The same folder zipped: what is uploaded and what stations download."],
+        *[[z["name"], f"The {SYSTEM_LABEL[k]} package, built by GitHub Actions from the same commit"
+                      + (": RadiQ Player.app with the engine inside, and README.txt." if k == "macos"
+                         else ": the RadiQ Player folder (RadiQ Player, radiq-engine, _internal, README.txt).")]
+          for k, z in systems(info).items() if z["name"] != info["zip_name"]],
         ["update_metadata.json", "Tells installed players that this version exists, where to download it and its "
          "SHA-512 (Help › Check for updates, and once a day by itself)."],
         [f"RadiQ_Player_{info['version']}_Technical_Description.pdf", "How the player is made and how it works."],
@@ -331,9 +345,9 @@ def deployment(path, info):
         [f"RadiQ_Player_{info['version']}_Deployment_Guide.pdf", "This guide."],
     ], [70, 110]), Spacer(1, 4), table([
         ["Check", "Value"],
-        [f"{info['zip_name']} SHA-256", files["zip"]["sha256"]],
-        [f"{info['zip_name']} SHA-512", files["zip"]["sha512"][:64] + "… (full value in update_metadata.json)"],
-        ["Size", f"{size(files['zip']['size'])} zipped, {size(info['folder_size'])} unzipped"],
+        *[[f"{z['name']} SHA-256", z["sha256"]] for z in systems(info).values()],
+        ["SHA-512", "each zip's, in update_metadata.json (checksums)"],
+        ["Size (Windows)", f"{size(files['zip']['size'])} zipped, {size(info['folder_size'])} unzipped"],
         ["Engine / window", f"{info['version']} / {info['version']} (they must match)"],
     ], [50, 130])]
     story += [p(f"What's new in {info['version']}", "h3"), notes(info)]
@@ -356,6 +370,29 @@ def deployment(path, info):
         "on an on-air PC), and anything else the station uses (mics, streaming, silence alarm).",
         "Add music to the queue or set up Music scheduling, and press Play.",
     ], numbered=True)]
+    others = {k: z for k, z in systems(info).items() if k != "windows"}
+    if others:
+        story += [p("3.1 macOS and Linux", "h3"),
+                  Paragraph("The macOS and Linux packages pass the same automatic tests as Windows (with no sound card), "
+                            "but have not yet been tried on a real Mac or Linux PC with a sound card and mic: try one "
+                            "before putting it on air.", S["note"])]
+        if "macos" in others:
+            story.append(bullets([
+                f"macOS: download {others['macos']['url']}, open it (it unzips), and drag RadiQ Player.app to Applications.",
+                "The first time: right-click RadiQ Player.app › Open › Open (it isn't signed by Apple). On macOS 15: "
+                "System Settings › Privacy & Security › Open Anyway.",
+                "Allow the microphone when macOS asks (only needed for the mic and voice tracks). Data: "
+                "~/Library/Application Support/RadiQ Player.",
+            ]))
+        if "linux" in others:
+            story.append(bullets([
+                f"Linux: download {others['linux']['url']} and unzip it in your home folder "
+                "(`unzip RadiQ-Player-*-linux.zip`); run `RadiQ Player/RadiQ Player`.",
+                "Ubuntu needs Qt's screen libraries once: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 "
+                "libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 "
+                "libxcb-xinerama0 libegl1 libasound2`. Sound goes through ALSA (PulseAudio / PipeWire's ALSA plugin). "
+                "Data: ~/.local/share/radiq-player.",
+            ]))
     story += [p("4. With RadiQ Desktop", "h2"),
               p("In RadiQ Desktop choose RadiQ Player as the station's player: address 127.0.0.1, port 9310, and the "
                 "password if one is set in the player (config.json `password`). RadiQ then adds each ad break and "
@@ -373,8 +410,10 @@ def deployment(path, info):
         "release to RELEASES in window/help_windows.py, commit. A published number is never reused.",
         "`python tools/deploy.py`: builds the package and saves the release in the deployment folder beside the "
         "project: the folder, the zip, update_metadata.json and the three PDFs.",
-        f"`python tools/deploy.py --skip-build --upload`: uploads to the {info['bucket']} S3 bucket, folder "
-        f"{info['prefix']}/, public read: the zip first, update_metadata.json last (so no player is told about a zip "
+        "Push the commit to GitHub: GitHub Actions builds the macOS and Linux packages (and tests them) in about 8 minutes.",
+        f"`python tools/deploy.py --from-ci --upload`: adds those two zips (from the same commit's build), then uploads "
+        f"to the {info['bucket']} S3 bucket, folder "
+        f"{info['prefix']}/, public read: the zips first, update_metadata.json last (so no player is told about a zip "
         "that isn't there yet). It then downloads both again and checks the version and the SHA-512, and writes "
         "this guide again as published. It uses RadiQ's AWS access key (D:\\TheCoverage\\abbas_accessKeys.csv, as "
         "RadiQ Desktop's upload does); over a weak connection it retries, and a zip already uploaded isn't sent again.",

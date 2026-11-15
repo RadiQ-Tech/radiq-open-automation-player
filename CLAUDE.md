@@ -51,6 +51,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   (`--keys`; the user gave this access for CLI uploads, 2026-11-15; never print the keys), unless boto3 has its
   own. Weak connection: 15 retries, 8 MB parts, a zip already there (its `sha256` metadata) not sent again.
   Notes come from `help_windows.RELEASES`; a published version is never made again.
+  macOS and Linux: push the release commit, wait for GitHub Actions (~10 min), then
+  `python tools/deploy.py --from-ci --upload` adds its `RadiQ-Player-linux`/`-macos` artifacts from that
+  commit's successful run (gh) to the folder and the metadata (`downloads`, `checksums` per system) and
+  uploads them. They are untested on a real Mac/Linux PC (the guide says so).
   The window's update check reads that `update_metadata.json` (`updates.DEFAULT_ADDRESS`; the old GitHub
   address saved in window.json is moved to it).
 - The engine is a Windows GUI-subsystem exe (no console); it attaches to the terminal that starts it.
@@ -106,7 +110,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   404, the daily check: 13 checks.
 - `python tools/deploy_test.py` - the release tool with a fake package and a fake S3 server on 9353 (nothing
   goes to AWS): the folder and PDFs, the metadata read by the window, upload order and public read, the
-  links checked, no keys, a bucket without ACLs, a resumed upload, a version never reused: 15 checks.
+  links checked, no keys, a bucket without ACLs, a resumed upload, the macOS/Linux builds from a fake gh
+  (`RADIQ_DEPLOY_FAKE_GH`), a version never reused: 20 checks.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.
