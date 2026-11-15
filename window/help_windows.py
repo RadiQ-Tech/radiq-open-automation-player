@@ -463,6 +463,25 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.17.0", "2026-11-15", [
+        "A new studio layout: a top bar with the clock and the next event, the song on air with its waveform, "
+        "Queue and Log tabs, a Files tab, drag and drop; music scheduling in its own window.",
+        "Timed events: several times each, on their own days, From/Until dates, Edit, a times-and-days grid; "
+        "events at one time play as a block in the list's order; a red alert before an event starts.",
+        "Pause holds the song where it is; Repeat track and Repeat playlist; mute this PC's output.",
+        "Jingle groups (like cart sets), each with its own volume and music dip; buttons that loop.",
+        "Mics: up to 4, each with a noise gate, compressor, equalizer and de-esser; an on-air processor "
+        "(bass, voice, treble) and a limiter meter.",
+        "Voice tracking: plan a coming hour ahead, hear the songs on headphones while recording, trim and "
+        "draw fades by hand.",
+        "Streaming to up to 4 servers at once, Ogg Vorbis too; alerts by e-mail and SMS, and listening to the "
+        "station's own stream for silence.",
+        "Music rules: moods, smooth tempo changes; quiet intros start sooner; cue points read from mAirList "
+        "and RadioBOSS.",
+        "The window has a watchdog (one window; reopened after a crash if Options says so), can open at logon "
+        "and close to the tray; closing it closes the engine (Options).",
+        "The User Guide in Kiswahili; Help › Check for updates now reads RadiQ's downloads.",
+    ]),
     ("0.16.0", "2026-11-13", ["Song rules (Library): rotation (rested, light, heavy, power) and tempo; "
                               "a category's own no-repeat times; at most so many songs of one tempo in a row (Music tab)."]),
     ("0.15.0", "2026-11-13", ["A limiter on the whole program: a crossfade, jingles and the mic together never go above -1 dBFS."]),

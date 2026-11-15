@@ -239,7 +239,7 @@ air, or with headphones, before a station uses it.
 - Not done then: mood or energy rules (moods done after 0.16.0; tempo is the energy), a rule against slow going straight to fast (done after 0.16.0),
   importing rotation and tempo from other players.
 
-## Streaming to several servers (after 0.16.0, not released yet)
+## Streaming to several servers (0.17.0)
 
 - Settings › Streaming… is a list of up to 4 servers (Add…, Edit…, Remove), each turned on or off and at
   its own quality. The mixer copies the program to one ring per server (`Cmd::Taps`); each has its own
@@ -253,7 +253,7 @@ air, or with headphones, before a station uses it.
 - Not done: AAC/Ogg, Shoutcast v2 stream IDs, a separate program per server (Ogg and stream IDs done
   after 0.16.0).
 
-## Mic processing (after 0.16.0, not released yet)
+## Mic processing (0.17.0)
 
 - Settings › Mic / line input… has a *Noise gate* (a threshold, or off) and a *Compressor* (Off,
   Light, Medium, Strong). They run in the input's own thread after the gain (`micfx.rs`), so the mixer
@@ -265,7 +265,7 @@ air, or with headphones, before a station uses it.
   took it to -50 dBFS under its threshold and let it through over it).
 - Not done then: an equalizer (bass cut for the mic: done after 0.16.0), a de-esser, several inputs.
 
-## A waveform for cue points (after 0.16.0, not released yet)
+## A waveform for cue points (0.17.0)
 
 - The Cue points… window draws the file's waveform (`GET /api/waveform`, read once, ~0.1 s for 20 s of
   WAV) with its cue in (green), mix (amber), cue out (red) and the automatic mix point (dashed); what
@@ -276,7 +276,7 @@ air, or with headphones, before a station uses it.
 - Not done then: listening around the points (done after 0.16.0, on the headphones output), mix
   points that depend on the next song's intro.
 
-## Voice-track editing (after 0.16.0, not released yet)
+## Voice-track editing (0.17.0)
 
 - Voice track… → **Edit…** opens the selected recording in *Cue points and level*: trim its start and
   end on the waveform and turn it up or down (-20 to +20 dB). The level is kept per file with the cue
@@ -285,7 +285,7 @@ air, or with headphones, before a station uses it.
   it plays 6 dB louder, it plays trimmed to the millisecond).
 - Not done: cutting out a part in the middle, fades drawn by hand.
 
-## Voice tracking ahead (after 0.16.0, not released yet)
+## Voice tracking ahead (0.17.0)
 
 - Tools → **Voice tracking ahead…**: choose a coming hour and *Make plan*: the engine picks its songs
   now, as the music scheduler would (the hour's clock, the song/artist/tempo rules, timed to the hour
@@ -300,7 +300,7 @@ air, or with headphones, before a station uses it.
 - Not done then: hearing the songs around a link while recording, re-picking one song of a plan, plans
   for several hours at once (all done after 0.16.0).
 
-## Hearing the songs while recording (after 0.16.0, not released yet)
+## Hearing the songs while recording (0.17.0)
 
 - A second output for headphones (Options › Sound › Output › Headphones, config `preview_device`):
   nothing played there goes on air. In both voice-track windows, *Hear the songs on the headphones*:
@@ -315,14 +315,14 @@ air, or with headphones, before a station uses it.
 - Not done: hearing your own voice through the headphones (use the mixing desk), the song before
   carrying on under the voice in the headphones at the dipped level.
 
-## A limiter meter in the window (after 0.16.0, not released yet)
+## A limiter meter in the window (0.17.0)
 
 - Next to the output meter, **LIM**: how much the program limiter turns the station down right now
   (amber, red past 6 dB, with the dB shown from 0.5 dB; its peak falls 20 dB a second), "LIM off"
   when it is off. The status has `limiter` (on or off) next to `limiting_db`.
 - Tests: `tools/program_limiter_test.py` (8 checks; new: the status says whether it is on).
 
-## A mic equalizer (after 0.16.0, not released yet)
+## A mic equalizer (0.17.0)
 
 - Mic / line input… → **Bass cut** (off, below 60-200 Hz: a 12 dB/octave high-pass against rumble,
   hum and pops) and **Presence** (0-9 dB around 3 kHz, for clarity). They run first, before the
@@ -331,7 +331,7 @@ air, or with headphones, before a station uses it.
   `tools/input_test.py` (24 checks; new: refused values, the voice untouched by the cut, the lift, saved).
 - Not done: a de-esser, a full parametric equalizer.
 
-## Smooth tempo changes (after 0.16.0, not released yet)
+## Smooth tempo changes (0.17.0)
 
 - Music tab → **Tempo changes: No slow song straight to a fast one** (`smooth_tempo`): slow to fast
   or back only through a medium song. Songs without a tempo don't count. It is part of the tempo rule
@@ -339,7 +339,7 @@ air, or with headphones, before a station uses it.
 - Tests: a unit test and `tools/song_rules_test.py` (12 checks; new: saved, ~45 songs played with no
   slow-fast jump).
 
-## Listening around cue points (after 0.16.0, not released yet)
+## Listening around cue points (0.17.0)
 
 - Cue points and level… → **Listen (headphones)**: *Around cue in* (3 s each side), *Around mix* (the
   set or automatic one, 4 s each side), *Around cue out* (5 s before, 2 s past), *Stop*; a right-click
@@ -348,7 +348,7 @@ air, or with headphones, before a station uses it.
 - Tests: `tools/cue_test.py` (22 checks; new: as on air from the cue in, raw from before it, the
   length asked, 0 s refused).
 
-## Plans: another song, several hours (after 0.16.0, not released yet)
+## Plans: another song, several hours (0.17.0)
 
 - Voice tracking ahead: **Another song** picks a new song in place of the selected one (its
   category, by the rules, the rest of the plan counted); **for N hour(s)** next to Make plan plans up
@@ -356,7 +356,7 @@ air, or with headphones, before a station uses it.
 - Tests: `tools/plan_test.py` (24 checks; new: a voice track not re-picked, a song re-picked apart
   from its neighbours, two hours at once and kept the second time, no song again across the hour).
 
-## The User Guide in Kiswahili (after 0.16.0, not released yet)
+## The User Guide in Kiswahili (0.17.0)
 
 - Help › User Guide has a language box (English, Kiswahili), remembered in `window.json`
   (`guide_language`); it opens at the same page in the other language, and the search works in it. The
@@ -368,7 +368,7 @@ air, or with headphones, before a station uses it.
   switching, searching, remembered).
 - To do: a Kiswahili speaker at a station should read it through; the window itself is in English.
 
-## Streaming: Ogg Vorbis, Shoutcast 2 stream IDs (after 0.16.0, not released yet)
+## Streaming: Ogg Vorbis, Shoutcast 2 stream IDs (0.17.0)
 
 - Each server can be MP3 or **Ogg Vorbis** (Icecast only; libvorbis through `vorbis_rs`, built from
   source like LAME). Ogg titles go in the stream: a new title ends the Ogg stream and starts a chained
@@ -382,7 +382,7 @@ air, or with headphones, before a station uses it.
   licences of FDK AAC; a station needing AAC can relay the stream through its server), a separate
   program per server (it needs a second player: a web stream with other ads, for example).
 
-## Mood rules (after 0.16.0, not released yet)
+## Mood rules (0.17.0)
 
 - Each song can have a **mood**, a word of the station's own (Library › Song rules…: pick one already used
   or type a new one; the Library shows a Mood column).
@@ -396,7 +396,7 @@ air, or with headphones, before a station uses it.
   (18 checks; new: a long mood refused, saved trimmed and shown, a clock's moods saved and listed, only
   love songs in a love hour, love and party taking turns at 1 in a row, max_same_mood 11 refused).
 
-## Mic: a de-esser (after 0.16.0, not released yet)
+## Mic: a de-esser (0.17.0)
 
 - Mic / line input has a **De-esser** (Off, Light, Medium, Strong): sharp "s" and "sh" sounds above
   5 kHz are turned down while they are loud, the voice itself left alone (`micfx.rs`, after the
@@ -405,7 +405,7 @@ air, or with headphones, before a station uses it.
   "s" untouched), `tools/input_test.py` (26 checks; new: a wrong name refused, the 1 kHz test tone
   untouched with the strong one, saved).
 
-## Several mics (after 0.16.0, not released yet)
+## Several mics (0.17.0)
 
 - Up to 4 mic/line inputs at once (Tools › Mic / line input… is now a list: Add, Edit, Remove). Each has
   a name, its input, gain, dip and processing; mics 2-4 get their own button next to Mic (it turns red
@@ -418,7 +418,7 @@ air, or with headphones, before a station uses it.
   the guest's mic opened alone with its own dip, mic 1's dip when the guest closes, mic 3 refused, a mic
   taken away closed and saved, put back closed).
 
-## Voice tracks: cuts and fades drawn by hand (after 0.16.0, not released yet)
+## Voice tracks: cuts and fades drawn by hand (0.17.0)
 
 - Cue points… (also *Edit…* for a voice track): *Clicking the waveform sets* can be **A part to cut
   out** (drag over it; a stumble in the middle of a link) or **The level** (click points: higher is
@@ -433,7 +433,7 @@ air, or with headphones, before a station uses it.
   order, 1.5 s cut out plays 3.500 s, refused cuts, kept when not sent, a level 12 dB down heard 12 dB
   down, a drawn fade-in silent then full, a level past +12 dB refused and null clearing it).
 
-## On-air processor (after 0.16.0, not released yet)
+## On-air processor (0.17.0)
 
 - Options › Sound › Files › **On-air processor**: Off, Gentle, Standard, Loud. Three bands (bass, voice,
   treble), each with its own compressor and make-up, before the program limiter; the LIM meter's
@@ -446,7 +446,7 @@ air, or with headphones, before a station uses it.
   -30 dBFS song up 4 dB and a -2 dBFS one down 7 dB with Standard, only the mid band turning down,
   off again as it was).
 
-## Alerts: e-mail, SMS, listening to the stream (after 0.16.0, not released yet)
+## Alerts: e-mail, SMS, listening to the stream (0.17.0)
 
 - Tools › Silence alarm… has three tabs: **Dead air** (new: *Listen to the stream*: the station's
   public stream address), **E-mail** (SMTP: Gmail with an app password, or the station's server) and
@@ -461,7 +461,7 @@ air, or with headphones, before a station uses it.
 - Tests: `cargo test` (the e-mail and SMS checks), `tools/alerts_test.py` (19 checks, a fake SMTP
   server, a fake SMS gateway and a relay the engine streams through and listens back to).
 
-## Check for updates (after 0.16.0, not released yet)
+## Check for updates (0.17.0)
 
 - Help › **Check for updates…**, and once a day by itself (quietly: "⬆ 0.17.0 is out" at the bottom
   right, no pop-up on an on-air PC). The window shows the notes; **Download** opens the release in
@@ -473,7 +473,7 @@ air, or with headphones, before a station uses it.
 - `window/updates.py`; test `tools/update_test.py` (12 checks: versions, both formats, a local server
   with 404, not JSON and nothing listening; the daily check, once a day, a skipped version).
 
-## Releases on S3, saved with their documents (2026-11-15, not released yet)
+## Releases on S3, saved with their documents (0.17.0)
 
 - Releases go to AWS S3 like RadiQ Desktop's and RadiQ OnAir's, not GitHub: `python tools/deploy.py` builds
   the package and saves it in `..\deployment\RadiQ_Player_<version>\` (the package folder, the zip,
@@ -500,7 +500,7 @@ air, or with headphones, before a station uses it.
   events and played. The transport, mics, crossfade, volume and wider output meters in a bottom bar.
 - The engine's `/api/queue` gives each item's length (`seconds`). Pieces in `window/studio.py`.
 
-## Quiet intros start sooner (after 0.16.0, not released yet)
+## Quiet intros start sooner (0.17.0)
 
 - A library song whose intro starts quietly (a fade-in, a soft start) starts sooner, so its full sound
   comes as the song before fades: by the time from where it starts on air (cue in, leading silence
@@ -514,7 +514,7 @@ air, or with headphones, before a station uses it.
   loud start and a file outside the library not, after a mix point set by hand, the queue's expected
   starts within 2 ms of the play log, the limit, off, automatic mix points off, refused values).
 
-## Cue points from other players (after 0.16.0, not released yet)
+## Cue points from other players (0.17.0)
 
 - **mAirList**: a song's .mmd file beside it (`song.mp3.mmd`) is read by itself: CueIn, StartNext (else
   FadeOut, as mAirList does) and CueOut, in seconds (older files' CueData in 1/10,000,000 s); read again
@@ -527,7 +527,7 @@ air, or with headphones, before a station uses it.
 - Not done: other players (ZaraRadio, Jazler, PlayIt Live keep theirs in their own formats), intro
   (talk-up) times shown for the presenter.
 
-## Queue, Log and Files tabs (after 0.16.0, not released yet)
+## Queue, Log and Files tabs (0.17.0)
 
 - Left: **Queue** (open first) and **Log**. The queue shows the song on air first (■ stops) and ▶ on each
   waiting song plays it now (`POST /api/queue/{id}/play`: what is on air fades out quickly). Songs and
