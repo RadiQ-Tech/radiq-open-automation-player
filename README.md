@@ -30,6 +30,13 @@ python window\radiq_player_window.py         # starts the engine (with its watch
 python tools\make_package.py    # dist\RadiQ Player\ (window + engine) and dist\RadiQ-Player-<version>-windows.zip
 ```
 
+## Release
+
+```
+python tools\deploy.py            # builds and saves ..\deployment\RadiQ_Player_<version>\ (package, zip, update_metadata.json, 3 PDFs)
+python tools\deploy.py --upload   # ...and publishes it to s3://radiqdownloads/radiqplayer/ (zip first, metadata last), then checks the links
+```
+
 A portable folder: unzip it anywhere (not under Program Files) and open `RadiQ Player.exe`. Its
 "Start with Windows" box starts the engine at logon; if it was playing, it plays on.
 

@@ -1,0 +1,212 @@
+"""The release tool (tools/deploy.py) with a small fake package and a fake S3 server on 9353 (nothing goes to
+AWS): the release folder and its PDFs, update_metadata.json (read by the window's update check), the upload
+order and public read, the links checked, published once, no keys, a bucket without ACLs, the same version
+with another zip refused.
+
+    python tools/deploy_test.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "window"))
+import deploy  # noqa: E402
+
+PORT = 9353
+BUCKET, PREFIX = "radiqdownloads", "radiqplayer"
+BASE = f"http://127.0.0.1:{PORT}/{BUCKET}/{PREFIX}"
+STORE, PUTS = {}, []
+MODE = {"acl": "ok"}  # "ok", or "refused": a bucket with ACLs turned off
+
+
+class FakeS3(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def answer(self, status, body=b"", kind="application/xml"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        if status == 200 and self.command == "PUT":
+            self.send_header("ETag", '"x"')
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_PUT(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        key = self.path.split("?")[0]
+        if self.headers.get("x-amz-acl") and MODE["acl"] == "refused":
+            return self.answer(400, b"<Error><Code>AccessControlListNotSupported</Code><Message>The bucket does not "
+                                    b"allow ACLs</Message></Error>")
+        STORE[key] = (body, self.headers.get("Content-Type"))
+        PUTS.append({"key": key, "acl": self.headers.get("x-amz-acl"), "type": self.headers.get("Content-Type"),
+                     "cache": self.headers.get("Cache-Control")})
+        self.answer(200)
+
+    def do_GET(self):
+        key = self.path.split("?")[0]
+        if key not in STORE:
+            return self.answer(403, b"<Error><Code>AccessDenied</Code></Error>")
+        body, kind = STORE[key]
+        self.answer(200, body, kind or "application/octet-stream")
+
+    do_HEAD = do_GET
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  ({detail})"), flush=True)
+    return bool(ok)
+
+
+def run(*args, keys=True, extra_env=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
+    env.update(AWS_CONFIG_FILE=str(TMP / "none"), AWS_SHARED_CREDENTIALS_FILE=str(TMP / "none"),
+               AWS_EC2_METADATA_DISABLED="true", AWS_REQUEST_CHECKSUM_CALCULATION="when_required",
+               PYTHONIOENCODING="utf-8")
+    if keys:
+        env.update(AWS_ACCESS_KEY_ID="AKIATEST", AWS_SECRET_ACCESS_KEY="test-secret")
+    env.update(extra_env or {})
+    common = ["--deployment", str(TMP / "deployment"), "--dist", str(TMP / "dist"), "--allow-dirty",
+              "--endpoint", f"http://127.0.0.1:{PORT}", "--base-url", BASE]
+    done = subprocess.run([sys.executable, str(ROOT / "tools" / "deploy.py"), *args, *common], env=env,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    return done.returncode, done.stdout + done.stderr
+
+
+def fake_package(ver, filler=b"engine"):
+    dist = TMP / "dist"
+    folder = dist / deploy.NAME
+    if dist.exists():
+        import shutil
+        shutil.rmtree(dist)
+    (folder / "_internal").mkdir(parents=True)
+    (folder / "README.txt").write_text(f"{deploy.NAME} {ver}\n=====\n", encoding="utf-8")
+    (folder / "radiq-engine.exe").write_bytes(filler * 1000)
+    (folder / "RadiQ Player.exe").write_bytes(b"window" * 1000)
+    (folder / "_internal" / "python312.dll").write_bytes(b"python" * 1000)
+    with zipfile.ZipFile(dist / deploy.names(ver)["zip"], "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                z.write(path, Path(deploy.NAME) / path.relative_to(folder))
+
+
+def pdf_text(path):
+    import pypdf
+    return "\n".join(page.extract_text() for page in pypdf.PdfReader(str(path)).pages)
+
+
+def main():
+    global TMP
+    TMP = Path(tempfile.mkdtemp(prefix="radiq-deploy-test-"))
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), FakeS3)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    ver = deploy.version()
+    n = deploy.names(ver)
+    release = TMP / "deployment" / n["folder"]
+    results = []
+
+    fake_package(ver)
+    code, out = run()
+    files = sorted(p.name for p in release.iterdir()) if release.exists() else []
+    expected = sorted([deploy.NAME, n["zip"], "update_metadata.json", n["technical"], n["guide"], n["deployment"]])
+    results.append(check("saved: the package folder, the zip, update_metadata.json and the three PDFs",
+                         code == 0 and files == expected, f"{code} {files} {out[-600:]}"))
+    meta = json.loads((release / "update_metadata.json").read_text(encoding="utf-8")) if files else {}
+    zip_hash = deploy.hashes(release / n["zip"]) if files else {}
+    import help_windows
+    notes = next((list(x[2]) for x in help_windows.RELEASES if x[0] == ver), None)
+    results.append(check("update_metadata.json: version, notes, the S3 link and the zip's SHA-512, like RadiQ Desktop's",
+                         meta.get("version") == ver and meta.get("release_notes") == notes
+                         and meta.get("download_url") == f"{BASE}/{n['zip']}"
+                         and meta.get("checksum") == zip_hash.get("sha512") and meta.get("downloads", {}).get(deploy.PLATFORM),
+                         meta))
+    import updates
+    info = updates.read_answer(meta) if meta else {}
+    results.append(check("the window's update check reads it: the version, this system's zip, the notes",
+                         info.get("version") == ver and info.get("download") == meta.get("download_url")
+                         and notes and notes[0][:30] in info.get("notes", ""), info))
+    results.append(check("the update check's default is RadiQ's S3 downloads, and the old GitHub address moves to it",
+                         updates.DEFAULT_ADDRESS == f"https://{BUCKET}.s3.amazonaws.com/{PREFIX}/update_metadata.json"
+                         and _migrated(), updates.DEFAULT_ADDRESS))
+
+    tech = pdf_text(release / n["technical"]) if files else ""
+    guide = pdf_text(release / n["guide"]) if files else ""
+    dep = pdf_text(release / n["deployment"]) if files else ""
+    results.append(check("technical description: the version, the pieces, timing, the data files, the API",
+                         all(w in tech for w in (f"RadiQ Player {ver}", "The pieces", "Timing", "playlog.jsonl",
+                                                 "/api/status", "127.0.0.1:9310")), tech[:300]))
+    missing = [t for _, t, _ in help_windows.GUIDE if t not in guide]
+    results.append(check("user guide: every page of the Help menu's User Guide", not missing and "support@radiq.io" in guide,
+                         missing))
+    results.append(check("deployment guide: the folder, the S3 link, the SHA-256, not uploaded yet",
+                         n["zip"] in dep and f"{BASE}/{n['zip']}" in dep and zip_hash.get("sha256", "-")[:40] in dep.replace("\n", "")
+                         and "Not uploaded yet" in dep, dep[:400]))
+
+    code, out = run("--upload", keys=False)
+    results.append(check("no AWS keys: it says where to put them and uploads nothing",
+                         code != 0 and ".aws" in out and "credentials" in out and not PUTS, out[-300:]))
+
+    code, out = run("--upload")
+    order = [p["key"].rsplit("/", 1)[-1] for p in PUTS]
+    results.append(check("uploaded to radiqdownloads/radiqplayer/: the zip first, update_metadata.json last",
+                         code == 0 and order == [n["zip"], "update_metadata.json"]
+                         and all(p["key"].startswith(f"/{BUCKET}/{PREFIX}/") for p in PUTS), f"{order} {out[-500:]}"))
+    results.append(check("public read, the right types, the metadata not cached",
+                         all(p["acl"] == "public-read" for p in PUTS) and [p["type"] for p in PUTS] == ["application/zip", "application/json"]
+                         and "no-cache" in (PUTS[-1]["cache"] or ""), PUTS))
+    published = json.loads((release / "published.json").read_text(encoding="utf-8")) if (release / "published.json").exists() else {}
+    dep = pdf_text(release / n["deployment"])
+    results.append(check("checked after the upload: published.json, the deployment guide says published and checked",
+                         "Checking the links" in out and published.get("download_url") == f"{BASE}/{n['zip']}"
+                         and "Published and checked" in dep and "Not uploaded yet" not in dep, f"{published} {out[-300:]}"))
+
+    code, out = run("--rebuild")
+    results.append(check("a published version isn't made again (a number is never reused)",
+                         code != 0 and "published already" in out, out[-300:]))
+
+    # the same version with another zip: refused
+    import shutil
+    shutil.rmtree(release)
+    fake_package(ver, filler=b"other!")
+    PUTS.clear()
+    code, out = run("--upload")
+    results.append(check("the same version with another zip on S3 is refused, nothing uploaded",
+                         code != 0 and "already published with another zip" in out and not PUTS, out[-300:]))
+
+    # a bucket with ACLs turned off (its policy makes files public): uploaded without the ACL
+    STORE.clear()
+    MODE["acl"] = "refused"
+    code, out = run("--upload")
+    results.append(check("a bucket without ACLs: uploaded without one and checked",
+                         code == 0 and [p["acl"] for p in PUTS] == [None, None] and (release / "published.json").exists(),
+                         f"{PUTS} {out[-400:]}"))
+    server.shutdown()
+    shutil.rmtree(TMP, ignore_errors=True)
+    print(f"\n{sum(results)}/{len(results)} passed")
+    sys.exit(0 if all(results) else 1)
+
+
+def _migrated():
+    import options
+    import updates
+    path = TMP / "window.json"
+    path.write_text(json.dumps({"update_address": updates.OLD_ADDRESS}), encoding="utf-8")
+    moved = options.load_window_settings(path)["update_address"] == updates.DEFAULT_ADDRESS
+    path.write_text(json.dumps({"update_address": "https://example.com/u.json"}), encoding="utf-8")
+    kept = options.load_window_settings(path)["update_address"] == "https://example.com/u.json"
+    return moved and kept
+
+
+if __name__ == "__main__":
+    main()

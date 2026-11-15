@@ -75,6 +75,15 @@ def main():
     own = updates.read_answer({"version": "9.2", "url": "https://example.com/radiq.zip"})
     results.append(check("no zips: the release page; our own file: its address", no_assets["download"] == GITHUB["html_url"]
                          and own["download"] == own["url"] == "https://example.com/radiq.zip", (no_assets, own)))
+    s3 = {"version": "9.3.0", "release_date": "2026-12-01", "release_notes": ["One", "Two"],
+          "download_url": "https://radiqdownloads.s3.amazonaws.com/radiqplayer/RadiQ-Player-9.3.0-windows.zip",
+          "downloads": {"linux": "https://radiqdownloads.s3.amazonaws.com/radiqplayer/RadiQ-Player-9.3.0-linux.zip"},
+          "checksum": "ab" * 64}
+    radiq = updates.read_answer(s3)
+    mine = s3["downloads"]["linux"] if sys.platform.startswith("linux") else s3["download_url"]
+    results.append(check("RadiQ's update_metadata.json (S3, the default): the version, this system's zip, the notes as a list",
+                         radiq["version"] == "9.3.0" and radiq["download"] == mine and radiq["notes"] == "- One\n- Two"
+                         and updates.DEFAULT_ADDRESS.startswith("https://radiqdownloads.s3.amazonaws.com/radiqplayer/"), radiq))
     bad = []
     for payload in ({"version": "soon", "url": "https://x"}, {"version": "1.0"}, {"version": "1.0", "url": "file:///C:/x"}, [1]):
         try:
@@ -107,8 +116,8 @@ def main():
                          got["/github"][0] and got["/github"][0]["version"] == "9.1.0" and got["/manifest"][0]["version"] == "9.2"
                          and got["/same"][0] and not n(got["/same"][0]["version"], w.APP_VERSION), {p: g[0] and g[0]["version"] for p, g in got.items()}))
     results.append(check("it says who asks (GitHub needs a User-Agent)", SEEN and SEEN[0] == f"RadiQ-Player/{w.APP_VERSION}", SEEN[:1]))
-    results.append(check("404 (a private repository): said so; not JSON: said so",
-                         "private" in (got["/missing"][1] or "") and "isn't release information" in (got["/bad"][1] or ""),
+    results.append(check("404 (nothing published, or not public): said so; not JSON: said so",
+                         "isn't public" in (got["/missing"][1] or "") and "isn't release information" in (got["/bad"][1] or ""),
                          (got["/missing"][1], got["/bad"][1])))
     info, error = fetch(f"http://127.0.0.1:{PORT - 1}/nothing")
     results.append(check("nothing listening: an error, no crash", info is None and bool(error), error))

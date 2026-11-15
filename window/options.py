@@ -35,6 +35,8 @@ def load_window_settings(path):
         pass
     if settings["theme"] not in theme.THEMES:
         settings["theme"] = "dark"
+    if settings["update_address"] in ("", updates.OLD_ADDRESS):  # releases moved from GitHub to S3
+        settings["update_address"] = updates.DEFAULT_ADDRESS
     return settings
 
 
@@ -249,8 +251,9 @@ class OptionsDialog(QDialog):
         self.check_updates = QCheckBox("Check for a new version once a day")
         self.update_address = QLineEdit()
         self.update_address.setPlaceholderText(updates.DEFAULT_ADDRESS)
-        self.update_address.setToolTip("GitHub's latest release (api.github.com/repos/OWNER/REPO/releases/latest), "
-                                       "or a JSON file: {\"version\": \"0.17.0\", \"url\": \"https://…\", \"notes\": \"…\"}")
+        self.update_address.setToolTip("Empty: RadiQ's downloads (" + updates.DEFAULT_ADDRESS + "). Or another "
+                                       "update_metadata.json, GitHub's latest release, or a JSON file: "
+                                       "{\"version\": \"0.17.0\", \"url\": \"https://…\", \"notes\": \"…\"}")
         return page(
             group("Starting", self.start_with_windows,
                   hint("Recommended on an on-air PC: the station plays as soon as Windows logs in. "

@@ -39,6 +39,18 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - CI: `.github/workflows/build.yml` builds, packages and runs the no-sound-card tests on Windows,
   Linux and macOS (zips as run artifacts). macOS gets `RadiQ Player.app` with the engine inside.
 - Package: `python tools/make_package.py` (cargo + PyInstaller 6.10) -> `dist/RadiQ Player/` and the zip.
+- Release: `python tools/deploy.py` (the user asked 2026-11-15: every release saved, and published to AWS S3
+  like RadiQ Desktop and RadiQ OnAir, not GitHub). It builds the package and saves
+  `D:\TheCoverage\radiq_automation_player\deployment\RadiQ_Player_<version>\`: the package folder, the zip,
+  `update_metadata.json` (RadiQ's format: version, release_notes, download_url, downloads per system, SHA-512
+  `checksum`) and three PDFs made by `tools/deploy_docs.py` (ReportLab): Technical Description, User Guide (from
+  `help_windows.GUIDE`) and Deployment Guide. `--upload` puts the zip then the metadata in
+  `s3://radiqdownloads/radiqplayer/` (public read; `https://radiqdownloads.s3.amazonaws.com/radiqplayer/`),
+  downloads both back to check them, writes `published.json` and the deployment guide again. boto3 with the
+  usual AWS keys (none are set up on this PC yet: `%USERPROFILE%\.aws\credentials`; never read the key CSVs in
+  D:\TheCoverage). Notes come from `help_windows.RELEASES`; a published version is never made again.
+  The window's update check reads that `update_metadata.json` (`updates.DEFAULT_ADDRESS`; the old GitHub
+  address saved in window.json is moved to it).
 - The engine is a Windows GUI-subsystem exe (no console); it attaches to the terminal that starts it.
 - This PC's own engine data: `%APPDATA%\RadiQ Player` (config has output_delay_ms 31 for the Realtek).
 
@@ -88,8 +100,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   hours, a voice track's times, another song, several hours at once, the hour queued from the plan
   with what's over passed: 24 checks.
 - `python tools/update_test.py` - check for updates (no engine; a local server on 9364; the window's
-  settings in a temp APPDATA): versions, GitHub's release and our own JSON, 404 (a private repo), the
-  daily check: 12 checks.
+  settings in a temp APPDATA): versions, RadiQ's S3 update_metadata.json, GitHub's release and our own JSON,
+  404, the daily check: 13 checks.
+- `python tools/deploy_test.py` - the release tool with a fake package and a fake S3 server on 9353 (nothing
+  goes to AWS): the folder and PDFs, the metadata read by the window, upload order and public read, the
+  links checked, no keys, a bucket without ACLs, a version never reused: 14 checks.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.
@@ -214,4 +229,5 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - They run RadiQ stations in Tanzania; explanations in plain language, short updates.
 - Mention a to-do for them once; don't repeat reminder lists.
 - Pushes and uploads are public: confirm once unless they already asked to publish.
-- GitHub: private repo AbbasiMussa/radiq_player (origin, branch main), created 2026-11-11.
+- GitHub: private repo AbbasiMussa/radiq_player (origin, branch main), created 2026-11-11. Code only:
+  releases go to S3 (`tools/deploy.py`), not GitHub releases.

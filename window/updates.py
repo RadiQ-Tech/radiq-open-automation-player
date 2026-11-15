@@ -1,6 +1,10 @@
-"""Checking for a new version: the address gives either GitHub's latest release (api.github.com/repos/
-OWNER/REPO/releases/latest) or a small JSON file of our own: {"version": "0.17.0", "url": "https://...",
-"notes": "..."}. It only tells; the download opens in the browser."""
+"""Checking for a new version. The address gives one of:
+- RadiQ's update_metadata.json on S3 (the default, made by tools/deploy.py, like RadiQ Desktop's and RadiQ
+  OnAir's): {"version", "release_date", "release_notes": [...], "download_url", "downloads": {"windows":
+  ..., "linux": ..., "macos": ...}, "checksum"};
+- GitHub's latest release (api.github.com/repos/OWNER/REPO/releases/latest);
+- a small JSON file of our own: {"version": "0.17.0", "url": "https://...", "notes": "..."}.
+It only tells; the download opens in the browser."""
 import json
 import re
 import sys
@@ -8,7 +12,10 @@ import sys
 from PyQt6.QtCore import QObject, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-DEFAULT_ADDRESS = "https://api.github.com/repos/AbbasiMussa/radiq_player/releases/latest"
+DOWNLOADS = "https://radiqdownloads.s3.amazonaws.com/radiqplayer"
+DEFAULT_ADDRESS = f"{DOWNLOADS}/update_metadata.json"
+# the address of the GitHub days (before 0.17.0): a window that still has it saved uses the default instead
+OLD_ADDRESS = "https://api.github.com/repos/AbbasiMussa/radiq_player/releases/latest"
 
 
 def version_key(text):
@@ -36,7 +43,8 @@ def platform_words():
 
 
 def read_answer(payload):
-    """{version, url, notes} from GitHub's release or our own file; ValueError when neither."""
+    """{version, url, download, notes} from RadiQ's metadata, GitHub's release or our own file;
+    ValueError when none."""
     if not isinstance(payload, dict):
         raise ValueError("not release information")
     if "tag_name" in payload:  # GitHub
@@ -46,6 +54,14 @@ def read_answer(payload):
         mine = [u for u in zips if any(w in u.lower() for w in platform_words())]
         download = (mine or zips or [url])[0]
         version, notes = payload["tag_name"], payload.get("body") or ""
+    elif "download_url" in payload or "downloads" in payload:  # RadiQ's update_metadata.json
+        downloads = payload.get("downloads") if isinstance(payload.get("downloads"), dict) else {}
+        mine = [downloads[w] for w in platform_words() if downloads.get(w)]
+        download = (mine or [payload.get("download_url") or ""])[0]
+        url = download
+        version, notes = payload.get("version"), payload.get("release_notes") or ""
+        if isinstance(notes, list):
+            notes = "\n".join(f"- {n}" for n in notes)
     else:
         version, url, notes = payload.get("version"), payload.get("url") or "", payload.get("notes") or ""
         download = url
@@ -78,8 +94,8 @@ class UpdateCheck(QObject):
             raw = bytes(reply.readAll())
             error, info = None, None
             if status == 404:
-                error = ("no release information there (404). A private GitHub repository can't be read without "
-                         "signing in: use a public address (Options › General › Updates)")
+                error = ("no release information there (404): nothing published at that address yet, or it isn't "
+                         "public (Options › General › Updates)")
             elif reply.error() != QNetworkReply.NetworkError.NoError:
                 error = reply.errorString()
             else:
