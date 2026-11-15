@@ -2799,7 +2799,7 @@ class StudioWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self.build_top_bar())
-        # a line across the window a few seconds before a timed event (Options › General › Timed events)
+        # a line across the window a few seconds before a timed event (Options › Events)
         self.event_alert = QLabel("")
         self.event_alert.setObjectName("event_alert")
         self.event_alert.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -3303,8 +3303,8 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.event_menu_actions["run"])
         menu.addAction(self.event_menu_actions["delete"])
         menu.addSeparator()
-        menu.addAction(self.action("Reminder before events…", "bell", lambda: self.show_options("General"), None,
-                                   "How many seconds before an event the window reminds you (Options › General)"))
+        menu.addAction(self.action("Reminder before events…", "bell", lambda: self.show_options("Events"), None,
+                                   "How many seconds before an event the window reminds you (Options › Events)"))
         menu.aboutToShow.connect(self.update_events_menu)
         self.update_events_menu()
 

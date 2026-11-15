@@ -663,14 +663,15 @@ def window_checks(media, appdata, engine, results):
     far = window.event_alert.isVisible()
     results.append(check("...turned off (0) or the event further away than the setting: no alert", not off and not far, (off, far)))
     call("DELETE", f"/events/{alert_event['id']}")
-    dialog = w.options.OptionsDialog(window)
+    dialog = w.options.OptionsDialog(window, "Events")   # as Events › Reminder before events… opens it
+    on_page = dialog.page_title.text() == "Events"
     wait(lambda: dialog.event_alert.value() == 10, 3.0)
     loaded = dialog.event_alert.value()
     dialog.event_alert.setValue(15)
     dialog.apply(False)
     dialog.close()
-    results.append(check("...set in Options › General › Timed events (10 s by default), saved",
-                         loaded == 10 and window.window_settings.get("event_alert_seconds") == 15, (loaded, window.window_settings.get("event_alert_seconds"))))
+    results.append(check("...set in Options › Events (10 s by default), saved",
+                         on_page and loaded == 10 and window.window_settings.get("event_alert_seconds") == 15, (loaded, window.window_settings.get("event_alert_seconds"))))
     window.window_settings["event_alert_seconds"] = 10
 
     # close to the tray (Options › General › Closing): the window hides, the engine plays on; Show brings it back

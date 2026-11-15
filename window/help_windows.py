@@ -156,7 +156,7 @@ greyed with "(off)", and doesn't run), <i>Move</i>, <i>Run now</i> and <i>Delete
 <p><b>Reminder.</b> A few seconds before an event starts, the countdown at the top (<i>Next timed event</i>)
 turns blue and a quiet line across the window says what comes up, at what time and how ("Coming up: ...").
 Nothing is wrong: it is only a reminder. How many seconds (10 at first; 0
-turns it off): <i>Settings › Options › General › Timed events</i>. It makes no sound (that would go on air).</p>"""),
+turns it off): <i>Settings › Options › Events</i> (or <i>Events › Reminder before events…</i>). It makes no sound (that would go on air).</p>"""),
     ("mic", "Mic and voice tracks", """
 <p><i>Tools › Mic / line input…</i> picks the input (a mic or a desk's line out), its gain and how much the
 music dips under it. The <b>Mic</b> button (Ctrl+M) opens and closes it. The voice can be cleaned up there:
