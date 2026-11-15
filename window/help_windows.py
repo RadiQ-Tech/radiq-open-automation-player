@@ -94,8 +94,10 @@ starts quietly (a fade-in) starts up to 4 s sooner, so its full sound comes as t
 words in the search to find songs by artist, title, album or folder; then <i>Add to queue</i> or
 <i>Play next</i>. <i>Library › Rescan</i> reads the folders again (unchanged files are skipped).</p>
 <p>Moving from another player: <i>Library › Import cue points…</i> brings RadioBOSS's cue in, mix and cue out
-points from its database. mAirList's need no import: its .mmd file beside each song is read by itself. Points
-set in RadiQ Player come first.</p>
+points from its database. RadioBOSS on the same PC is found by itself; from another PC, copy its
+<b>tracks.db</b> (in %APPDATA%\\djsoft.net there, with RadioBOSS closed) and choose it with <i>Browse…</i>:
+songs now in other folders are found by their file name in the music folders. mAirList's need no import: its
+.mmd file beside each song is read by itself. Points set in RadiQ Player come first.</p>
 <p><b>Song rules…</b> sets the selected songs' <b>rotation</b> (rested: never picked; light, normal, heavy,
 power: how often they come round), <b>tempo</b> (slow, medium, fast) and <b>mood</b> (a word of your
 own, such as Worship, Love or Party) for <a href="page:music">music scheduling</a>.</p>"""),

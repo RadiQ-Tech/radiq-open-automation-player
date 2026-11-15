@@ -3729,18 +3729,38 @@ impl Engine {
         }
         let replace = body["replace"].as_bool().unwrap_or(false);
         let from = body["from"].as_str().unwrap_or("another player").chars().take(40).collect::<String>();
-        let (mut imported, mut kept, mut missing, mut refused) = (0, 0, 0, 0);
+        let (mut imported, mut kept, mut missing, mut refused, mut by_name) = (0, 0, 0, 0, 0);
         let mut problems: Vec<String> = Vec::new();
         let point = |item: &Value, key: &str| item[key].as_f64().filter(|v| v.is_finite() && *v > 0.0);
+        // the music library by file name: points from another PC (RadioBOSS's database copied over) name the
+        // songs where they were there; a song is found here by its name when one file in the library has it
+        let mut names: HashMap<String, Vec<String>> = HashMap::new();
+        for track in self.library.tracks_under(&[]) {
+            if let Some(name) = std::path::Path::new(&track.path).file_name().and_then(|n| n.to_str()) {
+                names.entry(name.to_lowercase()).or_default().push(track.path.clone());
+            }
+        }
         for item in items {
-            let Some(file) = item["file"].as_str().map(str::trim).filter(|f| !f.is_empty()) else {
+            let Some(given) = item["file"].as_str().map(str::trim).filter(|f| !f.is_empty()) else {
                 refused += 1;
                 continue;
             };
-            if !std::path::Path::new(file).is_file() {
-                missing += 1;
-                continue;
+            let mut file = given.to_string();
+            if !std::path::Path::new(&file).is_file() {
+                // a Windows path's name, from any PC (backslashes or slashes)
+                let name = given.rsplit(['\\', '/']).next().unwrap_or(given).to_lowercase();
+                match names.get(&name).map(Vec::as_slice) {
+                    Some([only]) if std::path::Path::new(only).is_file() => {
+                        file = only.clone();
+                        by_name += 1;
+                    }
+                    _ => {
+                        missing += 1;
+                        continue;
+                    }
+                }
             }
+            let file = file.as_str();
             let own = self.cues.own(file);
             if own.as_ref().is_some_and(|c| c.cue_in.is_some() || c.mix.is_some() || c.cue_out.is_some()) && !replace {
                 kept += 1;
@@ -3762,8 +3782,8 @@ impl Engine {
             self.cues.set(file, cue);
             imported += 1;
         }
-        self.log(&format!("cue points from {from}: {imported} imported, {kept} kept (set here), {missing} not found, {refused} refused"));
-        Ok(json!({"imported": imported, "kept": kept, "missing": missing, "refused": refused, "problems": problems}))
+        self.log(&format!("cue points from {from}: {imported} imported ({by_name} found by name), {kept} kept (set here), {missing} not found, {refused} refused"));
+        Ok(json!({"imported": imported, "by_name": by_name, "kept": kept, "missing": missing, "refused": refused, "problems": problems}))
     }
 
     /// The sound settings (Options in the window): the output, its delay, playing on after a restart,

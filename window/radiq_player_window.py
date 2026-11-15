@@ -31,7 +31,7 @@ from PyQt6.QtCore import QByteArray, QDate, QPointF, QRectF, QSize, Qt, QTimer, 
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-                             QDateEdit, QFrame, QGridLayout, QMenu, QToolBar,
+                             QDateEdit, QFrame, QGridLayout, QLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QSizePolicy, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
                              QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QStyle, QStyledItemDelegate, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
@@ -901,18 +901,29 @@ class ImportCuesDialog(QDialog):
         self.setWindowTitle("Import cue points")
         self.setMinimumWidth(560)
         layout = QVBoxLayout(self)
-        intro = QLabel("<b>RadioBOSS</b> keeps its cue points in its own database. Import them once, and "
-                       "RadiQ Player plays its songs from the same cue in, mix and cue out points.")
+        intro = QLabel("<b>RadioBOSS</b> keeps its cue points in its own database (tracks.db). Import them once, "
+                       "and RadiQ Player plays its songs from the same cue in, mix and cue out points.")
         intro.setWordWrap(True)
+        intro.setMinimumWidth(580)   # the window's width (it is as tall as what it shows)
         layout.addWidget(intro)
         row = QHBoxLayout()
-        self.database = QLineEdit(str(cue_import.radioboss_database() or ""))
-        self.database.setPlaceholderText("RadioBOSS's tracks.db (in %APPDATA%\\djsoft.net)")
+        found = cue_import.radioboss_database()   # RadioBOSS on this PC, or None
+        self.database = QLineEdit(str(found or ""))
+        self.database.setPlaceholderText("RadioBOSS's tracks.db: Browse… to choose it")
+        self.database.textChanged.connect(lambda _t: self.update_go())
         row.addWidget(self.database, 1)
         browse = QPushButton("Browse…")
+        browse.setAutoDefault(False)
         browse.clicked.connect(self.browse)
         row.addWidget(browse)
         layout.addLayout(row)
+        where = QLabel("Found RadioBOSS on this PC." if found else
+                       "RadioBOSS isn't on this PC. From the PC that had it, copy <b>tracks.db</b> (in "
+                       "<i>%APPDATA%\\djsoft.net</i> there, with RadioBOSS closed) and choose it here. Songs in "
+                       "other folders on this PC are found by their file name in the music folders.")
+        where.setObjectName("muted")
+        where.setWordWrap(True)
+        layout.addWidget(where)
         self.replace = QCheckBox("Replace points already set in RadiQ Player")
         self.replace.setToolTip("Off: a song whose points were set here keeps them")
         layout.addWidget(self.replace)
@@ -924,19 +935,31 @@ class ImportCuesDialog(QDialog):
         self.result = QLabel("")
         self.result.setWordWrap(True)
         self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.result.hide()
         layout.addWidget(self.result)
+        layout.addSpacing(8)
         buttons = QHBoxLayout()
         buttons.addStretch()
         self.go = QPushButton("Import")
         self.go.setObjectName("primary")
+        self.go.setDefault(True)
         self.go.clicked.connect(self.run)
         buttons.addWidget(self.go)
         close = QPushButton("Close")
+        close.setAutoDefault(False)
         close.clicked.connect(self.reject)
         buttons.addWidget(close)
         layout.addLayout(buttons)
-        if not self.database.text():
-            self.result.setText("RadioBOSS's database wasn't found on this PC: choose its tracks.db with Browse…")
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)   # as tall as what it shows (the result too)
+        self.update_go()
+
+    def update_go(self):
+        """Import only once a file is chosen."""
+        self.go.setEnabled(bool(self.database.text().strip()))
+
+    def tell(self, text):
+        self.result.setText(text)
+        self.result.setVisible(bool(text))
 
     def browse(self):
         path, _ = QFileDialog.getOpenFileName(self, "RadioBOSS's track database", self.database.text(), "RadioBOSS database (tracks.db *.db)")
@@ -946,37 +969,42 @@ class ImportCuesDialog(QDialog):
     def run(self):
         path = self.database.text().strip()
         if not path or not Path(path).is_file():
-            self.result.setText("⚠ Choose RadioBOSS's tracks.db first.")
+            self.tell("⚠ Choose RadioBOSS's tracks.db first.")
             return
         try:
             cues = cue_import.read_radioboss(path)
         except Exception as error:  # a damaged or different file
-            self.result.setText(f"⚠ The database couldn't be read: {error}")
+            self.tell(f"⚠ The database couldn't be read: {error}")
             return
         if not cues:
-            self.result.setText("No song in this database has cue points set.")
+            self.tell("No song in this database has cue points set.")
             return
         self.go.setEnabled(False)
-        self.result.setText(f"Importing {len(cues)} song(s)…")
+        self.tell(f"Importing {len(cues)} song(s)…")
         self.window.api.call("POST", "/cues/import", {"cues": cues, "replace": self.replace.isChecked(), "from": "RadioBOSS"},
-                             self.done, timeout=120000)
+                             self.imported, timeout=120000)
 
-    def done(self, answer, error):
+    def imported(self, answer, error):
+        # (not "done": that is QDialog's own, called as it closes; this one there crashed the window on Close)
         self.go.setEnabled(True)
         if error or not isinstance(answer, dict):
-            self.result.setText(f"⚠ {error or 'no answer from the engine'}")
+            self.tell(f"⚠ {error or 'no answer from the engine'}")
             return
         lines = [f"<b>{answer.get('imported', 0)}</b> song(s) imported."]
+        if answer.get("by_name"):
+            lines.append(f"{answer['by_name']} of them found in the music folders by their file name (they were "
+                         "in another folder on RadioBOSS's PC).")
         if answer.get("kept"):
             lines.append(f"{answer['kept']} kept their own points (tick Replace to take RadioBOSS's).")
         if answer.get("missing"):
-            lines.append(f"{answer['missing']} file(s) not found on this PC.")
+            lines.append(f"{answer['missing']} file(s) not found on this PC (not in the music folders, or the same "
+                         "name in several of them).")
         if answer.get("refused"):
             lines.append(f"{answer['refused']} with points that don't fit the file.")
         problems = answer.get("problems") or []
         if problems:
             lines.append("<span style='font-size: 8pt;'>" + "<br>".join(html.escape(p) for p in problems[:5]) + "</span>")
-        self.result.setText("<br>".join(lines))
+        self.tell("<br>".join(lines))
 
 
 class PlanDialog(RecordsLinks, QDialog):

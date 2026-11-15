@@ -125,13 +125,13 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/intro_test.py` - quiet intros start sooner (port 9361): found, to the ms, not for a loud
   start or outside the library, after a mix point, expected starts vs the play log, the limit, off: 12 checks.
 - `python tools/import_test.py` - cue points from mAirList's .mmd and RadioBOSS's database (port 9359):
-  read, played, changed, own points first, cleared, imported/kept/missing/refused, replace: 13 checks.
+  read, played, changed, own points first, cleared, imported/kept/missing/refused, replace, a database from another PC (songs found by file name): 14 checks.
 - `python tools/queue_test.py` - the queue, Files and Log tabs (port 9358): folders added as songs,
   played now, the log read on, and the window run hidden (offscreen): drops, ▶/■, Files, Log (and its Played), Ask first, repeat track/playlist, mute,
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules: 81 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS: 82 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
