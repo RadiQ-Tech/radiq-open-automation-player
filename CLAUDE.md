@@ -241,6 +241,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 ## Working with the user
 
 - They run RadiQ stations in Tanzania; explanations in plain language, short updates.
+- The player is for any radio station, not only RadiQ's (user, 2026-11-15): describe it as "an automation player
+  for radio stations", never "for RadiQ stations" (splash, About, guide, PDFs, README).
 - Mention a to-do for them once; don't repeat reminder lists.
 - Pushes and uploads are public: confirm once unless they already asked to publish.
 - GitHub: private repo AbbasiMussa/radiq_player (origin, branch main), created 2026-11-11. Code only:
