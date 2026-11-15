@@ -466,13 +466,23 @@ air, or with headphones, before a station uses it.
 - Help › **Check for updates…**, and once a day by itself (quietly: "⬆ 0.17.0 is out" at the bottom
   right, no pop-up on an on-air PC). The window shows the notes; **Download** opens the release in
   the browser, **Skip this version**, **Later**. Nothing is downloaded or installed by itself.
-- Options › General › Updates: on/off and the address: GitHub's latest release
-  (`api.github.com/repos/OWNER/REPO/releases/latest`, this system's zip from its files) or a JSON file
-  of our own (`{"version", "url", "notes"}`). The default is this repository, which is private:
-  GitHub answers 404 without a sign-in, so it works once the repository (or a releases-only one) is
-  public, or with an address of our own (e.g. on the RadiQ website).
+- Options › General › Updates: on/off and the address. The default is RadiQ's downloads on S3
+  (`https://radiqdownloads.s3.amazonaws.com/radiqplayer/update_metadata.json`, see Releases below); also
+  read: GitHub's latest release and a JSON file of our own (`{"version", "url", "notes"}`). A window that
+  saved the old GitHub address is moved to the S3 one.
 - `window/updates.py`; test `tools/update_test.py` (12 checks: versions, both formats, a local server
   with 404, not JSON and nothing listening; the daily check, once a day, a skipped version).
+
+## Releases on S3, saved with their documents (2026-11-15, not released yet)
+
+- Releases go to AWS S3 like RadiQ Desktop's and RadiQ OnAir's, not GitHub: `python tools/deploy.py` builds
+  the package and saves it in `..\deployment\RadiQ_Player_<version>\` (the package folder, the zip,
+  `update_metadata.json`, and three PDFs: the Technical Description, the User Guide and the Deployment
+  Guide); `--upload` puts it in `radiqdownloads/radiqplayer/` (public read, the zip first and the metadata
+  last), downloads both back to check the version and the SHA-512, and marks the guide published.
+- `update_metadata.json` is RadiQ's format (version, release_date, release_notes, download_url, checksum)
+  with `downloads` per system; the window's update check reads it.
+- `tools/deploy_test.py` (14 checks, a fake S3 server).
 
 ## Next
 
