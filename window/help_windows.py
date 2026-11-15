@@ -200,6 +200,12 @@ from Google Account › Security › App passwords). The <b>SMS</b> tab sends th
 <li><b>General</b>: start with Windows, restart the player if it crashes, resume playback, the splash, closing the engine with the window, asking before closing, <i>Ask first</i> (a Yes/No question before Stop, clearing the queue or deleting a timed event; off at first), and
 checking for a new version once a day (shown at the bottom right; also <i>Help › Check for updates…</i>, and turned on or off with <i>Help › Check for updates automatically</i>).</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
+<li><b>Events</b>: the reminder before a timed event.</li>
+<li><b>RadiQ connection</b>: what to enter in RadiQ Desktop's player settings (choose RadiQ Player; the IP
+address, with <i>Copy</i>, the port and the password), whether RadiQ Desktop is connected and when it was last
+in touch (or refused: a wrong password). The password is optional on a PC of its own and applies at once;
+<i>Allow other PCs on the network</i> lets RadiQ Desktop on another PC connect, at this PC's address shown
+there (set a password then). A new port or that tick restarts the engine (a few seconds of silence).</li>
 <li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for
 hearing songs while you prepare (it never goes on air). A new card or delay is used once the engine starts
 again (<i>File › Restart the engine</i>).</li>

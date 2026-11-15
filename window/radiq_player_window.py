@@ -94,6 +94,13 @@ def window_command():
     return f'"{quiet if quiet.exists() else python}" "{Path(__file__).resolve()}"'
 
 
+def configured_api(config=None):
+    """The engine's address from its config.json ("0.0.0.0", every network, is reached at 127.0.0.1 here)."""
+    config = engine_config() if config is None else config
+    listen = (config.get("listen") or "").replace("0.0.0.0", "127.0.0.1")
+    return f"http://{listen}" if listen else DEFAULT_API
+
+
 def window_at_logon(name=LOGON_ENTRY):
     """Whether Windows opens the window at logon (its Run entry)."""
     if sys.platform != "win32":
@@ -4032,16 +4039,24 @@ class StudioWindow(QMainWindow):
         window.raise_()
         window.activateWindow()
 
-    def restart_engine(self):
-        answer = QMessageBox.question(self, "Restart the engine",
-                                      "Stop the engine and start it again? The station is silent for a few seconds; "
-                                      "if it was playing it plays on.",
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
-            return
+    def restart_engine(self, ask=True):
+        if ask:
+            answer = QMessageBox.question(self, "Restart the engine",
+                                          "Stop the engine and start it again? The station is silent for a few seconds; "
+                                          "if it was playing it plays on.",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         self.tried_start = True
         self.footer.setText("Restarting the engine…")
-        self.api.call("POST", "/quit", {}, lambda *_: QTimer.singleShot(2500, self.start_engine))
+
+        def started_again(*_):
+            # the address it will answer on (Options › RadiQ connection may have changed the port)
+            if "--api" not in sys.argv and not os.environ.get("RADIQ_PLAYER_API"):
+                self.api.base = configured_api() + "/api"
+            QTimer.singleShot(2500, self.start_engine)
+
+        self.api.call("POST", "/quit", {}, started_again)
 
     def closeEvent(self, event):
         # to the tray (if so set), unless closing for good
@@ -5533,8 +5548,7 @@ class StudioWindow(QMainWindow):
 def main():
     args = sys.argv[1:]
     config = engine_config()
-    listen = (config.get("listen") or "").replace("0.0.0.0", "127.0.0.1")
-    configured = f"http://{listen}" if listen else DEFAULT_API
+    configured = configured_api(config)
     api = args[args.index("--api") + 1] if "--api" in args else os.environ.get("RADIQ_PLAYER_API", configured)
     key = os.environ.get("RADIQ_PLAYER_KEY") or config.get("password") or None
     window_settings = options.load_window_settings(window_settings_path())

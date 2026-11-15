@@ -411,6 +411,10 @@ pub struct Engine {
     pub config: Mutex<Config>,
     /// The output and its delay as the engine started with them (they change only at a restart).
     started_output: (Option<String>, f64),
+    /// The API's address as the engine started with it (a new one applies at the next start).
+    started_listen: String,
+    /// RadiQ Desktop's last request (its adapter sends `X-RadiQ-Client`): when, from where, refused or not.
+    pub radiq_contact: Mutex<Option<RadiqContact>>,
     pub library: Arc<Library>,
     pub loudness: Arc<Loudness>,
     pub music: Mutex<Setup>,
@@ -436,6 +440,23 @@ pub struct Engine {
     lengths: Mutex<HashMap<String, f64>>,
     preview: Mutex<PreviewSide>,
     state: Mutex<State>,
+}
+
+/// "127.0.0.1:9310" -> ("127.0.0.1", 9310); no port: 9310.
+pub fn split_listen(listen: &str) -> (String, u16) {
+    match listen.rsplit_once(':') {
+        Some((host, port)) => (host.to_string(), port.parse().unwrap_or(9310)),
+        None => (listen.to_string(), 9310),
+    }
+}
+
+/// RadiQ Desktop's last request to the API (Options › RadiQ connection shows it).
+#[derive(Clone)]
+pub struct RadiqContact {
+    pub at: chrono::DateTime<Local>,
+    pub from: String,
+    /// Refused: a wrong or missing password.
+    pub refused: bool,
 }
 
 /// The wall clock's rate against `Instant`. They differ while the system corrects its time (NTP
@@ -519,8 +540,11 @@ impl Engine {
         let input = side(&config.input);
         let more_inputs = std::array::from_fn(|i| Mutex::new(side(&config.more_inputs.get(i).cloned().unwrap_or_default())));
         let started_output = (config.device.clone(), config.output_delay_ms);
+        let started_listen = config.listen.clone();
         let engine = Arc::new(Engine {
             started_output,
+            started_listen,
+            radiq_contact: Mutex::new(None),
             stream_shared: Mutex::new(Vec::new()),
             streamers: Mutex::new(Vec::new()),
             listener: Mutex::new(None),
@@ -3764,6 +3788,91 @@ impl Engine {
             "preview_device": c.preview_device,
             "restart_needed": restart,
         })
+    }
+
+    /// How RadiQ Desktop (or another program) reaches the API: the port, whether other PCs may, whether a
+    /// password is set (never the password itself), what applies after a restart, and RadiQ's last contact.
+    pub fn connection(&self) -> Value {
+        let c = self.config.lock().unwrap();
+        let (host, port) = split_listen(&c.listen);
+        let contact = self.radiq_contact.lock().unwrap().clone();
+        json!({
+            "listen": c.listen,
+            "port": port,
+            "allow_network": host != "127.0.0.1" && host != "localhost",
+            "password_set": c.password.as_deref().is_some_and(|p| !p.is_empty()),
+            "listening_on": self.started_listen,
+            "restart_needed": c.listen != self.started_listen,
+            "radiq": contact.map(|r| json!({
+                "at": r.at.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                "seconds_ago": (Local::now() - r.at).num_milliseconds() as f64 / 1000.0,
+                "from": r.from,
+                "refused": r.refused,
+            })),
+        })
+    }
+
+    /// Changes the port, other PCs allowed or not (both at the next start) and the password (at once: ""
+    /// removes it). Whatever isn't sent stays.
+    pub fn set_connection(&self, body: &Value) -> ApiResult {
+        let Some(fields) = body.as_object() else {
+            return Err(bad("send a JSON object"));
+        };
+        let port = match fields.get("port") {
+            None => None,
+            Some(v) => match v.as_u64() {
+                Some(p) if (1024..=65535).contains(&p) => Some(p as u16),
+                _ => return Err(bad("port is 1024 to 65535")),
+            },
+        };
+        let network = match fields.get("allow_network") {
+            None => None,
+            Some(v) => Some(v.as_bool().ok_or_else(|| bad("allow_network is true or false"))?),
+        };
+        let password = match fields.get("password") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(p)) if p.is_empty() => Some(None),
+            Some(Value::String(p)) if p.trim() != p || p.len() > 100 => {
+                return Err(bad("the password can't start or end with a space, and is at most 100 characters"))
+            }
+            Some(Value::String(p)) => Some(Some(p.clone())),
+            Some(_) => return Err(bad("password is text (\"\" removes it)")),
+        };
+        {
+            let mut c = self.config.lock().unwrap();
+            let (host, old_port) = split_listen(&c.listen);
+            let local = host == "127.0.0.1" || host == "localhost";
+            let host = match network {
+                Some(true) => "0.0.0.0",
+                Some(false) => "127.0.0.1",
+                None if local => "127.0.0.1",
+                None => host.as_str(),
+            };
+            c.listen = format!("{host}:{}", port.unwrap_or(old_port));
+            if let Some(p) = &password {
+                c.password = p.clone();
+            }
+            c.save(&self.data_dir);
+        }
+        let mut what = Vec::new();
+        if port.is_some() || network.is_some() {
+            what.push("address");
+        }
+        if password.is_some() {
+            what.push("password");
+        }
+        self.log(&format!("connection settings changed ({})", what.join(", ")));
+        Ok(self.connection())
+    }
+
+    /// Notes a request from RadiQ Desktop (the API, before or after the password is checked).
+    pub fn radiq_seen(&self, from: String, refused: bool) {
+        let first = self.radiq_contact.lock().unwrap().is_none();
+        *self.radiq_contact.lock().unwrap() = Some(RadiqContact { at: Local::now(), from: from.clone(), refused });
+        if first {
+            self.log(&format!("RadiQ Desktop connected from {from}{}", if refused { " (refused: wrong or missing password)" } else { "" }));
+        }
     }
 
     /// Changes the settings given (the others stay). The output and its delay apply at the next start.

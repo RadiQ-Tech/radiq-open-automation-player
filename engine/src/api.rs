@@ -35,7 +35,12 @@ pub fn serve(engine: Arc<Engine>, listen: &str, debug: bool) -> Result<Vec<std::
 fn handle(engine: &Arc<Engine>, mut request: tiny_http::Request, debug: bool) {
     let password = engine.config.lock().ok().and_then(|c| c.password.clone()).filter(|p| !p.is_empty());
     let given = request.headers().iter().find(|h| h.field.equiv("X-RadiQ-Key")).map(|h| h.value.as_str().to_string());
-    let result = if password.is_some() && given != password {
+    let refused = password.is_some() && given != password;
+    if request.headers().iter().any(|h| h.field.equiv("X-RadiQ-Client")) {
+        let from = request.remote_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+        engine.radiq_seen(from, refused);
+    }
+    let result = if refused {
         Err((401, "wrong or missing X-RadiQ-Key".to_string()))
     } else {
         let mut body = String::new();
@@ -145,6 +150,8 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "crossfade"]) => engine.set_crossfade(parse::<Number>(body)?.value),
         (Method::Get, ["api", "settings"]) => Ok(engine.settings()),
         (Method::Post, ["api", "settings"]) => engine.set_settings(&parse::<Value>(body)?),
+        (Method::Get, ["api", "connection"]) => Ok(engine.connection()),
+        (Method::Post, ["api", "connection"]) => engine.set_connection(&parse::<Value>(body)?),
         (Method::Get, ["api", "devices"]) => Ok(json!(crate::audio::list_devices())),
         (Method::Get, ["api", "probe"]) => {
             let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;

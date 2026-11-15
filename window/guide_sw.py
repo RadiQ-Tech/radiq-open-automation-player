@@ -197,6 +197,13 @@ zote.</p>"""),
 kuuliza kabla ya kufunga, <i>Ask first</i> (swali la Ndiyo/Hapana kabla ya Stop, kufuta foleni au kufuta tukio; imezimwa mwanzoni), na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
 <i>Help › Check for updates…</i>, na huwashwa au kuzimwa kwa <i>Help › Check for updates automatically</i>).</li>
 <li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
+<li><b>Events</b>: ukumbusho kabla ya tukio la muda.</li>
+<li><b>RadiQ connection</b>: cha kuweka kwenye mipangilio ya player ya RadiQ Desktop (chagua RadiQ Player; IP
+address, kwa <i>Copy</i>, port na password), kama RadiQ Desktop imeunganishwa na mara ya mwisho ilipowasiliana
+(au ilikataliwa: password si sahihi). Password si lazima kwenye kompyuta ya peke yake na inaanza kazi papo hapo;
+<i>Allow other PCs on the network</i> inaruhusu RadiQ Desktop kwenye kompyuta nyingine kuunganisha, kwa anwani
+ya kompyuta hii inayoonyeshwa hapo (weka password basi). Port mpya au alama hiyo inawasha engine upya (sekunde
+chache za ukimya).</li>
 <li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo
 unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine ikiwashwa upya
 (<i>File › Restart the engine</i>).</li>

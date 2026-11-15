@@ -263,6 +263,11 @@ def window_checks(media, appdata, engine, results):
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.stylesheet())
     w.StudioWindow.start_engine = lambda self: None  # never start a real engine (it would take port 9310)
+    # this PC's real start-at-logon entries are never touched: Options' Save applies Start with Windows
+    w.window_at_logon = lambda name=None: False
+    w.set_window_at_logon = lambda on, name=None: None
+    w.StudioWindow.set_start_with_windows = lambda self, on: self.start_with_windows.setChecked(False)
+    w.StudioWindow.show_start_with_windows = lambda self: self.start_with_windows.setChecked(False)
     window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
     results.append(check("the window's title has the version", window.windowTitle() == f"RadiQ Player {w.APP_VERSION}",
                          window.windowTitle()))

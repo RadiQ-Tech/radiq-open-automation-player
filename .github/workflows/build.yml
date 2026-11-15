@@ -106,6 +106,12 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tools/update_test.py
 
+      - name: RadiQ connection
+        if: success() || failure()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/connection_test.py
+
       - name: User Guide (English, Kiswahili)
         if: success() || failure()
         env:
