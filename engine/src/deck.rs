@@ -316,7 +316,7 @@ pub struct Measure {
 
 /// A file's waveform for the cue points window: its length in seconds and the peak (0-1, both
 /// channels) of each of `points` equal parts of it.
-pub fn waveform(path: &str, points: usize) -> Result<(f64, Vec<f64>), String> {
+pub fn waveform(path: &str, points: usize) -> Result<(f64, Vec<f64>, Vec<f64>), String> {
     let mut format = open_format(path)?;
     let (track_id, params) = {
         let track = format.default_track(TrackType::Audio).ok_or_else(|| format!("{path}: no audio in the file"))?;
@@ -330,7 +330,9 @@ pub fn waveform(path: &str, points: usize) -> Result<(f64, Vec<f64>), String> {
     // the peak of every 5 ms first (the length isn't always known before the end)
     let block = (rate as usize / 200).max(1);
     let mut blocks: Vec<f32> = Vec::new();
-    let (mut in_block, mut peak, mut frames) = (0usize, 0.0f32, 0u64);
+    // and each 5 ms's mean square (both channels), for the average level drawn inside the peaks
+    let mut squares: Vec<f64> = Vec::new();
+    let (mut in_block, mut peak, mut frames, mut sum) = (0usize, 0.0f32, 0u64, 0.0f64);
     let mut samples: Vec<f32> = Vec::new();
     let mut stereo: Vec<f32> = Vec::new();
     loop {
@@ -353,13 +355,16 @@ pub fn waveform(path: &str, points: usize) -> Result<(f64, Vec<f64>), String> {
                     // corrupt frames that decode far above full scale don't count (as in playing)
                     if p.is_finite() && p <= 4.0 {
                         peak = peak.max(p);
+                        sum += (frame[0] as f64 * frame[0] as f64 + frame[1] as f64 * frame[1] as f64) / 2.0;
                     }
                     in_block += 1;
                     frames += 1;
                     if in_block == block {
                         blocks.push(peak);
+                        squares.push(sum / in_block as f64);
                         in_block = 0;
                         peak = 0.0;
+                        sum = 0.0;
                     }
                 }
             }
@@ -369,6 +374,7 @@ pub fn waveform(path: &str, points: usize) -> Result<(f64, Vec<f64>), String> {
     }
     if in_block > 0 {
         blocks.push(peak);
+        squares.push(sum / in_block as f64);
     }
     let points = points.clamp(10, 20_000);
     let peaks = (0..points)
@@ -379,7 +385,16 @@ pub fn waveform(path: &str, points: usize) -> Result<(f64, Vec<f64>), String> {
             (p.min(1.0) as f64 * 1000.0).round() / 1000.0
         })
         .collect();
-    Ok((frames as f64 / rate as f64, peaks))
+    let rms = (0..points)
+        .map(|i| {
+            let from = i * squares.len() / points;
+            let to = ((i + 1) * squares.len() / points).max(from + 1).min(squares.len());
+            let part = squares.get(from..to).unwrap_or(&[]);
+            let mean = if part.is_empty() { 0.0 } else { part.iter().sum::<f64>() / part.len() as f64 };
+            (mean.sqrt().min(1.0) * 1000.0).round() / 1000.0
+        })
+        .collect();
+    Ok((frames as f64 / rate as f64, peaks, rms))
 }
 
 pub fn measure(path: &str) -> Result<Measure, String> {
