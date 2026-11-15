@@ -290,17 +290,30 @@ impl Config {
     }
 }
 
+/// Run from cargo's target folder (engine/target/release, target-test...): a development build, which keeps
+/// its own data folder, so what is tried while developing never shows in the player installed on the same PC.
+/// The window run from the source code does the same (window/window_watchdog.py DEVELOPMENT).
+pub fn development_build() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    exe.ancestors().any(|dir| {
+        dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "target" || n.starts_with("target-"))
+            && dir.parent().is_some_and(|project| project.join("Cargo.toml").exists())
+    })
+}
+
 /// Where the engine keeps its settings, schedule and play log when not told otherwise.
 pub fn default_data_dir() -> PathBuf {
+    let dev = development_build();
+    let name = if dev { "RadiQ Player (development)" } else { "RadiQ Player" };
     if cfg!(windows) {
         if let Ok(appdata) = std::env::var("APPDATA") {
-            return PathBuf::from(appdata).join("RadiQ Player");
+            return PathBuf::from(appdata).join(name);
         }
     }
     let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
     if cfg!(target_os = "macos") {
-        home.join("Library").join("Application Support").join("RadiQ Player")
+        home.join("Library").join("Application Support").join(name)
     } else {
-        home.join(".local").join("share").join("radiq-player")
+        home.join(".local").join("share").join(if dev { "radiq-player-dev" } else { "radiq-player" })
     }
 }

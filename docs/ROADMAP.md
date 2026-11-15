@@ -484,7 +484,10 @@ air, or with headphones, before a station uses it.
   with `downloads` per system; the window's update check reads it.
 - macOS and Linux: `--from-ci` adds the zips GitHub Actions built from the release's commit; the metadata
   has each system's link and SHA-512 (`downloads`, `checksums`), and the deployment guide how to install them.
-- `tools/deploy_test.py` (20 checks, a fake S3 server and a fake gh).
+- Clean packages: a release with station data in a zip (settings, events, queue, play log, logs, audio,
+  playlists) is refused. Development copies (the engine from cargo's target folder, the window from the source
+  code) keep their data in `RadiQ Player (development)`, so the player installed on the same PC starts clean.
+- `tools/deploy_test.py` (22 checks, a fake S3 server and a fake gh).
 
 ## Next
 

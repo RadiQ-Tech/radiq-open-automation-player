@@ -245,11 +245,15 @@ def mute_checks(media, results):
     call("POST", "/queue/clear", {})
 
 
+# the window run from the source code keeps its data in the development folder (window_watchdog.DEVELOPMENT)
+DATA_NAME = "RadiQ Player (development)"
+
+
 def window_checks(media, appdata, engine, results):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ["APPDATA"] = str(appdata)
-    (appdata / "RadiQ Player").mkdir(parents=True)
-    (appdata / "RadiQ Player" / "window.json").write_text(json.dumps({"show_splash": False}))
+    (appdata / DATA_NAME).mkdir(parents=True)
+    (appdata / DATA_NAME / "window.json").write_text(json.dumps({"show_splash": False}))
     sys.path.insert(0, str(ROOT / "window"))
     import radiq_player_window as w
     import theme
@@ -259,7 +263,7 @@ def window_checks(media, appdata, engine, results):
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.stylesheet())
     w.StudioWindow.start_engine = lambda self: None  # never start a real engine (it would take port 9310)
-    window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / "RadiQ Player" / "window.json"))
+    window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
 
     def wait(condition, seconds=8.0):
         end = time.time() + seconds
@@ -278,7 +282,7 @@ def window_checks(media, appdata, engine, results):
     (late_data / "config.json").write_text(json.dumps({"resume_on_start": False}), encoding="utf-8")
     (late_data / "carts.json").write_text(json.dumps({"duck_db": -8, "groups": [{"name": "Radio jingles", "carts": [
         {"button": 1, "name": "Saved ID", "file": str(media / "x.wav")}]}]}), encoding="utf-8")
-    early = w.StudioWindow(f"http://127.0.0.1:{late_port}", None, w.options.load_window_settings(appdata / "RadiQ Player" / "window.json"))
+    early = w.StudioWindow(f"http://127.0.0.1:{late_port}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
     wait(lambda: "offline" in early.engine_label.text(), 3.0)
     late = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(late_data), "--listen", f"127.0.0.1:{late_port}"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -83,7 +84,10 @@ elif args[:2] == ["run", "download"]:
     name, folder = args[args.index("--name") + 1], Path(args[args.index("--dir") + 1])
     system = name.rsplit("-", 1)[1]
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"RadiQ-Player-{os.environ['FAKE_GH_VERSION']}-{system}.zip").write_bytes(system.encode() * 5000)
+    import zipfile
+    with zipfile.ZipFile(folder / f"RadiQ-Player-{os.environ['FAKE_GH_VERSION']}-{system}.zip", "w") as z:
+        z.writestr("RadiQ Player/README.txt", "RadiQ Player " + os.environ["FAKE_GH_VERSION"])
+        z.writestr("RadiQ Player/radiq-engine", system * 5000)
 else:
     sys.exit("fake gh: " + " ".join(args))
 '''
@@ -264,10 +268,65 @@ def main():
     results.append(check("a bucket without ACLs: uploaded without one and checked",
                          code == 0 and [p["acl"] for p in PUTS] == [None, None] and (release / "published.json").exists(),
                          f"{PUTS} {out[-400:]}"))
+    # a package with a station's data in it is never released
+    shutil.rmtree(TMP / "deployment")
+    fake_package(ver)
+    with zipfile.ZipFile(TMP / "dist" / n["zip"], "a") as z:
+        z.writestr(f"{deploy.NAME}/_internal/events.json", "[]")
+        z.writestr(f"{deploy.NAME}/playlog.jsonl", "")
+    code, out = run()
+    results.append(check("a package with data in it (events.json, playlog.jsonl) is refused, nothing saved",
+                         code != 0 and "events.json" in out and "must be clean" in out
+                         and not (TMP / "deployment" / n["folder"]).exists(), out[-300:]))
+    results.append(clean_folders())
     server.shutdown()
     shutil.rmtree(TMP, ignore_errors=True)
     print(f"\n{sum(results)}/{len(results)} passed")
     sys.exit(0 if all(results) else 1)
+
+
+def clean_folders():
+    """The player installed on a PC never sees development data: the engine from cargo's target folder and the
+    window from the source code use "RadiQ Player (development)"; the same engine copied out (as in a package)
+    and the packaged window use "RadiQ Player"."""
+    import shutil
+    import urllib.request
+    exe = Path(os.environ.get("RADIQ_ENGINE_EXE") or ROOT / "engine" / "target" / "release" /
+               ("radiq-engine.exe" if sys.platform == "win32" else "radiq-engine"))
+    packaged = TMP / "pkg" / exe.name
+    packaged.parent.mkdir()
+    shutil.copy2(exe, packaged)
+    made = {}
+    for label, program in (("development", exe), ("installed", packaged)):
+        home = TMP / f"home-{label}"
+        home.mkdir()
+        env = {**os.environ, "APPDATA": str(home), "HOME": str(home)}
+        engine = subprocess.Popen([str(program), "--device", "null", "--listen", "127.0.0.1:9352"], env=env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                urllib.request.urlopen("http://127.0.0.1:9352/api/status", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:9352/api/quit", data=b"{}", method="POST"), timeout=5)
+        engine.wait(10)
+        made[label] = sorted(str(p.relative_to(home)).replace("\\", "/") for p in home.rglob("config.json"))
+    import window_watchdog
+    saved = window_watchdog.DEVELOPMENT
+    try:
+        window_watchdog.DEVELOPMENT = True
+        window_dev = window_watchdog.data_dir().name
+        window_watchdog.DEVELOPMENT = False
+        window_installed = window_watchdog.data_dir().name
+    finally:
+        window_watchdog.DEVELOPMENT = saved
+    dev_ok = made["development"] and all("development" in m or "-dev" in m for m in made["development"])
+    installed_ok = made["installed"] and not any("development" in m or "-dev" in m for m in made["installed"])
+    return check("development copies keep their own data folder: the engine from target/, the window from source; "
+                 "the installed player's is never touched",
+                 dev_ok and installed_ok and window_dev in ("RadiQ Player (development)", "radiq-player-dev")
+                 and window_installed in ("RadiQ Player", "radiq-player"), (made, window_dev, window_installed))
 
 
 def _migrated():
