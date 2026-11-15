@@ -81,8 +81,11 @@ na taarifa zake (tags). Andika maneno kwenye utafutaji kupata nyimbo kwa msanii,
 kisha <i>Add to queue</i> au <i>Play next</i>. <i>Library › Rescan</i> inasoma folda tena (faili
 zisizobadilika zinarukwa).</p>
 <p>Ukihamia kutoka player nyingine: <i>Library › Import cue points…</i> inaleta alama za cue in, mix na cue out
-za RadioBOSS kutoka kwenye database yake. Za mAirList hazihitaji kuletwa: faili lake la .mmd lililo kando ya
-kila wimbo husomwa lenyewe. Alama zilizowekwa kwenye RadiQ Player zinatangulia.</p>
+za RadioBOSS kutoka kwenye database yake. RadioBOSS iliyo kwenye kompyuta hiyo hiyo inapatikana yenyewe; kutoka
+kompyuta nyingine, nakili <b>tracks.db</b> yake (ndani ya %APPDATA%\\djsoft.net huko, RadioBOSS ikiwa imefungwa)
+na uichague kwa <i>Browse…</i>: nyimbo zilizo kwenye folda nyingine zinapatikana kwa jina la faili kwenye folda za
+muziki. Za mAirList hazihitaji kuletwa: faili lake la .mmd lililo kando ya kila wimbo husomwa lenyewe. Alama
+zilizowekwa kwenye RadiQ Player zinatangulia.</p>
 <p><b>Song rules…</b> inaweka kwa nyimbo zilizochaguliwa <b>mzunguko</b> wake (rested: hauchaguliwi kamwe;
 light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium, fast) na <b>hisia</b>
 (mood: neno lako mwenyewe, kama Injili, Mapenzi au Sherehe) kwa ajili ya

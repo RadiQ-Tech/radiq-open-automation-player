@@ -111,6 +111,28 @@ def main():
         results.append(check("the song with points set here kept them (mix 2 s)", cues(e).get("mix") == 2.0, cues(e).get("mix")))
         code, answer = call("POST", "/cues/import", {"cues": found, "replace": True, "from": "RadioBOSS"})
         results.append(check("with Replace, it takes RadioBOSS's (mix 6 s)", answer.get("imported") == 3 and cues(e).get("mix") == 6.0, answer))
+        # 3. RadioBOSS's database copied from another PC: its paths are that PC's; a song is found by its file
+        # name in the music folders here when one song there has it (not when two do)
+        library = work / "library"
+        (library / "old" / "a").mkdir(parents=True)
+        (library / "old" / "b").mkdir(parents=True)
+        tone(library / "Moved Song.wav", 10.0, rate=48000)
+        tone(library / "old" / "a" / "twice.wav", 10.0, rate=48000)
+        tone(library / "old" / "b" / "twice.wav", 10.0, rate=48000)
+        call("POST", "/library/folders", {"folders": [str(library)]})
+        for _ in range(100):
+            info = call("GET", "/library")[1]
+            if not info.get("scanning") and info.get("count") == 3:
+                break
+            time.sleep(0.1)
+        other_pc = [{"file": "E:\\Old PC\\Music\\moved song.wav", "mix": 7.0},   # another letter, folder and case
+                    {"file": "E:\\Old PC\\Music\\twice.wav", "mix": 7.0},
+                    {"file": "E:\\Old PC\\Music\\never here.wav", "mix": 7.0}]
+        code, answer = call("POST", "/cues/import", {"cues": other_pc, "from": "RadioBOSS"})
+        results.append(check("from another PC: a song found by its name in the music folders (1), not one whose name is "
+                             "in two folders, nor one that isn't there (2 not found)",
+                             code == 200 and (answer.get("imported"), answer.get("by_name"), answer.get("missing")) == (1, 1, 2)
+                             and cues(library / "Moved Song.wav").get("mix") == 7.0, (answer, cues(library / "Moved Song.wav").get("mix"))))
         code, answer = call("POST", "/cues/import", {"cues": "x"})
         results.append(check("a wrong request is refused", code == 400, answer.get("error")))
     finally:

@@ -297,6 +297,21 @@ def window_checks(media, appdata, engine, results):
     typing = rules.mood.lineEdit()
     title = rules.findChild(w.studio.ElidedLabel)
     rules.close()
+    # Import cue points on a PC without RadioBOSS: nothing filled in, Import off until a file is chosen, and
+    # closing it works (its own "done" was QDialog's: Close crashed the window)
+    real_finder = w.cue_import.radioboss_database
+    w.cue_import.radioboss_database = lambda: None
+    importer = w.ImportCuesDialog(window)
+    w.cue_import.radioboss_database = real_finder
+    importer.show()
+    app.processEvents()
+    empty = importer.database.text() == "" and not importer.go.isEnabled()
+    importer.database.setText(str(Path("C:/old pc/tracks.db")))
+    chosen = importer.go.isEnabled()
+    importer.reject()   # as Close does
+    app.processEvents()
+    results.append(check("Import cue points without RadioBOSS here: empty, Import off until a file is chosen; Close works",
+                         empty and chosen and not importer.isVisible(), (empty, chosen)))
     results.append(check("Song rules: the name on one line (\"…\" when long), Mood's text lined up with the others",
                          title is not None and title.objectName() == "section" and typing.property("in_combo") is True
                          and "padding: 0" in typing.styleSheet(), (title and title.objectName(), typing.styleSheet())))

@@ -254,6 +254,8 @@ QPushButton#primary, QPushButton#play, QDialog QPushButton:default {{
     border: 1px solid #4F7BFF; color: #FFFFFF; font-weight: 600; }}
 QPushButton#primary:hover, QPushButton#play:hover, QDialog QPushButton:default:hover {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CYAN}, stop:1 #8F74FF); }}
+QPushButton#primary:disabled, QDialog QPushButton:default:disabled {{ background: {DISABLED_BG}; color: {TEXT_FAINT};
+    border-color: {LINE}; }}
 QPushButton#transport {{ padding: 8px 4px; font-weight: 600; }}
 QPushButton#play {{ padding: 8px 4px; }}
 QPushButton#stop {{ padding: 8px 4px; }}
