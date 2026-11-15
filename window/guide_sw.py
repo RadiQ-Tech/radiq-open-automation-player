@@ -147,7 +147,7 @@ kwa rangi hafifu na "(off)", na halipigwi), <i>Move</i>, <i>Run now</i> na <i>De
 <p><b>Ukumbusho.</b> Sekunde chache kabla tukio halijaanza, muda unaohesabiwa juu (<i>Next timed event</i>)
 unakuwa wa buluu na mstari mtulivu kwenye upana wa dirisha unaonyesha kinachokuja, saa ngapi na jinsi gani
 ("Coming up: ..."). Hakuna tatizo: ni ukumbusho tu. Sekunde
-ngapi (10 mwanzoni; 0 inazima): <i>Settings › Options › General › Timed events</i>. Haitoi sauti (ingeenda
+ngapi (10 mwanzoni; 0 inazima): <i>Settings › Options › Events</i> (au <i>Events › Reminder before events…</i>). Haitoi sauti (ingeenda
 hewani).</p>"""),
     ("mic", "Mic na voice tracks", """
 <p><i>Tools › Mic / line input…</i> inachagua chanzo cha sauti (mic au line out ya mixer), gain yake na muziki

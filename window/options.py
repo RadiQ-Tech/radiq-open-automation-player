@@ -184,7 +184,8 @@ class OptionsDialog(QDialog):
         sections = [
             ("App", [
                 ("General", "How RadiQ Player starts and closes.", "power", self.build_general()),
-                ("Appearance", "The window's theme.", "sliders", self.build_appearance()),
+                ("Appearance", "The window's theme.", "palette", self.build_appearance()),
+                ("Events", "Timed events: the reminder before one starts.", "calendar", self.build_events()),
             ]),
             ("Sound", [
                 ("Output", "The sound card the station plays on, its delay and the crossfade.", "volume",
@@ -229,7 +230,7 @@ class OptionsDialog(QDialog):
         self.show_splash = QCheckBox("Show the splash while the window starts")
         self.ask_close = QCheckBox("Ask before closing the window")
         self.engine_with_window = QCheckBox("Close the engine when I close the window")
-        self.close_to_tray = QCheckBox("Closing the window puts it by the clock (the system tray) instead")
+        self.close_to_tray = QCheckBox("Close to the system tray (by the clock) instead of closing")
         self.close_to_tray.setToolTip("The window hides; click the tray icon to open it again. Its menu's "
                                       "Close the window (or File › Close the window) closes it for good.")
         self.window_at_logon = QCheckBox("Open the player window when I log in to Windows")
@@ -248,6 +249,7 @@ class OptionsDialog(QDialog):
         self.event_alert.setSpecialValueText("Off")
         self.event_alert.setToolTip("Seconds before a timed event starts that the window shows a reminder of what comes up; 0 = off")
         self.event_alert.setMinimumWidth(110)
+        self.event_alert.setMaximumWidth(140)
         self.check_updates = QCheckBox("Check for a new version once a day")
         self.update_address = QLineEdit()
         self.update_address.setPlaceholderText(updates.DEFAULT_ADDRESS)
@@ -259,18 +261,22 @@ class OptionsDialog(QDialog):
                   hint("Recommended on an on-air PC: the station plays as soon as Windows logs in. "
                        "The watchdog restarts the engine if it crashes or hangs."),
                   self.window_at_logon, self.restart_window, self.resume, self.show_splash),
-            group("Closing", self.engine_with_window, self.close_to_tray, self.ask_close,
+            group("Closing", self.engine_with_window,
                   hint("On: closing the window stops the engine and the music (it starts again with the window, waiting for Play). "
                        "Off: the engine plays on without the window. Either way, if the window crashes the music "
-                       "plays on.")),
+                       "plays on."),
+                  self.close_to_tray, self.ask_close),
             group("Ask first", self.confirm_stop, self.confirm_clear_queue, self.confirm_delete_event,
                   hint("Off (the default): the button does it at once. On: it asks Yes or No first.")),
-            group("Timed events", ("Alert before an event", self.event_alert),
-                  hint("A calm reminder this many seconds before an event: the countdown at the top turns blue and a "
-                       "line across the window says what comes up, when and how. No sound (it would go on air).")),
             group("Updates", self.check_updates, ("Address", self.update_address),
                   hint("A new version is only shown (at the bottom of the window, and in Help › Check for updates…); "
                        "nothing is downloaded or installed by itself. The download opens in the browser.")))
+
+    def build_events(self):
+        return page(group("Reminder", ("Remind me before an event", self.event_alert),
+                          hint("A calm reminder this many seconds before an event: the countdown at the top turns blue and a "
+                               "line across the window says what comes up, when and how. No sound (it would go on air). "
+                               "Off: no reminder.")))
 
     def build_appearance(self):
         self.theme_box = QComboBox()
