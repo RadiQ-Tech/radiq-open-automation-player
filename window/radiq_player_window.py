@@ -358,13 +358,21 @@ class SongRulesDialog(QDialog):
     def __init__(self, files, current, parent=None, moods=()):
         super().__init__(parent)
         self.setWindowTitle("Song rules")
+        self.setMinimumWidth(560)
         self.files = files
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
         name = Path(files[0]).name if len(files) == 1 else f"{len(files)} songs"
-        title = QLabel(name)
-        title.setObjectName("title")
+        title = studio.ElidedLabel(name)   # one line, "…" when long; the whole name (or the songs) in its tooltip
+        title.setObjectName("section")
+        title.setToolTip("\n".join(files[:20]) + ("\n…" if len(files) > 20 else ""))
         layout.addWidget(title)
+        about = QLabel("How music scheduling treats this song" if len(files) == 1 else "How music scheduling treats these songs")
+        about.setObjectName("hint")
+        layout.addWidget(about)
         form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(8)
         self.rotation = QComboBox()
         self.tempo = QComboBox()
         many = len(files) > 1
@@ -381,8 +389,16 @@ class SongRulesDialog(QDialog):
         self.rotation.setToolTip("How often the music scheduler picks it, against the other songs of its category "
                                  "(always within the separation rules)")
         self.tempo.setToolTip("For the rule in Music scheduling: at most so many songs of one tempo in a row")
+        def note(text):
+            label = QLabel(text)
+            label.setObjectName("hint")
+            label.setWordWrap(True)
+            return label
+
         form.addRow("Rotation", self.rotation)
+        form.addRow("", note("How often it is picked against the other songs of its category."))
         form.addRow("Tempo", self.tempo)
+        form.addRow("", note("Keeps slow and fast songs from piling up in a row (Music scheduling's tempo rule)."))
         self.mood = QComboBox()
         self.mood.setEditable(True)
         self.mood.setMinimumWidth(200)
@@ -396,6 +412,8 @@ class SongRulesDialog(QDialog):
         self.mood.setToolTip("A word of your own (Worship, Love, Party…): pick one or type a new one. For the mood "
                              "rules in Music scheduling and the moods an hour clock prefers.")
         form.addRow("Mood", self.mood)
+        form.addRow("", note("A word of your own (Worship, Love, Party…): pick one or type a new one; hour clocks "
+                             "can prefer moods."))
         layout.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
