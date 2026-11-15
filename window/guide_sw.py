@@ -119,6 +119,9 @@ makundi yote.</p>"""),
 <p>Tukio la muda linapiga faili au playlist saa iliyowekwa, siku za wiki na tarehe zilizochaguliwa.</p>
 <ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
+<p>Menyu ya <b>Events</b> ina kila kitu kuhusu matukio: <i>New timed event…</i> (Ctrl+E), <i>Show the events
+list</i>, na kwa tukio lililochaguliwa kwenye orodha <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
+<i>Run now</i> na <i>Delete</i>; <i>Reminder before events…</i> inaweka ukumbusho.</p>
 <p><i>New event…</i>: kwanza <i>Choose files…</i> (tukio linachukua jina la faili la kwanza; ukipenda
 libadilishe). Kisha nyakati na siku zake, kwenye jedwali: mstari kwa kila nusu saa ya siku (<b>Every</b>
 inabadilisha kuwa dakika 5, 10, 15, 20 au saa moja, na inakumbukwa kwa wakati ujao) na safu kwa kila siku.
