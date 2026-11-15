@@ -2877,6 +2877,9 @@ class StudioWindow(QMainWindow):
         self.updates = updates.UpdateCheck(APP_VERSION, self)
         self.update_found = None
         QTimer.singleShot(15000, self.daily_update_check)
+        self.update_timer = QTimer(self)   # every hour: a window left open for days still checks once a day
+        self.update_timer.timeout.connect(self.daily_update_check)
+        self.update_timer.start(3600 * 1000)
         self.side_tabs.currentChanged.connect(lambda _: self.library_tab_shown())
         QTimer.singleShot(0, self.library_tab_shown)
         for n in range(1, 13):
@@ -3264,6 +3267,13 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Release notes", "file", lambda: self.show_help("notes")))
         menu.addAction(self.action("Check for updates…", "download", self.check_updates_now, None,
                                    "Whether a new version of RadiQ Player is out"))
+        # the same setting as Options › General › Updates
+        self.auto_update_action = QAction("Check for updates automatically", self)
+        self.auto_update_action.setCheckable(True)
+        self.auto_update_action.setChecked(bool(self.window_settings.get("check_updates")))
+        self.auto_update_action.setToolTip("Once a day, quietly: a new version is shown at the bottom right")
+        self.auto_update_action.toggled.connect(self.set_auto_updates)
+        menu.addAction(self.auto_update_action)
 
         tools = QToolBar("Tools")
         tools.setMovable(False)
@@ -3359,6 +3369,13 @@ class StudioWindow(QMainWindow):
             bar.addPermanentWidget(widget)
 
     # --- updates ---
+
+    def set_auto_updates(self, on):
+        """Help › Check for updates automatically (Options › General › Updates too)."""
+        if bool(self.window_settings.get("check_updates")) != on:
+            self.save_window_settings({**self.window_settings, "check_updates": on})
+            if on:
+                self.daily_update_check()
 
     def daily_update_check(self):
         """Once a day, quietly: a new version is shown at the bottom right, nothing pops up."""
@@ -3961,6 +3978,10 @@ class StudioWindow(QMainWindow):
         self.window_settings = dict(settings)
         for key, choice in self.theme_actions.items():
             choice.setChecked(key == settings["theme"])
+        if hasattr(self, "auto_update_action"):
+            self.auto_update_action.blockSignals(True)
+            self.auto_update_action.setChecked(bool(settings.get("check_updates")))
+            self.auto_update_action.blockSignals(False)
         if not options.save_window_settings(window_settings_path(), settings):
             self.footer.setText("⚠ The window's settings couldn't be saved")
         self.apply_tray()

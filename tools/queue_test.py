@@ -266,6 +266,25 @@ def window_checks(media, appdata, engine, results):
     window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
     results.append(check("the window's title has the version", window.windowTitle() == f"RadiQ Player {w.APP_VERSION}",
                          window.windowTitle()))
+    # Help › Check for updates automatically: the same setting as Options' (the check itself faked: nothing online)
+    asked = []
+    real_check = window.updates.check
+    window.updates.check = lambda address, done: asked.append(address)
+    saved_updates = dict(window.window_settings)
+    window.save_window_settings({**window.window_settings, "check_updates": False, "last_update_check": ""})
+    help_menu = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Help")
+    auto = next(x for x in help_menu.actions() if x.text() == "Check for updates automatically")
+    auto.setChecked(True)
+    turned_on = window.window_settings.get("check_updates") is True and len(asked) == 1
+    auto.setChecked(False)
+    turned_off = window.window_settings.get("check_updates") is False
+    window.save_window_settings({**window.window_settings, "check_updates": True})   # as Options' Save does
+    follows = auto.isChecked()
+    window.updates.check = real_check
+    window.save_window_settings(saved_updates)
+    results.append(check("Help › Check for updates automatically: on checks now and saves it, off saves it, follows Options",
+                         auto.isCheckable() and turned_on and turned_off and follows
+                         and window.update_timer.isActive(), (turned_on, turned_off, follows, asked)))
 
     def wait(condition, seconds=8.0):
         end = time.time() + seconds

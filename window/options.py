@@ -252,7 +252,7 @@ class OptionsDialog(QDialog):
         self.event_alert.setToolTip("Seconds before a timed event starts that the window shows a reminder of what comes up; 0 = off")
         self.event_alert.setMinimumWidth(110)
         self.event_alert.setMaximumWidth(140)
-        self.check_updates = QCheckBox("Check for a new version once a day")
+        self.check_updates = QCheckBox("Check for updates automatically (once a day)")
         self.update_address = QLineEdit()
         self.update_address.setPlaceholderText(updates.DEFAULT_ADDRESS)
         self.update_address.setToolTip("Empty: RadiQ's downloads (" + updates.DEFAULT_ADDRESS + "). Or another "

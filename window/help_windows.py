@@ -197,8 +197,8 @@ from Google Account › Security › App passwords). The <b>SMS</b> tab sends th
     ("options", "Options", """
 <p><i>Settings › Options…</i> (Ctrl+,) has:</p>
 <ul>
-<li><b>General</b>: start with Windows, play on after a restart, the splash, closing the engine with the window, asking before closing, <i>Ask first</i> (a Yes/No question before Stop, clearing the queue or deleting a timed event; off at first), and
-checking for a new version once a day (shown at the bottom right; also <i>Help › Check for updates…</i>).</li>
+<li><b>General</b>: start with Windows, restart the player if it crashes, resume playback, the splash, closing the engine with the window, asking before closing, <i>Ask first</i> (a Yes/No question before Stop, clearing the queue or deleting a timed event; off at first), and
+checking for a new version once a day (shown at the bottom right; also <i>Help › Check for updates…</i>, and turned on or off with <i>Help › Check for updates automatically</i>).</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
 <li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for
 hearing songs while you prepare (it never goes on air). A new card or delay is used once the engine starts
