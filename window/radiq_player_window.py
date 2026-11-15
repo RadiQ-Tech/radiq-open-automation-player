@@ -2649,7 +2649,7 @@ class StudioWindow(QMainWindow):
         self.queue_entries = []
         self.queue_history = {}   # recent log items by id (the on-air item's category)
         self.splash = None
-        self.setWindowTitle("RadiQ Player")
+        self.setWindowTitle(f"RadiQ Player {APP_VERSION}")
         self.resize(1180, 760)
         self.setMinimumSize(980, 640)
         self.build()
