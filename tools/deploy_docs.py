@@ -427,6 +427,6 @@ def deployment(path, info):
         ["Play a song", "It plays on the station's output; the Log tab's Played lists it with its start time"],
         ["A timed event", "Starts on time (hard events to the second); it is in the play log"],
         ["RadiQ Desktop (if used)", "Its player light is green; a test ad break is confirmed as played"],
-        ["Start with Windows (if on)", "After a restart of the PC the engine plays by itself"],
+        ["Start with Windows (if on)", "After a restart of the PC the player opens and plays by itself"],
     ], [55, 125])]
     build(path, "Deployment guide", "Deployment guide: installing, updating and publishing RadiQ Player", story, info)

@@ -674,6 +674,35 @@ def window_checks(media, appdata, engine, results):
                          on_page and loaded == 10 and window.window_settings.get("event_alert_seconds") == 15, (loaded, window.window_settings.get("event_alert_seconds"))))
     window.window_settings["event_alert_seconds"] = 10
 
+    # Start with Windows (Windows): one option, the player's Run entry; the engine's own Run entry (from before) is
+    # taken away. Faked here, so this PC's real entries aren't touched.
+    if sys.platform == "win32":
+        runs = {"window": False, "engine": True}   # as set up by an older version: the engine's own entry
+        real = (window.window_logon, window.set_window_logon, window.set_start_with_windows)
+        window.window_logon = lambda: runs["window"]
+        window.set_window_logon = lambda on: runs.__setitem__("window", on)
+        def engine_entry(on):
+            runs["engine"] = on
+            window.start_with_windows.setChecked(on)
+        window.set_start_with_windows = engine_entry
+        window.start_with_windows.setChecked(True)
+        dialog = w.options.OptionsDialog(window, "General")
+        shown_on = dialog.start_with_windows.isChecked()
+        labels = [b.text() for b in dialog.findChildren(w.QCheckBox)]
+        dialog.apply(False)
+        moved = dict(runs)
+        dialog.start_with_windows.setChecked(False)
+        dialog.apply(False)
+        off = dict(runs)
+        dialog.close()
+        window.window_logon, window.set_window_logon, window.set_start_with_windows = real
+        results.append(check("Options › General: Start with Windows opens the player (its Run entry; the engine's own "
+                             "taken away; off removes it); new names, no separate \"open the window at logon\"",
+                             shown_on and moved == {"window": True, "engine": False} and off == {"window": False, "engine": False}
+                             and all(x in labels for x in ("Start with Windows", "Restart the player if it crashes or hangs",
+                                                           "Resume playback", "Minimise to the system tray on close"))
+                             and not any("log in" in x for x in labels), (shown_on, moved, off, labels)))
+
     # close to the tray (Options › General › Closing): the window hides, the engine plays on; Show brings it back
     real_tray = w.QSystemTrayIcon.isSystemTrayAvailable
     w.QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)   # the offscreen screen has no tray

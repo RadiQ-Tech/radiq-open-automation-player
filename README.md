@@ -38,7 +38,8 @@ python tools\deploy.py --upload   # ...and publishes it to s3://radiqdownloads/r
 ```
 
 A portable folder: unzip it anywhere (not under Program Files) and open `RadiQ Player.exe`. Its
-"Start with Windows" box starts the engine at logon; if it was playing, it plays on.
+"Start with Windows" option (Options › General) opens the player at logon, which starts the engine; if
+it was playing, it plays on.
 
 Settings, the schedule (`events.json`), the queue and the play log (`playlog.jsonl`) are kept in
 `%APPDATA%\RadiQ Player` (Windows), `~/Library/Application Support/RadiQ Player` (macOS) or

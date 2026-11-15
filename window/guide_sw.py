@@ -15,15 +15,16 @@ inaendelea kupiga pale ilipokuwa).
 (Ili engine iendelee kupiga bila dirisha, zima <i>Close the engine when I close the window</i> katika
 <a href="page:options">Settings › Options › General</a>.)</p>
 <p> Ili redio ianze kupiga mara tu kompyuta inapowashwa,
-washa <i>Start with Windows</i> katika <a href="page:options">Settings › Options › General</a>.</p>
-<p>Dirisha nalo lina mlinzi (watchdog). Ukiwasha <i>Open the window again if it crashes or freezes</i>
+washa <i>Start with Windows</i> katika <a href="page:options">Settings › Options › General</a>: player
+inafunguka yenyewe na kuwasha engine. <i>Resume playback</i> (imewashwa mwanzoni) inaendelea kupiga ilipofikia
+baada ya kuwashwa upya, hitilafu au umeme kukatika, ikiwa ilikuwa inapiga.</p>
+<p>Dirisha nalo lina mlinzi (watchdog). Ukiwasha <i>Restart the player if it crashes or hangs</i>
 (imezimwa mwanzoni; <a href="page:options">Settings › Options › General</a>), dirisha likikwama, au likiganda
 kwa sekunde 45, linafunguliwa tena lenyewe (muziki haugusiwi; mstari wa chini unaeleza). Ukilifunga mwenyewe,
 linafungwa kila mara. Ukifungua RadiQ Player
 ikiwa tayari imefunguliwa, dirisha lililo wazi linaletwa mbele.</p>
-<p>Katika <a href="page:options">Settings › Options › General</a>: <i>Open the player window when I log in to
-Windows</i> (imezimwa mwanzoni) inafungua dirisha unapoingia Windows; <i>Closing the window puts it by the
-clock</i> (imezimwa mwanzoni) inaficha dirisha kwenye system tray badala ya kulifunga: bofya alama yake kwenye
+<p>Katika <a href="page:options">Settings › Options › General</a>: <i>Minimise to the system tray on
+close</i> (imezimwa mwanzoni) inaficha dirisha kwenye system tray badala ya kulifunga: bofya alama yake kwenye
 tray kulifungua, au bofya kulia › <i>Close the window</i> (pia <i>File › Close the window</i>, Ctrl+Q) kulifunga
 kabisa. Likiwa kwenye tray, tahadhari kabla ya tukio la muda inaonekana huko pia.</p>
 <ol>
