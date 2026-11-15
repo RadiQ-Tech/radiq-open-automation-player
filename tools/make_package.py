@@ -39,8 +39,8 @@ The engine plays the audio, runs the timed events and logs every play, with or w
 RadiQ Desktop controls it like RadioBOSS: address 127.0.0.1, port 9310, and the password from
 the engine's settings if one is set.
 
-- Start with Windows: tick it at the bottom of the window. The engine then starts when you log in,
-  under its watchdog, which restarts it if it ever stops. If it was playing, it plays on.
+- Start with Windows: Settings > Options > General. The player then opens when you log in and starts
+  the engine under its watchdog, which restarts it if it ever stops. If it was playing, it plays on.
 - Settings: {data}{sep}config.json (sound output, password, crossfade, volume, output_delay_ms).
   Restart the engine after changing it.
 - Logs: {data}{sep}engine.log and playlog.jsonl.
@@ -75,6 +75,9 @@ def main():
     readme = README.format(version=ver, window=window, data=data, sep="\\" if WINDOWS else "/")
     if not WINDOWS:
         readme = readme.replace("Start with Windows", "Start when I log in").replace("Program Files", "Applications")
+        # there the engine itself starts at login (the window can't yet)
+        readme = readme.replace("The player then opens when you log in and starts\n  the engine under",
+                                "The engine then starts when you log in,\n  under")
     (folder / "README.txt").write_text(readme, encoding="utf-8")
     archive = dist / f"RadiQ-Player-{ver}-{PLATFORM}.zip"
     archive.unlink(missing_ok=True)

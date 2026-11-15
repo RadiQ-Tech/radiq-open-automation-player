@@ -224,20 +224,22 @@ class OptionsDialog(QDialog):
                 self.nav.setCurrentRow(row)
 
     def build_general(self):
-        label = "Start with Windows" if sys.platform == "win32" else "Start when I log in"
-        self.start_with_windows = QCheckBox(f"{label} (the engine and its watchdog, without this window)")
-        self.resume = QCheckBox("Play on after a restart, a crash or a power cut, if it was playing")
+        # Windows: the player (this window) opens at logon and starts the engine with its watchdog (the window's
+        # Run entry); elsewhere the engine's own start at login (`service install`), as the window can't yet
+        self.start_with_windows = QCheckBox("Start with Windows" if sys.platform == "win32" else "Start when I log in")
+        self.start_with_windows.setToolTip("The player opens by itself when you log in and starts the engine"
+                                           if sys.platform == "win32" else
+                                           "The engine (with its watchdog) starts by itself when you log in")
+        self.resume = QCheckBox("Resume playback")
+        self.resume.setToolTip("After a restart, a crash or a power cut, the player plays on where it was, "
+                               "if it was playing")
         self.show_splash = QCheckBox("Show the splash while the window starts")
         self.ask_close = QCheckBox("Ask before closing the window")
         self.engine_with_window = QCheckBox("Close the engine when I close the window")
-        self.close_to_tray = QCheckBox("Close to the system tray (by the clock) instead of closing")
+        self.close_to_tray = QCheckBox("Minimise to the system tray on close")
         self.close_to_tray.setToolTip("The window hides; click the tray icon to open it again. Its menu's "
                                       "Close the window (or File › Close the window) closes it for good.")
-        self.window_at_logon = QCheckBox("Open the player window when I log in to Windows")
-        self.window_at_logon.setToolTip("The window (with its watchdog) opens by itself at logon; it starts the "
-                                        "engine if the engine isn't running")
-        self.window_at_logon.setEnabled(sys.platform == "win32")
-        self.restart_window = QCheckBox("Open the window again if it crashes or freezes")
+        self.restart_window = QCheckBox("Restart the player if it crashes or hangs")
         self.restart_window.setToolTip("Its watchdog opens it again after a crash, or when it hasn't answered for 45 s "
                                        "(the music isn't touched either way). Closing it yourself always closes it.")
         self.confirm_stop = QCheckBox("Ask before Stop (the station goes silent)")
@@ -258,9 +260,12 @@ class OptionsDialog(QDialog):
                                        "{\"version\": \"0.17.0\", \"url\": \"https://…\", \"notes\": \"…\"}")
         return page(
             group("Starting", self.start_with_windows,
-                  hint("Recommended on an on-air PC: the station plays as soon as Windows logs in. "
-                       "The watchdog restarts the engine if it crashes or hangs."),
-                  self.window_at_logon, self.restart_window, self.resume, self.show_splash),
+                  hint("Recommended on an on-air PC: the player opens as soon as Windows logs in and starts the "
+                       "engine, whose watchdog restarts it if it crashes or hangs."),
+                  self.restart_window, self.resume,
+                  hint("Resume playback: after a restart, a crash or a power cut it plays on where it was, if it "
+                       "was playing."),
+                  self.show_splash),
             group("Closing", self.engine_with_window,
                   hint("On: closing the window stops the engine and the music (it starts again with the window, waiting for Play). "
                        "Off: the engine plays on without the window. Either way, if the window crashes the music "
@@ -371,18 +376,38 @@ class OptionsDialog(QDialog):
                        "A song that fades in starts early (at most the seconds set), so its full sound comes as "
                        "the song before fades; one that starts loud starts as usual.")))
 
+    def apply_start_with_windows(self):
+        """Windows: Start with Windows is the player's Run entry: the window opens at logon and starts the engine
+        with its watchdog. The engine's own Run entry (Start with Windows before 0.18) is taken away, so they
+        don't both start. Elsewhere: the engine's start at login, as before."""
+        wanted = self.start_with_windows.isChecked()
+        if sys.platform != "win32":
+            if self.start_with_windows.isEnabled() and wanted != self.window.start_with_windows.isChecked():
+                self.window.set_start_with_windows(wanted)
+                self.start_with_windows.setChecked(self.window.start_with_windows.isChecked())
+            return
+        if wanted != self.window.window_logon():
+            error = self.window.set_window_logon(wanted)
+            if error:
+                QMessageBox.warning(self, "Start with Windows", f"It couldn't be changed: {error}")
+        if self.window.start_with_windows.isChecked():
+            self.window.set_start_with_windows(False)
+        self.start_with_windows.setChecked(self.window.window_logon())
+
     # --- loading ---
 
     def load_window_page(self):
         settings = self.window.window_settings
-        self.start_with_windows.setChecked(self.window.start_with_windows.isChecked())
-        self.start_with_windows.setEnabled(self.window.start_with_windows.isEnabled())
+        if sys.platform == "win32":   # on: the player's Run entry (or the engine's own, from before)
+            self.start_with_windows.setChecked(self.window.window_logon() or self.window.start_with_windows.isChecked())
+        else:
+            self.start_with_windows.setChecked(self.window.start_with_windows.isChecked())
+            self.start_with_windows.setEnabled(self.window.start_with_windows.isEnabled())
         self.show_splash.setChecked(bool(settings["show_splash"]))
         self.ask_close.setChecked(bool(settings["ask_before_close"]))
         self.engine_with_window.setChecked(bool(settings["engine_with_window"]))
         self.close_to_tray.setChecked(bool(settings["close_to_tray"]))
         self.restart_window.setChecked(bool(settings["restart_window"]))
-        self.window_at_logon.setChecked(self.window.window_logon())
         for key in ("confirm_stop", "confirm_clear_queue", "confirm_delete_event"):
             getattr(self, key).setChecked(bool(settings[key]))
         self.event_alert.setValue(int(settings["event_alert_seconds"]))
@@ -476,15 +501,7 @@ class OptionsDialog(QDialog):
         theme_changed = settings["theme"] != self.saved_window["theme"]
         self.window.save_window_settings(settings)
         self.saved_window = dict(settings)
-        if self.start_with_windows.isEnabled() and \
-                self.start_with_windows.isChecked() != self.window.start_with_windows.isChecked():
-            self.window.set_start_with_windows(self.start_with_windows.isChecked())
-            self.start_with_windows.setChecked(self.window.start_with_windows.isChecked())
-        if self.window_at_logon.isEnabled() and self.window_at_logon.isChecked() != self.window.window_logon():
-            error = self.window.set_window_logon(self.window_at_logon.isChecked())
-            if error:
-                QMessageBox.warning(self, "Open at logon", f"It couldn't be changed: {error}")
-            self.window_at_logon.setChecked(self.window.window_logon())
+        self.apply_start_with_windows()
 
         def after(answer, error):
             if error:
