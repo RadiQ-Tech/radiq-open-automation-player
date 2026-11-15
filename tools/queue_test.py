@@ -315,6 +315,22 @@ def window_checks(media, appdata, engine, results):
     results.append(check("Song rules: the name on one line (\"…\" when long), Mood's text lined up with the others",
                          title is not None and title.objectName() == "section" and typing.property("in_combo") is True
                          and "padding: 0" in typing.styleSheet(), (title and title.objectName(), typing.styleSheet())))
+    # Voice tracks with none recorded: the list says how to make one, Edit… and Put after are off; the boxes
+    # show their whole text ("10 s", then "before its end" beside it; "2.00 s")
+    voice = w.VoiceTrackDialog(window)
+    voice.show()
+    for _ in range(200):   # the engine's answer (wait() comes later)
+        app.processEvents()
+        if voice.files.count():
+            break
+        time.sleep(0.02)
+    app.processEvents()
+    hint = voice.files.item(0).text() if voice.files.count() else ""
+    fits = all(box.width() >= box.fontMetrics().horizontalAdvance(box.text()) + 30 for box in (voice.lead, voice.before, voice.after))
+    shown = (hint, voice.edit_button.isEnabled(), voice.insert_button.isEnabled(), voice.recording(), voice.lead.suffix(), fits)
+    voice.close()
+    results.append(check("Voice tracks, none yet: the list says how to make one; Edit… and Put after off; the boxes' text not cut",
+                         hint.startswith("No voice tracks yet") and shown[1:] == (False, False, None, " s", True), shown))
     # Help › Check for updates automatically: the same setting as Options' (the check itself faked: nothing online)
     asked = []
     real_check = window.updates.check

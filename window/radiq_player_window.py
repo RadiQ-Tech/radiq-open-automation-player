@@ -656,9 +656,12 @@ class RecordsLinks:
         self.lead = QSpinBox()
         self.lead.setRange(3, 30)
         self.lead.setValue(10)
-        self.lead.setSuffix(" s before its end")
-        self.lead.setMinimumWidth(150)
+        self.lead.setSuffix(" s")
+        fit_to_text(self.lead, "30 s")   # (a long suffix in the box was cut off)
         row.addWidget(self.lead)
+        before_end = QLabel("before its end")
+        row.addWidget(before_end)
+        row.addSpacing(8)
         self.next_song = make_button("Song after  ▶", self.play_next)
         self.next_song.setToolTip("Start the song after under your voice, on the headphones: where you press it "
                                   "becomes when it starts on air (Next song starts before it ends)")
@@ -780,18 +783,18 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         form.addWidget(QLabel("Starts before the song ends"))
         self.before = QDoubleSpinBox()
         self.before.setRange(0, 30)
-        self.before.setMinimumWidth(90)
         self.before.setSingleStep(0.5)
         self.before.setSuffix(" s")
         self.before.setValue(2.0)
+        fit_to_text(self.before, "30.00 s")
         form.addWidget(self.before)
         form.addSpacing(12)
         form.addWidget(QLabel("Next song starts before it ends"))
         self.after = QDoubleSpinBox()
         self.after.setRange(0, 30)
-        self.after.setMinimumWidth(90)
         self.after.setSingleStep(0.5)
         self.after.setSuffix(" s")
+        fit_to_text(self.after, "30.00 s")
         form.addWidget(self.after)
         form.addStretch()
         layout.addLayout(form)
@@ -799,11 +802,12 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         self.place = QLabel("")
         self.place.setObjectName("muted")
         row.addWidget(self.place, 1)
-        edit = make_button("Edit…", self.edit)
+        self.edit_button = edit = make_button("Edit…", self.edit)
         edit.setToolTip("Trim the selected recording (cue in, cue out) on its waveform and set its level")
         row.addWidget(edit)
-        insert = QPushButton("Put after")
+        self.insert_button = insert = QPushButton("Put after")
         insert.setObjectName("primary")
+        insert.setToolTip("Puts the selected recording in the queue after the song selected there (or the one on air)")
         insert.clicked.connect(self.insert)
         row.addWidget(insert)
         close = QPushButton("Close")
@@ -829,8 +833,16 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         mic = self.window.status.get("mic") or {}
         self.meter.setValue(int(max(0, min(600, ((mic.get("level_db") or -100) + 60) * 10))))
         self.tick_link()
-        _, title = self.target()
+        target, title = self.target()
         self.place.setText(f"Goes after: {title}" if title else "Select a song in the queue (or play one) to put it after")
+        chosen = self.recording() is not None
+        self.edit_button.setEnabled(chosen)
+        self.insert_button.setEnabled(chosen and target is not None)
+
+    def recording(self):
+        """The selected recording's file, or None (none yet: the list shows how to make one)."""
+        item = self.files.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def load(self):
         def got(answer, error):
@@ -844,6 +856,13 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
                 self.files.addItem(item)
             if self.files.count():
                 self.files.setCurrentRow(0)
+            else:
+                hint = QListWidgetItem("No voice tracks yet: type a name above and press Record.")
+                hint.setFlags(Qt.ItemFlag.NoItemFlags)   # not a recording: can't be chosen
+                hint.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                hint.setForeground(QColor(theme.TEXT_DIM))
+                self.files.addItem(hint)
+            self.refresh()
         self.api.call("GET", "/voicetracks", done=got)
 
     def songs_around(self):
@@ -864,16 +883,14 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
             self.stop_link(lambda _answer: self.load())
 
     def edit(self):
-        item = self.files.currentItem()
-        if item:
-            CueDialog(self.window, item.data(Qt.ItemDataRole.UserRole)).exec()
+        if self.recording():
+            CueDialog(self.window, self.recording()).exec()
 
     def insert(self):
-        item = self.files.currentItem()
         after, title = self.target()
-        if not item or after is None:
+        if not self.recording() or after is None:
             return
-        body = {"files": [item.data(Qt.ItemDataRole.UserRole)], "after": after,
+        body = {"files": [self.recording()], "after": after,
                 "voice_track": {"overlap_before": self.before.value(), "overlap_after": self.after.value()}}
 
         def done(_answer, error):
@@ -1128,7 +1145,7 @@ class PlanDialog(RecordsLinks, QDialog):
         self.before.setSingleStep(0.5)
         self.before.setSuffix(" s")
         self.before.setValue(2.0)
-        self.before.setMinimumWidth(90)
+        fit_to_text(self.before, "30.00 s")
         row.addWidget(self.before)
         row.addSpacing(12)
         row.addWidget(QLabel("Next song starts before it ends"))
@@ -1136,7 +1153,7 @@ class PlanDialog(RecordsLinks, QDialog):
         self.after.setRange(0, 30)
         self.after.setSingleStep(0.5)
         self.after.setSuffix(" s")
-        self.after.setMinimumWidth(90)
+        fit_to_text(self.after, "30.00 s")
         row.addWidget(self.after)
         row.addStretch()
         grid.addLayout(row)
