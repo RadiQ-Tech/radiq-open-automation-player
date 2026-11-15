@@ -85,7 +85,7 @@ def page(*blocks):
     """The blocks one under the other; it scrolls when they don't fit."""
     widget = QWidget()
     layout = QVBoxLayout(widget)
-    layout.setContentsMargins(0, 0, 6, 0)
+    layout.setContentsMargins(0, 0, 6, 20)   # room under the last block, scrolled to the end
     layout.setSpacing(12)
     for block in blocks:
         layout.addWidget(block)
