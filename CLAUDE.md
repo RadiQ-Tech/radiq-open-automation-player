@@ -46,9 +46,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `checksum`) and three PDFs made by `tools/deploy_docs.py` (ReportLab): Technical Description, User Guide (from
   `help_windows.GUIDE`) and Deployment Guide. `--upload` puts the zip then the metadata in
   `s3://radiqdownloads/radiqplayer/` (public read; `https://radiqdownloads.s3.amazonaws.com/radiqplayer/`),
-  downloads both back to check them, writes `published.json` and the deployment guide again. boto3 with the
-  usual AWS keys (none are set up on this PC yet: `%USERPROFILE%\.aws\credentials`; never read the key CSVs in
-  D:\TheCoverage). Notes come from `help_windows.RELEASES`; a published version is never made again.
+  downloads both back to check them, writes `published.json` and the deployment guide again. Keys: like RadiQ
+  Desktop's `deployments\release_tools\upload_release.py`, boto3 reads `D:\TheCoverage\abbas_accessKeys.csv`
+  (`--keys`; the user gave this access for CLI uploads, 2026-11-15; never print the keys), unless boto3 has its
+  own. Weak connection: 15 retries, 8 MB parts, a zip already there (its `sha256` metadata) not sent again.
+  Notes come from `help_windows.RELEASES`; a published version is never made again.
   The window's update check reads that `update_metadata.json` (`updates.DEFAULT_ADDRESS`; the old GitHub
   address saved in window.json is moved to it).
 - The engine is a Windows GUI-subsystem exe (no console); it attaches to the terminal that starts it.
@@ -104,7 +106,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   404, the daily check: 13 checks.
 - `python tools/deploy_test.py` - the release tool with a fake package and a fake S3 server on 9353 (nothing
   goes to AWS): the folder and PDFs, the metadata read by the window, upload order and public read, the
-  links checked, no keys, a bucket without ACLs, a version never reused: 14 checks.
+  links checked, no keys, a bucket without ACLs, a resumed upload, a version never reused: 15 checks.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.

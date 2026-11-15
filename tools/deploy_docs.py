@@ -376,7 +376,8 @@ def deployment(path, info):
         f"`python tools/deploy.py --skip-build --upload`: uploads to the {info['bucket']} S3 bucket, folder "
         f"{info['prefix']}/, public read: the zip first, update_metadata.json last (so no player is told about a zip "
         "that isn't there yet). It then downloads both again and checks the version and the SHA-512, and writes "
-        "this guide again as published. It uses the AWS keys in %USERPROFILE%\\.aws\\credentials (or AWS_PROFILE).",
+        "this guide again as published. It uses RadiQ's AWS access key (D:\\TheCoverage\\abbas_accessKeys.csv, as "
+        "RadiQ Desktop's upload does); over a weak connection it retries, and a zip already uploaded isn't sent again.",
         "Without the tool: upload the same two files in that order in the S3 console, with public read access.",
         f"Check {info['metadata_url']} shows version {info['version']} and the zip link downloads.",
     ], numbered=True)]
