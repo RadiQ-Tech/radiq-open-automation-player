@@ -29,7 +29,7 @@ if __name__ == "__main__":
 
 from PyQt6.QtCore import QByteArray, QDate, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QShortcut
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                              QDateEdit, QFrame, QGridLayout, QLayout, QMenu, QToolBar,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QSizePolicy, QHeaderView, QInputDialog,
@@ -2395,21 +2395,30 @@ class TwoDigits(QSpinBox):
 
 
 class TickCell(QStyledItemDelegate):
-    """A box of the event grid, drawn here (not by the style: Windows 11's could leave a ticked box looking
-    empty): ticked, filled with the accent and a ✓; the hour's first row a little lighter."""
+    """A box of the event grid, drawn here as a box of its own (not by the style: Windows 11's could leave a
+    ticked box looking empty; nor with the table's grid lines, which came out uneven at 125 % scaling): empty,
+    an outlined box; under the mouse, lighter; ticked, filled with the accent and a ✓."""
 
     def paint(self, painter, option, index):
         painter.save()
-        rect = option.rect.adjusted(1, 1, -1, -1)
-        if index.data(Qt.ItemDataRole.UserRole):
-            painter.fillRect(rect, QColor(theme.BLUE))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(option.rect).adjusted(3, 3, -3, -3)
+        ticked = bool(index.data(Qt.ItemDataRole.UserRole))
+        over = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        if ticked:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.BLUE))
+        else:
+            painter.setPen(QPen(QColor(theme.BORDER_STRONG if over else theme.BORDER), 1))
+            painter.setBrush(QColor(theme.HOVER if over else theme.FIELD))
+            rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.drawRoundedRect(rect, 4, 4)
+        if ticked:
             painter.setPen(QColor("#FFFFFF"))
-            font = option.font
+            font = QFont(option.font)
             font.setBold(True)
             painter.setFont(font)
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), "✓")
-        elif option.state & QStyle.StateFlag.State_MouseOver:
-            painter.fillRect(rect, QColor(theme.BUTTON))
         painter.restore()
 
 
@@ -2489,7 +2498,7 @@ class EventDialog(QDialog):
         self.grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.grid.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.grid.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.grid.setShowGrid(True)
+        self.grid.setShowGrid(False)   # each cell draws its own box (TickCell)
         self.grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.grid.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
         self.grid.verticalHeader().setDefaultSectionSize(self.ROW_HEIGHT)
@@ -2588,7 +2597,8 @@ class EventDialog(QDialog):
         if not slots:
             self.summary.setText("Nothing ticked yet.")
         else:
-            text = "; ".join(f"{time_12(s['time'])} {days_text(s['days'])}" for s in slots[:6])
+            text = "; ".join(f"{time_12(s['time'][:5] if s['time'].endswith(':00') else s['time'])} {days_text(s['days'])}"
+                             for s in slots[:6])
             self.summary.setText(f"Runs at {len(slots)} time{'s' if len(slots) > 1 else ''}: {text}" + (" …" if len(slots) > 6 else ""))
 
     def scroll_to(self, time):
