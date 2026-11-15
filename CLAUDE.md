@@ -131,13 +131,16 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray: 73 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks: 78 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
   again, reopened for a theme, closed on purpose it ends, reopening off (`restart_window`, the default) a crash ends
   it; the start-at-logon Run entry: 10 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
+- `python tools/connection_test.py` - Options › RadiQ connection (port 9347, then 9346): the port, other PCs, the
+  password (at once, never given back), RadiQ's last contact (`X-RadiQ-Client`) and a refused one, wrong values,
+  the new port after a restart; the window's page (hidden; start-up entries faked): status, password, port: 16 checks.
 - `python tools/service_test.py [--quick]` - the watchdog (kill, crash, hang 30 s, quit) and `service
   install/uninstall` (puts the Run entry back as it was), a watchdog stopping when another engine has its
   folder or port: 15 checks, port 9396.

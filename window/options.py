@@ -3,14 +3,16 @@ sections, the page's title and description, and Save / Apply / Cancel for every 
 
 The window's own settings (theme, splash, asking before closing) are kept in window.json in the engine's
 data folder; the engine's (output, delay, playing on after a restart, trimming, loudness) go through
-GET/POST /api/settings; "Start with Windows" is the engine's Run entry (radiq-engine service install).
+GET/POST /api/settings; RadiQ connection (port, password, other PCs, RadiQ's last contact) through
+GET/POST /api/connection. "Start with Windows" is the window's Run entry on Windows (the engine's elsewhere).
 """
 import json
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtGui import QColor, QGuiApplication
+from PyQt6.QtNetwork import QAbstractSocket, QNetworkInterface
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QScrollArea, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
                              QStackedWidget, QVBoxLayout, QWidget)
@@ -107,12 +109,18 @@ class OptionsDialog(QDialog):
         self.resize(820, 580)
         self.setMinimumSize(720, 500)
         self.engine = None        # the engine's settings, once loaded
+        self.connection = None    # the API's port, password set or not, RadiQ's last contact (GET /api/connection)
+        self.password_changed = False
         self.devices = None
         self.saved_window = dict(window.window_settings)
         self.build()
         self.load_window_page()
         self.window.api.call("GET", "/settings", done=self.engine_loaded)
         self.window.api.call("GET", "/devices", done=self.devices_loaded)
+        self.window.api.call("GET", "/connection", done=self.connection_loaded)
+        self.contact_timer = QTimer(self)   # RadiQ's last contact, kept up to date while Options is open
+        self.contact_timer.timeout.connect(lambda: self.window.api.call("GET", "/connection", done=self.contact_loaded))
+        self.contact_timer.start(2000)
         self.set_page(start_page or self.pages[0])
 
     # --- layout ---
@@ -186,6 +194,10 @@ class OptionsDialog(QDialog):
                 ("General", "How RadiQ Player starts and closes.", "power", self.build_general()),
                 ("Appearance", "The window's theme.", "palette", self.build_appearance()),
                 ("Events", "Timed events: the reminder before one starts.", "calendar", self.build_events()),
+            ]),
+            ("Connections", [
+                ("RadiQ connection", "How RadiQ Desktop reaches this player: it puts its ad breaks and programs here as "
+                 "timed events and reads the play log to confirm them.", "link", self.build_connection()),
             ]),
             ("Sound", [
                 ("Output", "The sound card the station plays on, its delay and the crossfade.", "volume",
@@ -282,6 +294,169 @@ class OptionsDialog(QDialog):
                           hint("A calm reminder this many seconds before an event: the countdown at the top turns blue and a "
                                "line across the window says what comes up, when and how. No sound (it would go on air). "
                                "Off: no reminder.")))
+
+    def build_connection(self):
+        self.radiq_status = QLabel("Checking…")
+        self.radiq_status.setWordWrap(True)
+        self.radiq_status.setTextFormat(Qt.TextFormat.RichText)
+        self.radiq_address = QLabel("127.0.0.1")
+        self.radiq_address.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.radiq_address.setStyleSheet("font-weight: 600;")
+        copy = QPushButton("Copy")
+        copy.setToolTip("Copy the address and port")
+        copy.clicked.connect(self.copy_address)
+        address_row = QWidget()
+        row = QHBoxLayout(address_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.radiq_address)
+        row.addSpacing(12)
+        row.addWidget(copy)
+        row.addStretch()
+        self.radiq_port = QSpinBox()
+        self.radiq_port.setRange(1024, 65535)
+        self.radiq_port.setValue(9310)
+        self.radiq_port.setMaximumWidth(140)
+        self.radiq_port.setToolTip("9310 at first. Change it only if another program uses it; RadiQ Desktop must "
+                                   "be given the same port")
+        self.radiq_port.valueChanged.connect(lambda _v: self.show_address())
+        self.radiq_password = QLineEdit()
+        self.radiq_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.radiq_password.setMaxLength(100)
+        self.radiq_password.setPlaceholderText("None")
+        self.radiq_password.textEdited.connect(self.password_edited)
+        show = QPushButton("Show")
+        show.setCheckable(True)
+        show.toggled.connect(lambda on: self.radiq_password.setEchoMode(
+            QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+        self.remove_password = QPushButton("Remove")
+        self.remove_password.setToolTip("No password: any program on this PC (and other PCs, if allowed) can connect")
+        self.remove_password.clicked.connect(self.password_removed)
+        password_row = QWidget()
+        row = QHBoxLayout(password_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.radiq_password, 1)
+        row.addWidget(show)
+        row.addWidget(self.remove_password)
+        self.radiq_network = QCheckBox("Allow other PCs on the network (RadiQ Desktop on another PC)")
+        self.radiq_network.toggled.connect(lambda _on: self.show_address())
+        for widget in (self.radiq_port, self.radiq_password, self.radiq_network, self.remove_password):
+            widget.setEnabled(False)   # until the engine answers
+        return page(
+            group("Status", self.radiq_status),
+            group("In RadiQ Desktop", hint("In RadiQ Desktop's player settings choose RadiQ Player and enter:"),
+                  ("IP address", address_row), ("Port", self.radiq_port), ("Password", password_row),
+                  hint("The password is optional on a PC of its own; RadiQ Desktop must be given the same one. "
+                       "It applies at once.")),
+            group("Other PCs", self.radiq_network,
+                  hint("Off (the default): only programs on this PC can connect. On: RadiQ Desktop on another PC "
+                       "of the station's network can connect, at this PC's address; set a password then. Changing "
+                       "the port or this restarts the engine (a few seconds of silence).")))
+
+    def this_pc_addresses(self):
+        """This PC's network (IPv4) addresses, for RadiQ Desktop on another PC."""
+        found = []
+        for address in QNetworkInterface.allAddresses():
+            if address.protocol() == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol and not address.isLoopback():
+                text = address.toString()
+                if not text.startswith("169.254."):   # no network (Windows' own address)
+                    found.append(text)
+        return found
+
+    def show_address(self):
+        if self.radiq_network.isChecked():
+            addresses = self.this_pc_addresses()
+            text = ", ".join(addresses) if addresses else "this PC's network address"
+            self.radiq_address.setText(f"{text}   (127.0.0.1 on this PC)")
+            self.radiq_address.setProperty("copy", addresses[0] if addresses else "127.0.0.1")
+        else:
+            self.radiq_address.setText("127.0.0.1")
+            self.radiq_address.setProperty("copy", "127.0.0.1")
+
+    def copy_address(self):
+        QGuiApplication.clipboard().setText(f"{self.radiq_address.property('copy') or '127.0.0.1'}:{self.radiq_port.value()}")
+        self.note.setText("Copied the address and port")
+
+    def password_edited(self, _text):
+        self.password_changed = True
+
+    def password_removed(self):
+        self.radiq_password.clear()
+        self.radiq_password.setPlaceholderText("None (removed when you save)")
+        self.password_changed = True
+
+    def connection_loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.radiq_status.setText(f"⚠ The engine didn't answer: {error or 'no answer'}")
+            return
+        self.connection = answer
+        for widget in (self.radiq_port, self.radiq_password, self.radiq_network, self.remove_password):
+            widget.setEnabled(True)
+        self.radiq_port.setValue(int(answer.get("port") or 9310))
+        self.radiq_network.setChecked(bool(answer.get("allow_network")))
+        self.radiq_password.clear()
+        self.radiq_password.setPlaceholderText("Set (hidden): type a new one to change it" if answer.get("password_set")
+                                               else "None")
+        self.password_changed = False
+        self.show_address()
+        self.contact_loaded(answer, None)
+
+    def contact_loaded(self, answer, error):
+        """The status line: RadiQ Desktop's last contact (from the engine since it started)."""
+        if error or not isinstance(answer, dict):
+            return
+        radiq = answer.get("radiq")
+        if not radiq:
+            text = (f"<span style='color:{theme.TEXT_DIM}'>○ Not connected yet: RadiQ Desktop hasn't been in touch "
+                    "since the engine started.</span>")
+        else:
+            at = (radiq.get("at") or "")[11:19]
+            ago = float(radiq.get("seconds_ago") or 0)
+            where = "this PC" if radiq.get("from") in ("127.0.0.1", "::1") else radiq.get("from")
+            if radiq.get("refused"):
+                text = (f"<span style='color:{theme.AMBER}'>⚠ RadiQ Desktop was refused at {at} (from {where}): its "
+                        "password is wrong or missing. Give it the same password as here.</span>")
+            elif ago <= 120:
+                text = f"<span style='color:{theme.GREEN}'>● Connected: RadiQ Desktop, last contact {at} (from {where})</span>"
+            else:
+                text = (f"<span style='color:{theme.TEXT_DIM}'>○ RadiQ Desktop was last in touch at {at} "
+                        f"(from {where}), {int(ago // 60)} min ago</span>")
+        self.radiq_status.setText(text)
+
+    def apply_connection(self):
+        """Sends what changed: the password at once; a new port or other PCs only with a restart of the engine
+        (asked first; No keeps them as they were)."""
+        if self.connection is None:
+            return
+        body = {}
+        if self.password_changed:
+            body["password"] = self.radiq_password.text()
+        moved = (self.radiq_port.value() != int(self.connection.get("port") or 9310)
+                 or self.radiq_network.isChecked() != bool(self.connection.get("allow_network")))
+        if moved:
+            answer = QMessageBox.question(
+                self, "RadiQ connection", "The new port or address needs the engine to restart: the station is silent "
+                "for a few seconds (if it was playing it plays on). Restart it now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
+            if answer == QMessageBox.StandardButton.Yes:
+                body.update(port=self.radiq_port.value(), allow_network=self.radiq_network.isChecked())
+            else:
+                self.radiq_port.setValue(int(self.connection.get("port") or 9310))
+                self.radiq_network.setChecked(bool(self.connection.get("allow_network")))
+        if not body:
+            return
+        new_key = body.get("password")
+
+        def done(answer, error):
+            if error:
+                QMessageBox.warning(self, "RadiQ connection", f"It wasn't changed: {error}")
+                return
+            if "password" in body:
+                self.window.api.key = new_key or None   # the window's own calls use it from now on
+            self.connection_loaded(answer, None)
+            if "port" in body:
+                self.window.restart_engine(ask=False)
+
+        self.window.api.call("POST", "/connection", body, done)
 
     def build_appearance(self):
         self.theme_box = QComboBox()
@@ -502,6 +677,7 @@ class OptionsDialog(QDialog):
         self.window.save_window_settings(settings)
         self.saved_window = dict(settings)
         self.apply_start_with_windows()
+        self.apply_connection()
 
         def after(answer, error):
             if error:

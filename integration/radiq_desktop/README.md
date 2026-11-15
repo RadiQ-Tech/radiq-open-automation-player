@@ -16,7 +16,9 @@ RadiQ uses a player (21 checks).
    ```
 3. The player settings screen: RadiQ Player takes the same settings as RadioBOSS (IP, port, password).
    Defaults: `127.0.0.1`, port `9310`; the password is the engine's `password` in `config.json`, sent as
-   `X-RadiQ-Key`.
+   `X-RadiQ-Key`. The player shows what to enter in *Options › RadiQ connection* (and sets the port, the
+   password and other PCs there). The adapter sends `X-RadiQ-Client: RadiQ Desktop`, so that page shows
+   when RadiQ was last in touch (or refused).
 4. Add the adapter's checks to RadiQ's `tests/` (a fake engine like `tests/test_players.py`, or run
    `tools/radiq_link_test.py`).
 

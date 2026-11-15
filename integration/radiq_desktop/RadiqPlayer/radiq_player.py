@@ -112,7 +112,8 @@ class RadiqPlayerPlayer(RadioPlayer):
     def _call(self, method, path, body=None):
         # {'response': <JSON answer>} or {'error': str}
         data = json.dumps(body).encode('utf-8') if body is not None else None
-        headers = {'Content-Type': 'application/json'}
+        # X-RadiQ-Client: the player's Options › RadiQ connection shows RadiQ's last contact by it
+        headers = {'Content-Type': 'application/json', 'X-RadiQ-Client': 'RadiQ Desktop'}
         if self.password:
             headers['X-RadiQ-Key'] = str(self.password)
         request = urllib.request.Request(self.base_url + path, data=data, method=method, headers=headers)
