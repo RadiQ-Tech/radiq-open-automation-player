@@ -97,8 +97,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   servers at once (each at its bitrate, one lost and the other going on), Ogg Vorbis (titles in
   the stream), a Shoutcast 2 stream ID: 27 checks.
 - `python tools/cue_test.py` - cue and mix points (port 9384): refused points, cue in/out to the ms,
-  a mix point by hand, the automatic one at a library song's fade-out, the waveform, listening on
-  the headphones ("null"), parts cut out and a level drawn by hand: 29 checks.
+  a mix point by hand, the automatic one at a library song's fade-out, the waveform (peaks and RMS), listening on
+  the headphones ("null"), parts cut out and a level drawn by hand: 30 checks.
 - `python tools/timing_test.py` - timing the music to events (port 9379): the music before a hard
   event ends on time (fillers), the event on the ms, a soft event on time, the queue's expected
   starts vs the play log, re-fitting after a song is added by hand: 12 checks.

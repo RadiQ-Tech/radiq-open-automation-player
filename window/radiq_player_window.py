@@ -1349,7 +1349,7 @@ class Waveform(QWidget):
         self.setMinimumHeight(130)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.CrossCursor)
-        self.peaks, self.seconds = [], 0.0
+        self.peaks, self.rms, self.seconds = [], [], 0.0
         self.points, self.auto_mix = {}, None
         self.view = (0.0, 0.0)
         self.hover = None
@@ -1359,8 +1359,9 @@ class Waveform(QWidget):
         self.cuts, self.envelope = [], []
         self.drag_from, self.selection = None, None
 
-    def set_wave(self, seconds, peaks):
+    def set_wave(self, seconds, peaks, rms=None):
         self.seconds, self.peaks = max(seconds, 0.001), peaks
+        self.rms = rms if rms and len(rms) == len(peaks) else []   # an older engine sends none
         self.view = (0.0, self.seconds)
         self.note = "" if peaks else "No waveform"
         self.update()
@@ -1402,16 +1403,26 @@ class Waveform(QWidget):
             p.setPen(QColor(theme.TEXT_DIM))
             p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, self.note)
             return
-        # the peaks: each pixel column shows the loudest part under it
+        # the peaks: each pixel column shows the loudest part under it (dimmer), and inside them the average
+        # level (bright): a loud, compressed song is no longer one solid block, its shape shows
         n = len(self.peaks)
         start, end = self.view
-        p.setPen(QColor(theme.CYAN))
+        peak_pen, rms_pen = QColor(theme.BLUE), QColor(theme.CYAN)
+        if self.rms:
+            peak_pen.setAlpha(110)
         for x in range(w):
             a = int(self.t_of(x) / self.seconds * n)
             b = max(int(self.t_of(x + 1) / self.seconds * n), a + 1)
             peak = max(self.peaks[a:b], default=0.0)
             half = max(peak * (mid - 4), 0.5)
+            p.setPen(peak_pen)
             p.drawLine(x, int(mid - half), x, int(mid + half))
+            if self.rms:
+                part = self.rms[a:b]
+                level = sum(part) / len(part) if part else 0.0
+                half = max(min(level, peak) * (mid - 4), 0.5)
+                p.setPen(rms_pen)
+                p.drawLine(x, int(mid - half), x, int(mid + half))
         # what isn't played (before the cue in, after the cue out) is shaded
         shade = QColor(theme.BACKGROUND)
         shade.setAlpha(170)
@@ -1637,7 +1648,7 @@ class CueDialog(QDialog):
             box.setSingleStep(0.1)
             box.setSuffix(" s")
             box.setRange(0, 24 * 3600)
-            box.setMaximumWidth(140)
+            box.setFixedWidth(150)   # "3600.00 s" and its arrows (140 at most cut a long song's "370.90 s")
             box.setEnabled(False)
             box.setToolTip(tip)
             shown = QLabel("")
@@ -1736,7 +1747,7 @@ class CueDialog(QDialog):
             self.wave.note = f"No waveform: {error or 'no answer'}"
             self.wave.update()
             return
-        self.wave.set_wave(answer.get("seconds") or 0.0, answer.get("peaks") or [])
+        self.wave.set_wave(answer.get("seconds") or 0.0, answer.get("peaks") or [], answer.get("rms"))
 
     def show_points(self):
         if hasattr(self, "wave"):

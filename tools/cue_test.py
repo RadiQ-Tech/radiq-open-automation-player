@@ -232,6 +232,10 @@ def main():
               and all(abs(p - 0.488) < 0.01 for p in peaks[11:49]) and 0.012 < peaks[90] < 0.019 and peaks[-1] < 0.002)
         results.append(check("the waveform: its length, the silence, the level and the fade", ok,
                              f"{wave_info.get('seconds')} s, {len(peaks)} points: {peaks[:2]} ... {peaks[20:22]} ... {peaks[90:91]} ... {peaks[-1:]}"))
+        rms = wave_info.get("rms", []) if code == 200 else []
+        results.append(check("...and the average level (RMS) inside it: a sine's is its peak / √2 (0.345), none in the silence",
+                             len(rms) == 130 and max(rms[:10]) == 0 and all(abs(r - 0.345) < 0.01 for r in rms[11:49])
+                             and all(r <= p for r, p in zip(rms, peaks)), f"{rms[:2]} ... {rms[20:22]} ... {rms[-1:]}"))
         code, answer = call("GET", f"/waveform?file={urllib.parse.quote(str(media / 'nowhere.wav'))}")
         results.append(check("...a file that isn't there is a 404", code == 404, answer.get("error")))
 
