@@ -23,6 +23,7 @@ from e2e_test import EXE, check  # noqa: E402
 PORT = 9347
 NEW_PORT = 9346
 DATA_NAME = "RadiQ Player (development)"
+KEEP = []
 
 
 def call(method, path, body=None, port=PORT, key=None, radiq=False):
@@ -188,6 +189,7 @@ def window_checks(appdata, data, results):
     results.append(check("Remove: no password (anyone on this PC), the window without a key",
                          c[0] == 200 and c[1]["password_set"] is False and window.api.key is None, c))
     dialog.close()
+    KEEP.append(dict(locals()))   # Qt objects kept until os._exit (freeing them could crash in Qt's teardown)
 
 
 def main():

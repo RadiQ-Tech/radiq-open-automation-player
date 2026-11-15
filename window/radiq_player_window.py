@@ -1390,6 +1390,14 @@ class Waveform(QWidget):
         start, end = self.view
         return min(max(start + x / max(self.width(), 1) * (end - start), 0.0), self.seconds)
 
+    def label(self, p, x, y, text):
+        """A marker's name beside its line: on the right, or on the left when it would run off the edge."""
+        width = p.fontMetrics().horizontalAdvance(text)
+        left = x + 3 + width > self.width() - 2
+        at = x - 3 - width if left else x + 3
+        p.drawText(QPointF(at, y), text)
+        return at
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -1482,7 +1490,7 @@ class Waveform(QWidget):
             p.setPen(pen)
             x = self.x_of(self.auto_mix)
             p.drawLine(int(x), 0, int(x), h - ruler)
-            p.drawText(QPointF(x + 3, 12), "mix (auto)")
+            self.label(p, x, 12, "mix (auto)")
         for key, color in self.COLORS.items():
             value = self.points.get(key)
             if value is None:
@@ -1490,7 +1498,7 @@ class Waveform(QWidget):
             x = self.x_of(value)
             p.setPen(QPen(QColor(color), 2))
             p.drawLine(int(x), 0, int(x), h - ruler)
-            p.drawText(QPointF(x + 3, 12 if key != "mix" else 26), self.LABELS[key])
+            self.label(p, x, 12 if key != "mix" else 26, self.LABELS[key])
         if self.playhead is not None and start <= self.playhead <= end:
             p.setPen(QPen(QColor(theme.TEXT_STRONG), 2))
             x = self.x_of(self.playhead)
@@ -1602,6 +1610,13 @@ class CueDialog(QDialog):
         row.addWidget(stop)
         row.addStretch()
         layout.addLayout(row)
+        self.listen_note = QLabel("")
+        self.listen_note.setWordWrap(True)
+        self.listen_note.setTextFormat(Qt.TextFormat.RichText)
+        self.listen_note.setOpenExternalLinks(False)
+        self.listen_note.linkActivated.connect(self.choose_headphones)
+        self.listen_note.hide()
+        layout.addWidget(self.listen_note)
         self.listen_from = None
         self.playing = QTimer(self)
         self.playing.timeout.connect(self.follow)
@@ -1704,7 +1719,7 @@ class CueDialog(QDialog):
     def listen_mix(self):
         mix = self.point("mix") if self.point("mix") is not None else self.auto_mix
         if mix is None:
-            self.about.setText("No mix point: set one, or listen around the cue out.")
+            self.tell_listen("No mix point: set one, or listen around the cue out.")
             return
         self.listen(max(0.0, mix - 4.0), 8.0)
 
@@ -1713,11 +1728,27 @@ class CueDialog(QDialog):
         end = out if out is not None else self.wave.seconds
         self.listen(max(0.0, end - 5.0), 7.0)
 
+    def tell_listen(self, text):
+        self.listen_note.setText(text)
+        self.listen_note.setVisible(bool(text))
+
+    def choose_headphones(self, _link=None):
+        """Options › Output, where the headphones output is chosen; the message goes once one is set."""
+        self.window.show_options("Output")
+        self.tell_listen("")
+
     def listen(self, at, seconds):
         def started(answer, error):
             if error:
-                self.about.setText(f"⚠ {error}")
+                if "headphones" in str(error):
+                    # listening goes to a second output (headphones), never on air: none chosen yet
+                    self.tell_listen(f"<span style='color:{theme.AMBER}'>⚠ No headphones output is set. Listening "
+                                     "plays on a second sound output, so nothing goes on air.</span> "
+                                     f"<a href='options' style='color:{theme.CYAN}'>Choose headphones…</a>")
+                else:
+                    self.tell_listen(f"<span style='color:{theme.AMBER}'>⚠ {html.escape(str(error))}</span>")
                 return
+            self.tell_listen("")
             self.listen_from = answer.get("from", at)
             self.playing.start(100)
         self.window.api.call("POST", "/preview", {"file": self.file, "from": round(at, 3), "seconds": seconds, "raw": True}, started)
