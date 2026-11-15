@@ -18,8 +18,10 @@ The release folder, beside the project (D:\\TheCoverage\\radiq_automation_player
 Uploading: bucket radiqdownloads, folder radiqplayer/, public read; the zip first and update_metadata.json
 last, so no player is told about a zip that isn't there yet. Then both are downloaded again from
 https://radiqdownloads.s3.amazonaws.com/radiqplayer/ and checked (the version, the SHA-512), and the
-deployment guide is written again as published. AWS keys: the usual places boto3 reads
-(%USERPROFILE%\\.aws\\credentials, AWS_PROFILE / --profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
+deployment guide is written again as published. AWS keys: as RadiQ Desktop's upload (its
+deployments\\release_tools\\upload_release.py), D:\\TheCoverage\\abbas_accessKeys.csv (--keys), unless boto3 has
+keys of its own (AWS_PROFILE / --profile, %USERPROFILE%\\.aws\\credentials, AWS_ACCESS_KEY_ID...). For a weak
+connection: 15 retries, 8 MB parts two at a time, and a zip already uploaded (same SHA-256) isn't sent again.
 
 Other options:
     --skip-build        use dist/ as it is (tools/make_package.py made it) instead of building
@@ -180,6 +182,27 @@ def published_version(url):
         raise
 
 
+def s3_client(args):
+    """boto3's own keys if it has some (AWS_PROFILE, ~/.aws, ...), else the access key CSV RadiQ's releases
+    use (D:\\TheCoverage\\abbas_accessKeys.csv, as RadiQ Desktop's upload_release.py). The keys are never printed."""
+    import boto3
+    from botocore.config import Config
+    session = boto3.Session(profile_name=args.profile) if args.profile else boto3.Session()
+    keys = {}
+    if session.get_credentials() is None and args.keys.exists():
+        import csv
+        with open(args.keys, encoding="utf-8-sig", newline="") as f:
+            row = next(csv.DictReader(f), None) or {}
+        values = list(row.values())
+        key_id = row.get("Access key ID") or (values[0] if values else "")
+        secret = row.get("Secret access key") or (values[1] if len(values) > 1 else "")
+        if not key_id or not secret:
+            fail(f"{args.keys} has no access key ID and secret")
+        keys = {"aws_access_key_id": key_id.strip(), "aws_secret_access_key": secret.strip()}
+    config = Config(retries={"max_attempts": 15, "mode": "adaptive"}, connect_timeout=30, read_timeout=120)
+    return session.client("s3", region_name=args.region, endpoint_url=args.endpoint, config=config, **keys)
+
+
 def upload(release, ver, args):
     try:
         import boto3
@@ -196,29 +219,37 @@ def upload(release, ver, args):
     if there and there.get("version") == ver and there.get("checksum") != meta["checksum"] and not args.force:
         fail(f"{ver} is already published with another zip: give this release a new version number")
 
-    session = boto3.Session(profile_name=args.profile) if args.profile else boto3.Session()
-    s3 = session.client("s3", region_name=args.region, endpoint_url=args.endpoint)
+    from boto3.exceptions import S3UploadFailedError
+    from boto3.s3.transfer import TransferConfig
+    s3 = s3_client(args)
+    # as RadiQ Desktop's release_tools/upload_release.py: a weak connection, so small parts, few at a time
+    transfer = TransferConfig(multipart_threshold=8 << 20, multipart_chunksize=8 << 20, max_concurrency=2)
 
-    def put(path, key, content_type, cache):
-        extra = {"ContentType": content_type, "CacheControl": cache}
+    def put(path, key, content_type, cache, sha256=None):
+        if sha256:  # the same zip already there from an earlier, interrupted run: not sent again
+            try:
+                if s3.head_object(Bucket=args.bucket, Key=key).get("Metadata", {}).get("sha256") == sha256:
+                    print(f"{path.name} is uploaded already", flush=True)
+                    return
+            except ClientError:
+                pass
+        extra = {"ContentType": content_type, "CacheControl": cache, **({"Metadata": {"sha256": sha256}} if sha256 else {})}
         print(f"Uploading {path.name} to s3://{args.bucket}/{key} ({path.stat().st_size / 1e6:.1f} MB)...", flush=True)
-        # one PutObject (up to 5 GB; the package is ~100 MB), so S3's own error comes back as it is
         try:
-            with open(path, "rb") as body:
-                s3.put_object(Bucket=args.bucket, Key=key, Body=body, ACL="public-read", **extra)
-        except ClientError as e:
-            if e.response.get("Error", {}).get("Code") != "AccessControlListNotSupported":
+            s3.upload_file(str(path), args.bucket, key, ExtraArgs={**extra, "ACL": "public-read"}, Config=transfer)
+        except S3UploadFailedError as e:
+            if "AccessControlListNotSupported" not in str(e):
                 raise
-            with open(path, "rb") as body:  # ACLs turned off: the bucket's policy makes it public
-                s3.put_object(Bucket=args.bucket, Key=key, Body=body, **extra)
+            # ACLs turned off: the bucket's policy makes it public
+            s3.upload_file(str(path), args.bucket, key, ExtraArgs=extra, Config=transfer)
 
     try:
-        put(release / info["zip_name"], f"{args.prefix}/{info['zip_name']}", "application/zip", "public, max-age=86400")
+        put(release / info["zip_name"], f"{args.prefix}/{info['zip_name']}", "application/zip", "public, max-age=86400",
+            sha256=info["files"]["zip"]["sha256"])
         put(meta_file, f"{args.prefix}/update_metadata.json", "application/json", "no-cache, max-age=0")
     except NoCredentialsError:
-        fail("no AWS keys: put them in %USERPROFILE%\\.aws\\credentials ([default] aws_access_key_id = ... "
-             "aws_secret_access_key = ...), or use --profile")
-    except ClientError as e:
+        fail(f"no AWS keys: none set up for boto3 and no {args.keys}")
+    except (ClientError, S3UploadFailedError) as e:
         fail(f"S3 refused it: {e}")
 
     print("Checking the links...", flush=True)
@@ -253,6 +284,7 @@ def main(argv=None):
     parser.add_argument("--prefix", default=PREFIX)
     parser.add_argument("--region", default=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1")
     parser.add_argument("--profile")
+    parser.add_argument("--keys", type=Path, default=ROOT.parents[1] / "abbas_accessKeys.csv")
     parser.add_argument("--endpoint")
     parser.add_argument("--base-url")
     args = parser.parse_args(argv)

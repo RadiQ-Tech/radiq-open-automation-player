@@ -49,7 +49,7 @@ class FakeS3(BaseHTTPRequestHandler):
         if self.headers.get("x-amz-acl") and MODE["acl"] == "refused":
             return self.answer(400, b"<Error><Code>AccessControlListNotSupported</Code><Message>The bucket does not "
                                     b"allow ACLs</Message></Error>")
-        STORE[key] = (body, self.headers.get("Content-Type"))
+        STORE[key] = (body, self.headers.get("Content-Type"), self.headers.get("x-amz-meta-sha256"))
         PUTS.append({"key": key, "acl": self.headers.get("x-amz-acl"), "type": self.headers.get("Content-Type"),
                      "cache": self.headers.get("Cache-Control")})
         self.answer(200)
@@ -58,8 +58,15 @@ class FakeS3(BaseHTTPRequestHandler):
         key = self.path.split("?")[0]
         if key not in STORE:
             return self.answer(403, b"<Error><Code>AccessDenied</Code></Error>")
-        body, kind = STORE[key]
-        self.answer(200, body, kind or "application/octet-stream")
+        body, kind, sha = STORE[key]
+        self.send_response(200)
+        self.send_header("Content-Type", kind or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        if sha:
+            self.send_header("x-amz-meta-sha256", sha)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     do_HEAD = do_GET
 
@@ -69,15 +76,18 @@ def check(name, ok, detail=""):
     return bool(ok)
 
 
-def run(*args, keys=True, extra_env=None):
+def run(*args, keys="env", extra_env=None):
+    """keys: "env" (AWS_ACCESS_KEY_ID...), "csv" (an access key CSV like RadiQ's) or None"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
     env.update(AWS_CONFIG_FILE=str(TMP / "none"), AWS_SHARED_CREDENTIALS_FILE=str(TMP / "none"),
                AWS_EC2_METADATA_DISABLED="true", AWS_REQUEST_CHECKSUM_CALCULATION="when_required",
                PYTHONIOENCODING="utf-8")
-    if keys:
+    if keys == "env":
         env.update(AWS_ACCESS_KEY_ID="AKIATEST", AWS_SECRET_ACCESS_KEY="test-secret")
+    csv_file = TMP / "accessKeys.csv"
+    csv_file.write_text("﻿Access key ID,Secret access key\nAKIACSVTEST,csv-secret\n", encoding="utf-8")
     env.update(extra_env or {})
-    common = ["--deployment", str(TMP / "deployment"), "--dist", str(TMP / "dist"), "--allow-dirty",
+    common = ["--keys", str(csv_file if keys == "csv" else TMP / "no-keys.csv"), "--deployment", str(TMP / "deployment"), "--dist", str(TMP / "dist"), "--allow-dirty",
               "--endpoint", f"http://127.0.0.1:{PORT}", "--base-url", BASE]
     done = subprocess.run([sys.executable, str(ROOT / "tools" / "deploy.py"), *args, *common], env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
@@ -153,13 +163,13 @@ def main():
                          n["zip"] in dep and f"{BASE}/{n['zip']}" in dep and zip_hash.get("sha256", "-")[:40] in dep.replace("\n", "")
                          and "Not uploaded yet" in dep, dep[:400]))
 
-    code, out = run("--upload", keys=False)
-    results.append(check("no AWS keys: it says where to put them and uploads nothing",
-                         code != 0 and ".aws" in out and "credentials" in out and not PUTS, out[-300:]))
+    code, out = run("--upload", keys=None)
+    results.append(check("no AWS keys: it says so and uploads nothing",
+                         code != 0 and "no AWS keys" in out and "no-keys.csv" in out and not PUTS, out[-300:]))
 
-    code, out = run("--upload")
+    code, out = run("--upload", keys="csv")
     order = [p["key"].rsplit("/", 1)[-1] for p in PUTS]
-    results.append(check("uploaded to radiqdownloads/radiqplayer/: the zip first, update_metadata.json last",
+    results.append(check("with the access key CSV (as RadiQ Desktop): uploaded to radiqdownloads/radiqplayer/, the zip first, update_metadata.json last",
                          code == 0 and order == [n["zip"], "update_metadata.json"]
                          and all(p["key"].startswith(f"/{BUCKET}/{PREFIX}/") for p in PUTS), f"{order} {out[-500:]}"))
     results.append(check("public read, the right types, the metadata not cached",
@@ -170,6 +180,15 @@ def main():
     results.append(check("checked after the upload: published.json, the deployment guide says published and checked",
                          "Checking the links" in out and published.get("download_url") == f"{BASE}/{n['zip']}"
                          and "Published and checked" in dep and "Not uploaded yet" not in dep, f"{published} {out[-300:]}"))
+
+    # an upload cut off after the zip: the zip isn't sent again
+    (release / "published.json").unlink()
+    STORE.pop(f"/{BUCKET}/{PREFIX}/update_metadata.json")
+    PUTS.clear()
+    code, out = run("--upload")
+    results.append(check("an interrupted upload again: the zip already there (same SHA-256) isn't sent again",
+                         code == 0 and "uploaded already" in out and [p["key"].rsplit("/", 1)[-1] for p in PUTS] == ["update_metadata.json"],
+                         f"{PUTS} {out[-300:]}"))
 
     code, out = run("--rebuild")
     results.append(check("a published version isn't made again (a number is never reused)",
