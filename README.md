@@ -1,6 +1,6 @@
 # RadiQ Player
 
-A radio automation player for RadiQ stations: plays the station's music and programs, runs ad breaks
+RadiQ Player is an automation player for radio stations: plays the station's music and programs, runs ad breaks
 exactly on time, and logs every play to the millisecond for RadiQ's proof of play.
 
 - **engine/** - Rust. Plays the audio, keeps the schedule and the play log, and answers a local web API.

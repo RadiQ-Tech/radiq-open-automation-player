@@ -7,7 +7,8 @@ LANGUAGE = "Lugha"
 
 GUIDE = [
     ("start", "Kuanza", """
-<p>RadiQ Player ni programu mbili: <b>engine</b> (injini), inayopiga redio, na <b>dirisha</b> hili, linaloiongoza.
+<p>RadiQ Player ni programu ya kuendesha vituo vya redio kiotomatiki (automation player).</p>
+<p>Ni programu mbili: <b>engine</b> (injini), inayopiga redio, na <b>dirisha</b> hili, linaloiongoza.
 Ukifungua dirisha, linawasha engine; ukilifunga, engine inazimika pia, na ukilifungua tena hakuna kinachopigwa
 mpaka ubonyeze Play. Dirisha likikwama, muziki unaendelea (na baada ya kukwama au umeme kukatika engine
 inaendelea kupiga pale ilipokuwa).
@@ -140,8 +141,9 @@ inaonyesha nafasi ya kila moja ("1 of 3"). Bofya kulia moja › <i>Move</i> › 
 kubadilisha mpangilio.</p>
 <p><b>Bofya kulia tukio</b> kupata <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (linabaki kwenye orodha,
 kwa rangi hafifu na "(off)", na halipigwi), <i>Move</i>, <i>Run now</i> na <i>Delete</i>.</p>
-<p><b>Tahadhari.</b> Sekunde chache kabla tukio halijaanza, muda unaohesabiwa juu (<i>Next timed event</i>)
-unakuwa mwekundu na kumulika, na mstari kwenye upana wa dirisha unaonyesha kinachoanza na jinsi gani. Sekunde
+<p><b>Ukumbusho.</b> Sekunde chache kabla tukio halijaanza, muda unaohesabiwa juu (<i>Next timed event</i>)
+unakuwa wa buluu na mstari mtulivu kwenye upana wa dirisha unaonyesha kinachokuja, saa ngapi na jinsi gani
+("Coming up: ..."). Hakuna tatizo: ni ukumbusho tu. Sekunde
 ngapi (10 mwanzoni; 0 inazima): <i>Settings › Options › General › Timed events</i>. Haitoi sauti (ingeenda
 hewani).</p>"""),
     ("mic", "Mic na voice tracks", """

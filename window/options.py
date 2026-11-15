@@ -246,7 +246,7 @@ class OptionsDialog(QDialog):
         self.event_alert.setRange(0, 300)
         self.event_alert.setSuffix(" s")
         self.event_alert.setSpecialValueText("Off")
-        self.event_alert.setToolTip("Seconds before a timed event starts that the window flashes a warning; 0 = off")
+        self.event_alert.setToolTip("Seconds before a timed event starts that the window shows a reminder of what comes up; 0 = off")
         self.event_alert.setMinimumWidth(110)
         self.check_updates = QCheckBox("Check for a new version once a day")
         self.update_address = QLineEdit()
@@ -266,8 +266,8 @@ class OptionsDialog(QDialog):
             group("Ask first", self.confirm_stop, self.confirm_clear_queue, self.confirm_delete_event,
                   hint("Off (the default): the button does it at once. On: it asks Yes or No first.")),
             group("Timed events", ("Alert before an event", self.event_alert),
-                  hint("The next event's countdown at the top turns red and flashes, with a line across the window, "
-                       "this many seconds before it starts. No sound (it would go on air).")),
+                  hint("A calm reminder this many seconds before an event: the countdown at the top turns blue and a "
+                       "line across the window says what comes up, when and how. No sound (it would go on air).")),
             group("Updates", self.check_updates, ("Address", self.update_address),
                   hint("A new version is only shown (at the bottom of the window, and in Help › Check for updates…); "
                        "nothing is downloaded or installed by itself. The download opens in the browser.")))

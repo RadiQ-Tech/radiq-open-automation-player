@@ -594,7 +594,7 @@ def window_checks(media, appdata, engine, results):
     for i in ids:
         call("DELETE", f"/events/{i}")
 
-    # the alert before a timed event: a line across the window and the countdown in red, N seconds before
+    # the reminder before a timed event: a calm line across the window and the countdown in the accent colour, N seconds before
     window.window_settings["event_alert_seconds"] = 10
     soon = (datetime.now() + timedelta(seconds=7)).strftime("%H:%M:%S")
     code, alert_event = call("POST", "/events", {"name": "Alert me", "time": soon, "files": []})   # a screen event: nothing plays
@@ -603,8 +603,9 @@ def window_checks(media, appdata, engine, results):
         return window.event_alert.isVisible() and "Alert me" in window.event_alert.text()
     shown = wait(alerting, 6.0)
     text = window.event_alert.text()
-    results.append(check("event alert: 10 s before, a line across the window says what starts (the countdown red)",
-                         shown and "starts in" in text and window.next_event.property("alert") in ("on", "off"), text))
+    calm = "Coming up" in text and " at " in text   # what, when (12-hour time) and how
+    results.append(check("event reminder: 10 s before, a calm line says what comes up and when (no ⚠, no flashing red)",
+                         shown and calm and "⚠" not in text and window.next_event.property("alert") == "soon", text))
     wait(lambda: (window.refresh_status(), False)[1], 9.0)
     results.append(check("...gone once it has started", not window.event_alert.isVisible() and window.next_event.property("alert") == "",
                          window.event_alert.text()))

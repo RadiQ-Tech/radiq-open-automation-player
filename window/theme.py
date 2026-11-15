@@ -346,10 +346,9 @@ QFrame#topbar {{ background: {BAR}; border-bottom: 1px solid {LINE}; }}
 QFrame#topbar QLabel#clock {{ font-size: 22pt; font-weight: 300; color: {TEXT_STRONG}; }}
 QLabel#brand {{ font-size: 12pt; font-weight: 600; color: {TEXT_STRONG}; }}
 QLabel#readout {{ font-size: 15pt; font-weight: 500; color: {TEXT_STRONG}; }}
-QLabel#readout[alert="on"] {{ background: {RED}; color: #FFFFFF; border-radius: 6px; padding: 0 8px; }}
-QLabel#readout[alert="off"] {{ background: transparent; color: {RED}; border-radius: 6px; padding: 0 8px; }}
-QLabel#event_alert {{ background: {RED}; color: #FFFFFF; font-size: 12pt; font-weight: 700; padding: 6px 16px; }}
-QLabel#event_alert[alert="off"] {{ background: {WARN_BG}; color: {WARN_TEXT}; }}
+QLabel#readout[alert="soon"] {{ color: {CYAN}; }}
+QLabel#event_alert {{ background: {SELECTION}; color: {TEXT_STRONG}; font-size: 11pt; font-weight: 500;
+    padding: 5px 16px; border-bottom: 2px solid {CYAN}; }}
 QFrame#deck {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {CARD}, stop:1 {PANEL}); border: 1px solid {LINE};
     border-radius: 12px; }}
 QLabel#onair {{ border-radius: 4px; padding: 2px 8px; font-weight: 800; font-size: 8pt; }}
