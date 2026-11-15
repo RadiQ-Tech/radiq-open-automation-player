@@ -271,6 +271,23 @@ def window_checks(media, appdata, engine, results):
     window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
     results.append(check("the window's title has the version", window.windowTitle() == f"RadiQ Player {w.APP_VERSION}",
                          window.windowTitle()))
+    # a dialog's own buttons (Add folder…) don't take Enter once clicked: Enter is OK, which keeps its colour
+    app.installEventFilter(theme.DarkTitleBars(app))
+    from PyQt6.QtTest import QTest
+    folders = w.FoldersDialog(["a"])
+    folders.show()
+    app.processEvents()
+    add = next(b for b in folders.findChildren(w.QPushButton) if b.text().startswith("Add"))
+    add.setFocus()
+    app.processEvents()
+    entered = []
+    folders.accepted.connect(lambda: entered.append(True))
+    QTest.keyClick(folders, Qt.Key.Key_Return)
+    app.processEvents()
+    ok_default = [b.text() for b in folders.findChildren(w.QPushButton) if b.isDefault()]
+    folders.close()
+    results.append(check("Music folders: after Add folder… is clicked, OK stays the default and Enter is OK",
+                         entered == [True] and ok_default == ["OK"], (entered, ok_default)))
     # Help › Check for updates automatically: the same setting as Options' (the check itself faked: nothing online)
     asked = []
     real_check = window.updates.check
