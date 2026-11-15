@@ -289,6 +289,17 @@ def window_checks(media, appdata, engine, results):
     folders.close()
     results.append(check("Music folders: after Add folder… is clicked, OK stays the default and Enter is OK",
                          entered == [True] and ok_default == ["OK"], (entered, ok_default)))
+    # Song rules: the song's name on one line (not a big title), and the editable Mood box's text lined up with
+    # the other boxes (its typing part without the text boxes' padding)
+    rules = w.SongRulesDialog([str(Path("D:/x") / ("a long song name " * 6 + ".mp3"))], {}, None, ["Love"])
+    rules.show()
+    app.processEvents()
+    typing = rules.mood.lineEdit()
+    title = rules.findChild(w.studio.ElidedLabel)
+    rules.close()
+    results.append(check("Song rules: the name on one line (\"…\" when long), Mood's text lined up with the others",
+                         title is not None and title.objectName() == "section" and typing.property("in_combo") is True
+                         and "padding: 0" in typing.styleSheet(), (title and title.objectName(), typing.styleSheet())))
     # Help › Check for updates automatically: the same setting as Options' (the check itself faked: nothing online)
     asked = []
     real_check = window.updates.check

@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
-from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTreeView, QWidget
+from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTreeView, QWidget
 
 # the window's files (PyInstaller puts them under _MEIPASS)
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -481,6 +481,12 @@ class DarkTitleBars(QObject):
         if event.type() == QEvent.Type.Polish and isinstance(obj, (QTableView, QTreeView)) \
                 and type(obj.itemDelegate()) is QStyledItemDelegate:   # Qt's own, not one set by the window
             obj.setItemDelegate(TextColours(obj))
+        if event.type() == QEvent.Type.Polish and isinstance(obj, QLineEdit) and isinstance(obj.parent(), QComboBox)                 and not obj.property("in_combo"):
+            # an editable box's typing part: without the text boxes' own padding and border (it pushed the
+            # text 12 px right of the other boxes'); the app's "QComboBox QLineEdit" rule didn't reach it
+            obj.setProperty("in_combo", True)
+            obj.setStyleSheet("padding: 0; margin: 0; border: none; background: transparent;")
+            obj.setTextMargins(-2, 0, 0, 0)
         if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow() \
                 and obj.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog) and not obj.property("dark_title"):
             obj.setProperty("dark_title", True)
