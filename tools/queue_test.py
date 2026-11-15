@@ -264,6 +264,8 @@ def window_checks(media, appdata, engine, results):
     app.setStyleSheet(theme.stylesheet())
     w.StudioWindow.start_engine = lambda self: None  # never start a real engine (it would take port 9310)
     window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
+    results.append(check("the window's title has the version", window.windowTitle() == f"RadiQ Player {w.APP_VERSION}",
+                         window.windowTitle()))
 
     def wait(condition, seconds=8.0):
         end = time.time() + seconds
