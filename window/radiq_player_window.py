@@ -2653,6 +2653,7 @@ class StudioWindow(QMainWindow):
         self.resize(1180, 760)
         self.setMinimumSize(980, 640)
         self.build()
+        self.place_on_screen()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_status)
         self.timer.start(250)
@@ -2709,6 +2710,42 @@ class StudioWindow(QMainWindow):
                 elif line == "state":
                     socket.write(json.dumps({"visible": self.isVisible(), "tray": bool(self.tray and self.tray.isVisible())}).encode())
                     socket.flush()
+
+    def place_on_screen(self):
+        """Where the window opens: where it was left last time (its size, place and maximized, saved when it
+        closes), else in the middle of the screen (Windows' default put it at the top left)."""
+        saved = self.window_settings.get("window_geometry") or ""
+        try:
+            if saved and self.restoreGeometry(QByteArray.fromHex(saved.encode())):
+                return
+        except ValueError:
+            pass
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        self.resize(min(self.width(), area.width() - 40), min(self.height(), area.height() - 40))
+        self.centre_on(area)
+        self.centre_when_shown = area   # again once shown: only then is the title bar part of the frame
+
+    def centre_on(self, area):
+        frame = self.frameGeometry()
+        frame.moveCenter(area.center())
+        self.move(frame.topLeft())
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        area = getattr(self, "centre_when_shown", None)
+        if area is not None:
+            self.centre_when_shown = None
+            QTimer.singleShot(0, lambda: self.centre_on(area))
+
+    def remember_place(self):
+        """Saved in window.json for the next start (see place_on_screen)."""
+        geometry = bytes(self.saveGeometry().toHex()).decode()
+        if geometry != self.window_settings.get("window_geometry"):
+            self.window_settings["window_geometry"] = geometry
+            options.save_window_settings(window_settings_path(), self.window_settings)
 
     def bring_to_front(self):
         if self.isMinimized():
@@ -3954,6 +3991,7 @@ class StudioWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
+        self.remember_place()
         if with_engine:
             self.close_engine()
         for window in self.help_windows.values():
