@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
-from PyQt6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTreeView, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTreeView, QWidget
 
 # the window's files (PyInstaller puts them under _MEIPASS)
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -473,8 +473,9 @@ class TextColours(QStyledItemDelegate):
 
 
 class DarkTitleBars(QObject):
-    """Gives every window and dialog a title bar in the theme's colours (Windows 10 2004+ / 11), and every
-    table and tree the cells' own text colours (`TextColours`)."""
+    """Gives every window and dialog a title bar in the theme's colours (Windows 10 2004+ / 11), every
+    table and tree the cells' own text colours (`TextColours`), and keeps a dialog's OK (or Save) its
+    Enter button (`keep_ok_default`)."""
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Polish and isinstance(obj, (QTableView, QTreeView)) \
@@ -484,7 +485,20 @@ class DarkTitleBars(QObject):
                 and obj.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog) and not obj.property("dark_title"):
             obj.setProperty("dark_title", True)
             dark_title_bar(obj)
+            if isinstance(obj, QDialog):
+                keep_ok_default(obj)
         return False
+
+
+def keep_ok_default(dialog):
+    """A dialog with OK/Cancel (a QDialogButtonBox): its other buttons (Add folder…, Remove…) don't take Enter
+    once clicked (Qt's auto-default), so Enter is always OK, and OK keeps its colour."""
+    if dialog.findChild(QDialogButtonBox) is None:
+        return
+    for button in dialog.findChildren(QPushButton):
+        if not isinstance(button.parent(), QDialogButtonBox):
+            button.setAutoDefault(False)
+            button.setDefault(False)
 
 
 def dark_title_bar(widget):
