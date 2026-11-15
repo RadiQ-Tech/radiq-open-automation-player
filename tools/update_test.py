@@ -20,7 +20,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "window"))
 sys.path.insert(0, str(ROOT / "tools"))
 TEMP = Path(tempfile.mkdtemp(prefix="radiq_update_"))
-os.environ["APPDATA"] = str(TEMP)  # the window's settings (window.json) go here
+os.environ["APPDATA"] = str(TEMP)  # the window's settings (window.json) go here (Windows)
+os.environ["HOME"] = str(TEMP)  # ...and here on macOS and Linux (Path.home())
+if hasattr(sys.stdout, "reconfigure"):  # "⬆" on a console that isn't UTF-8 (GitHub's Windows runner)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 from e2e_test import check  # noqa: E402
@@ -136,7 +139,7 @@ def main():
             time.sleep(0.01)
     win.daily_update_check()
     pump(1.5)
-    saved = json.loads((TEMP / "RadiQ Player" / "window.json").read_text(encoding="utf-8"))
+    saved = json.loads((w.engine_data_dir() / "window.json").read_text(encoding="utf-8"))
     today = datetime.now().strftime("%Y-%m-%d")
     results.append(check("the daily check: shown at the bottom (9.1.0 is out), the day saved", not win.update_button.isHidden()
                          and "9.1.0" in win.update_button.text() and saved.get("last_update_check") == today,

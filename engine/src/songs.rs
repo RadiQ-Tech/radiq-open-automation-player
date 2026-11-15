@@ -159,7 +159,9 @@ mod tests {
         songs.set(&files, Some(Rotation::Heavy), Some(Some(Tempo::Slow)), Some(Some("Love".into())));
         songs.set(&files[1..], None, Some(None), None);
         let again = Songs::load(&dir);
-        assert_eq!(again.get("d:\\music\\a.mp3"), Song { rotation: Rotation::Heavy, tempo: Some(Tempo::Slow), mood: Some("Love".into()) });
+        // file names ignore case on Windows only
+        let a = if cfg!(windows) { "d:\\music\\a.mp3" } else { "D:\\Music\\A.mp3" };
+        assert_eq!(again.get(a), Song { rotation: Rotation::Heavy, tempo: Some(Tempo::Slow), mood: Some("Love".into()) });
         assert_eq!(again.get("D:\\Music\\B.mp3"), Song { rotation: Rotation::Heavy, tempo: None, mood: Some("Love".into()) });
         assert_eq!(again.moods(), vec!["Love".to_string()]);
         again.set(&files, Some(Rotation::Normal), Some(None), Some(None));

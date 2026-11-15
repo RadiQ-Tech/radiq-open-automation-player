@@ -78,7 +78,7 @@ args = sys.argv[1:]
 if args[:2] == ["run", "list"]:
     state = os.environ["FAKE_GH_STATE"]
     print(json.dumps([{"databaseId": 77, "status": "completed" if state == "success" else "in_progress",
-                       "conclusion": "success" if state == "success" else ""}]))
+                       "conclusion": "success" if state == "success" else "", "headSha": os.environ["FAKE_GH_SHA"]}]))
 elif args[:2] == ["run", "download"]:
     name, folder = args[args.index("--name") + 1], Path(args[args.index("--dir") + 1])
     system = name.rsplit("-", 1)[1]
@@ -215,7 +215,9 @@ def main():
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     meta_file.write_text(json.dumps({**meta, "commit": head}), encoding="utf-8")  # a commit GitHub could have built
-    gh_env = {"RADIQ_DEPLOY_FAKE_GH": str(fake_gh), "FAKE_GH_VERSION": ver, "FAKE_GH_STATE": "in_progress"}
+    full = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    gh_env = {"RADIQ_DEPLOY_FAKE_GH": str(fake_gh), "FAKE_GH_VERSION": ver, "FAKE_GH_STATE": "in_progress",
+              "FAKE_GH_SHA": full}
     PUTS.clear()
     code, out = run("--from-ci", "--upload", extra_env=gh_env)
     results.append(check("GitHub's build not finished: refused, nothing added or uploaded",

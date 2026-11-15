@@ -25,7 +25,9 @@ connection: 15 retries, 8 MB parts two at a time, and a zip already uploaded (sa
 
 Other options:
     --from-ci [RUN_ID]  add the Linux and macOS zips GitHub Actions built from the release's commit (gh; the
-                        successful run of the build workflow, or that run), to the folder and the metadata
+                        successful run of the build workflow, or that run), to the folder and the metadata;
+                        a build of a later commit is taken when only tests and notes changed since
+    --accept-changes    ...or when other files changed too (after checking they don't change the player)
     --skip-build        use dist/ as it is (tools/make_package.py made it) instead of building
     --rebuild           make the release folder again even if it exists (not after it is published)
     --allow-dirty       build even with changes not committed (the commit is then marked "+changes")
@@ -159,18 +161,38 @@ def from_ci(release, ver, args):
         return done.stdout.strip()
 
     full = run("git", "rev-parse", commit_)
+
+    def same_app(sha):
+        """The release's commit, or a later one that changes only tests and notes (a fix to a test that stopped
+        GitHub's build before it packaged). Anything else needs --accept-changes."""
+        if sha == full:
+            return True
+        if subprocess.run(["git", "merge-base", "--is-ancestor", full, sha], cwd=ROOT).returncode:
+            return False
+        changed = run("git", "diff", "--name-only", full, sha).splitlines()
+        app = [f for f in changed if not f.startswith(("tools/", "docs/", ".github/")) and not f.endswith(".md")]
+        if app and not args.accept_changes:
+            fail(f"GitHub's build is of {sha[:7]}, which changes {', '.join(app)} since the release ({commit_}): "
+                 "if those are only tests, --accept-changes; else make a new version")
+        print(f"Using GitHub's build of {sha[:7]}: since {commit_} only {', '.join(changed)} changed", flush=True)
+        return True
+
     run_id = args.from_ci
     if run_id == "auto":
-        runs = json.loads(run("gh", "run", "list", "--commit", full, "--workflow", "build.yml", "--json",
-                              "databaseId,status,conclusion"))
-        done = [r for r in runs if r["status"] == "completed" and r["conclusion"] == "success"]
+        runs = json.loads(run("gh", "run", "list", "--workflow", "build.yml", "--branch", "main", "--limit", "30",
+                              "--json", "databaseId,status,conclusion,headSha"))
+        mine = [r for r in runs if r["headSha"] == full]
+        done = [r for r in runs if r["status"] == "completed" and r["conclusion"] == "success"
+                and (r["headSha"] == full or not subprocess.run(["git", "merge-base", "--is-ancestor", full, r["headSha"]],
+                                                                 cwd=ROOT, capture_output=True).returncode)]
         if not done:
-            states = ", ".join(f"{r['status']} {r['conclusion'] or ''}".strip() for r in runs) or "none"
-            fail(f"no successful GitHub build of {commit_} yet ({states}): wait for it, or push the commit")
+            states = ", ".join(f"{r['status']} {r['conclusion'] or ''}".strip() for r in mine) or "none"
+            fail(f"no successful GitHub build of {commit_} (or after it) yet ({states}): wait for it, or push the commit")
+        same_app(done[0]["headSha"])  # the newest
         run_id = str(done[0]["databaseId"])
     else:
         head = json.loads(run("gh", "run", "view", run_id, "--json", "headSha,conclusion"))
-        if head["headSha"] != full or head["conclusion"] != "success":
+        if head["conclusion"] != "success" or not same_app(head["headSha"]):
             fail(f"run {run_id} is {head['conclusion']} for {head['headSha'][:7]}, not a successful build of {commit_}")
     import tempfile
     added = []
@@ -351,6 +373,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Make a RadiQ Player release and publish it to S3")
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--from-ci", nargs="?", const="auto", metavar="RUN_ID")
+    parser.add_argument("--accept-changes", action="store_true")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
