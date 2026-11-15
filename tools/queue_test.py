@@ -616,8 +616,10 @@ def window_checks(media, appdata, engine, results):
     added = "18:05:00" in [dialog.row_time(r) for r in range(dialog.grid.rowCount())] and not dialog.days_at("18:05:00")
     data = dialog.event_data()
     summary = dialog.summary.text()
-    results.append(check("...each cell drawn as a box of its own (no table grid lines); the summary's times as the grid's",
+    results.append(check("...each cell drawn as a box of its own (no table grid lines), a ticked time in the accent; the summary's times as the grid's",
                          not dialog.grid.showGrid() and isinstance(dialog.grid.itemDelegate(), w.TickCell)
+                         and isinstance(dialog.grid.verticalHeader(), w.TimesHeader)
+                         and dialog.grid.verticalHeaderItem(dialog.times().index("07:00:00")).foreground().color().name() == w.QColor(w.theme.CYAN).name()
                          and "7:00 AM" in summary and "7:00:00" not in summary and "9:00:30 AM" in summary, summary))
     dialog.close()
     results.append(check("...a box, a time and a day clicked; every 15 minutes (kept for next time); a time of one's own added",
