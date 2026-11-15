@@ -13,6 +13,7 @@ it goes on when the window closes.
 import html
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.request
@@ -641,6 +642,24 @@ class InputsDialog(QDialog):
         return {"inputs": [{k: v for k, v in item.items() if k not in ("state", "mic", "devices")} for item in self.inputs]}
 
 
+def voice_track_text(track):
+    """A recording as the voice-track lists show it: the engine names its file "2026-11-15 202641 Name" (no
+    colons in a file name), shown as "Name  ·  15 Nov 2026, 8:26 PM  ·  0:04" ("Voice track" without a name)."""
+    stem = track.get("name") or Path(track.get("file", "")).stem
+    seconds = track.get("seconds")
+    length = clock_text(seconds) if seconds else "?"
+    match = re.match(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2})(\d{2})(\d{2})\s*(.*)$", stem)
+    if not match:
+        return f"{stem}  ·  {length}"
+    year, month, day, hour, minute, _second, name = match.groups()
+    try:
+        when = datetime(int(year), int(month), int(day), int(hour), int(minute))
+    except ValueError:
+        return f"{stem}  ·  {length}"
+    at = f"{when.day} {when.strftime('%b %Y')}, {time_12(when.strftime('%H:%M'))}"
+    return f"{name.strip() or 'Voice track'}  ·  {at}  ·  {length}"
+
+
 class RecordsLinks:
     """Recording a link, hearing the songs around it on the headphones (both voice-track windows use it:
     they have record, timer_label, before, after and window, and say which songs are around it)."""
@@ -850,8 +869,8 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
                 return
             self.files.clear()
             for track in answer.get("files", []):
-                seconds = track.get("seconds")
-                item = QListWidgetItem(f"{track.get('name')}   ·  {clock_text(seconds) if seconds else '?'}")
+                item = QListWidgetItem(voice_track_text(track))
+                item.setToolTip(track["file"])
                 item.setData(Qt.ItemDataRole.UserRole, track["file"])
                 self.files.addItem(item)
             if self.files.count():
@@ -1338,8 +1357,7 @@ class PlanDialog(RecordsLinks, QDialog):
                 return
             self.recordings.clear()
             for track in answer.get("files", []):
-                seconds = track.get("seconds")
-                self.recordings.addItem(f"{track.get('name')}  ·  {clock_text(seconds) if seconds else '?'}", track["file"])
+                self.recordings.addItem(voice_track_text(track), track["file"])
             if select:
                 self.recordings.setCurrentIndex(max(0, self.recordings.findData(select)))
         self.api.call("GET", "/voicetracks", done=got)
