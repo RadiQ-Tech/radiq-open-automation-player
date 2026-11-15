@@ -162,13 +162,18 @@ def main():
         asked = time.time()
         code, answer = call("POST", "/voicetracks/record", {"name": "With songs", "before": a, "after": b, "lead": 3, "overlap_before": 1})
         results.append(check("recording with the songs waits for the song before (talk in 3 - 1 = 2 s)", code == 200 and answer.get("waiting") and answer.get("talk_in") == 2.0, answer))
-        started = None
+        started, heard = None, None
         while time.time() - asked < 4:
-            if call("GET", "/status")[1]["mic"]["recording"]:
-                started = time.time() - asked
+            status = call("GET", "/status")[1]
+            if status["mic"]["recording"]:
+                started, heard = time.time() - asked, (status.get("preview") or {}).get("before")
                 break
             time.sleep(0.02)
-        results.append(check("the recording starts 1 s before the song before ends", started is not None and 1.95 < started < 2.2, started and f"{started:.2f} s"))
+        # where the song is when the recording starts (what the presenter hears), not the wall clock since asking:
+        # a slow PC takes a moment to open the song (GitHub's macOS runner: 0.26 s); within one engine tick
+        results.append(check("the recording starts 1 s before the song before ends (2 s into the 3 s lead)",
+                             started is not None and started < 3.0 and heard is not None and 1.95 <= heard <= 2.35,
+                             started and f"{started:.2f} s after asking, the song at {heard} s"))
         time.sleep(1.0)
         code, answer = call("POST", "/voicetracks/next")
         time.sleep(0.6)

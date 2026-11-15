@@ -34,13 +34,20 @@ CHILD_ENV = "RADIQ_WINDOW_CHILD"
 HEARTBEAT_ENV = "RADIQ_WINDOW_HEARTBEAT"
 
 
+# Run from the source code (not the package), the window is a development copy: it keeps its own data folder,
+# so what is tried while developing never shows in the player installed on the same PC. The engine does the
+# same when it runs from cargo's target folder (engine/src/config.rs default_data_dir).
+DEVELOPMENT = not getattr(sys, "frozen", False)
+
+
 def data_dir():
-    # the engine's data folder (as radiq_player_window.engine_data_dir)
+    # the engine's data folder (radiq_player_window.engine_data_dir is this)
+    name = "RadiQ Player (development)" if DEVELOPMENT else "RadiQ Player"
     if sys.platform == "win32" and os.environ.get("APPDATA"):
-        return Path(os.environ["APPDATA"]) / "RadiQ Player"
+        return Path(os.environ["APPDATA"]) / name
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "RadiQ Player"
-    return Path.home() / ".local" / "share" / "radiq-player"
+        return Path.home() / "Library" / "Application Support" / name
+    return Path.home() / ".local" / "share" / ("radiq-player-dev" if DEVELOPMENT else "radiq-player")
 
 
 def lock_path():

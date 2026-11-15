@@ -104,6 +104,31 @@ def folder_size(folder):
     return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
 
 
+# A station's data (settings, schedule, queue, play log, jingles, library, logs, recordings...): kept in the data
+# folder, never in a package. A release is refused if any of it is inside.
+DATA_FILES = {"config.json", "events.json", "queue.json", "state.json", "carts.json", "music.json", "songs.json",
+              "plans.json", "cues.json", "library.json", "loudness.json", "window.json", "window_watchdog.json",
+              "playlog.jsonl", "engine.log", "window.log", "engine.lock", "watchdog.lock", "window.alive"}
+DATA_EXTENSIONS = (".jsonl", ".log", ".lock", ".alive", ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac",
+                   ".m3u", ".m3u8", ".pls", ".db", ".sqlite", ".csv", ".pem", ".ppk")
+
+
+def station_data_in(archive):
+    """The files in a package zip that look like a station's data, not the program."""
+    import zipfile
+    with zipfile.ZipFile(archive) as z:
+        names = [n for n in z.namelist() if not n.endswith("/")]
+    return [n for n in names if n.rsplit("/", 1)[-1].lower() in DATA_FILES
+            or n.lower().endswith(DATA_EXTENSIONS) or "/voicetracks/" in n.lower()]
+
+
+def must_be_clean(archive):
+    found = station_data_in(archive)
+    if found:
+        fail(f"{Path(archive).name} has data in it, not only the program: {', '.join(found[:8])}"
+             f"{' ...' if len(found) > 8 else ''}. A package must be clean: build it again")
+
+
 def zip_name(ver, system=PLATFORM):
     return f"RadiQ-Player-{ver}-{system}.zip"
 
@@ -206,6 +231,7 @@ def from_ci(release, ver, args):
             if not got.exists():
                 found = [x.name for x in (Path(tmp) / system).iterdir()]
                 fail(f"GitHub's {system} build has {found}, not {got.name}")
+            must_be_clean(got)
             target = release / got.name
             if target.exists() and hashes(target)["sha512"] != hashes(got)["sha512"]:
                 fail(f"{target.name} is in the release already, a different file")
@@ -244,6 +270,7 @@ def save(ver, args):
     readme = (package / "README.txt").read_text(encoding="utf-8").splitlines()[0].strip() if (package / "README.txt").exists() else ""
     if readme != f"{NAME} {ver}":
         fail(f"{package} is not {ver} (its README says {readme!r}): build it again")
+    must_be_clean(archive)
     if release.exists():
         shutil.rmtree(release)
     release.mkdir(parents=True)
@@ -308,6 +335,8 @@ def upload(release, ver, args):
     if meta.get("download_url") != info["download_url"]:
         fail(f"update_metadata.json points to {meta.get('download_url')}, not {info['download_url']}: --rebuild it")
 
+    for system in info["systems"].values():  # checked again just before anything goes out
+        must_be_clean(release / system["name"])
     there = published_version(info["metadata_url"])
     if there and there.get("version") == ver and there.get("checksum") != meta["checksum"] and not args.force:
         fail(f"{ver} is already published with another zip: give this release a new version number")

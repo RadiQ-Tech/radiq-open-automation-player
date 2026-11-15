@@ -55,12 +55,9 @@ ENGINE_NAME = "radiq-engine.exe" if sys.platform == "win32" else "radiq-engine"
 
 
 def engine_data_dir():
-    # the engine's default data folder (engine/src/config.rs default_data_dir)
-    if sys.platform == "win32" and os.environ.get("APPDATA"):
-        return Path(os.environ["APPDATA"]) / "RadiQ Player"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "RadiQ Player"
-    return Path.home() / ".local" / "share" / "radiq-player"
+    # the engine's default data folder (engine/src/config.rs default_data_dir); run from the source code,
+    # the development one (window_watchdog.DEVELOPMENT), never the installed player's
+    return window_watchdog.data_dir()
 
 
 def engine_config():
@@ -83,7 +80,8 @@ def engine_exe():
     return None
 
 
-LOGON_ENTRY = "RadiQ Player Window"   # the window's start-at-logon entry (the engine's is "RadiQ Player Engine")
+# the window's start-at-logon entry (the engine's is "RadiQ Player Engine"); run from the source code, its own
+LOGON_ENTRY = "RadiQ Player Window (development)" if window_watchdog.DEVELOPMENT else "RadiQ Player Window"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 

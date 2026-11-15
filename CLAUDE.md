@@ -58,7 +58,13 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   The window's update check reads that `update_metadata.json` (`updates.DEFAULT_ADDRESS`; the old GitHub
   address saved in window.json is moved to it).
 - The engine is a Windows GUI-subsystem exe (no console); it attaches to the terminal that starts it.
-- This PC's own engine data: `%APPDATA%\RadiQ Player` (config has output_delay_ms 31 for the Realtek).
+- Development copies keep their own data folder (the user asked 2026-11-15: no test data in what is deployed):
+  the engine run from cargo's target folder (`config::development_build`) and the window run from source
+  (`window_watchdog.DEVELOPMENT`) use `%APPDATA%\RadiQ Player (development)` (macOS the same name, Linux
+  `radiq-player-dev`) and logon entries named "... (development)"; the installed/packaged player uses
+  `RadiQ Player`. This PC's development data is in the development folder (config has output_delay_ms 31 for
+  the Realtek); `%APPDATA%\RadiQ Player` is the installed player's own. Tests that write the window's data
+  folder by name use the development name. `deploy.py` refuses a zip with station data in it (`must_be_clean`).
 
 ## Test
 
@@ -111,7 +117,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/deploy_test.py` - the release tool with a fake package and a fake S3 server on 9353 (nothing
   goes to AWS): the folder and PDFs, the metadata read by the window, upload order and public read, the
   links checked, no keys, a bucket without ACLs, a resumed upload, the macOS/Linux builds from a fake gh
-  (`RADIQ_DEPLOY_FAKE_GH`), a version never reused: 20 checks.
+  (`RADIQ_DEPLOY_FAKE_GH`), a version never reused, a package with data refused, the development
+  and installed data folders apart: 22 checks.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.

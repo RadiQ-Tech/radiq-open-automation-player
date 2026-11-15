@@ -29,7 +29,7 @@ def main():
     app = QCoreApplication([])  # noqa: F841 (the local socket needs one)
 
     appdata = Path(tempfile.mkdtemp(prefix="radiq_wwd_"))
-    data = appdata / "RadiQ Player"
+    data = appdata / "RadiQ Player (development)"  # the window run from the source code: its own folder
     data.mkdir()
     (data / "config.json").write_text(json.dumps({"listen": f"127.0.0.1:{PORT}", "resume_on_start": False}), encoding="utf-8")
     (data / "window.json").write_text(json.dumps({"show_splash": False, "check_updates": False, "restart_window": True}), encoding="utf-8")

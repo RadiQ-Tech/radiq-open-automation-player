@@ -189,7 +189,7 @@ def main():
         installed = subprocess.run([str(EXE), "service", "status"], capture_output=True, text=True).stdout.strip()
         entry = ""
         if sys.platform == "win32":
-            entry = subprocess.run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "RadiQ Player Engine"],
+            entry = subprocess.run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "RadiQ Player Engine (development)"],
                                    capture_output=True, text=True).stdout
         subprocess.run([str(EXE), "service", "uninstall"], capture_output=True)
         after = subprocess.run([str(EXE), "service", "status"], capture_output=True, text=True).stdout.strip()

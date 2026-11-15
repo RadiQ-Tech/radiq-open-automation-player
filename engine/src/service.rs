@@ -28,8 +28,17 @@ const START_GRACE: Duration = Duration::from_secs(15);
 /// An engine that ran this long was fine: the next restart waits only a second again.
 const RAN_WELL: Duration = Duration::from_secs(60);
 const MAX_WAIT: Duration = Duration::from_secs(30);
-/// Name of the start-at-logon entry.
-const ENTRY: &str = "RadiQ Player Engine";
+/// Name of the start-at-logon entry: a development build (crate::config::development_build) has its own,
+/// so it never replaces the installed player's.
+fn entry() -> &'static str {
+    if crate::config::development_build() { "RadiQ Player Engine (development)" } else { "RadiQ Player Engine" }
+}
+
+/// "" or "-dev": in the macOS and Linux service names.
+#[cfg(unix)]
+fn dev_tag() -> &'static str {
+    if crate::config::development_build() { "-dev" } else { "" }
+}
 
 fn log(data_dir: &Path, message: &str) {
     let line = format!("{} watchdog: {message}\n", Local::now().format("%Y-%m-%d %H:%M:%S%.3f"));
@@ -185,13 +194,13 @@ fn reg(args: &[&str]) -> Result<String, String> {
 #[cfg(windows)]
 fn install(exe: &Path) -> Result<(), String> {
     let value = format!("\"{}\" --supervise", exe.display());
-    reg(&["add", RUN_KEY, "/v", ENTRY, "/t", "REG_SZ", "/d", &value, "/f"]).map(|_| ())
+    reg(&["add", RUN_KEY, "/v", entry(), "/t", "REG_SZ", "/d", &value, "/f"]).map(|_| ())
 }
 
 #[cfg(windows)]
 fn uninstall() -> Result<(), String> {
     if installed()? {
-        reg(&["delete", RUN_KEY, "/v", ENTRY, "/f"]).map(|_| ())
+        reg(&["delete", RUN_KEY, "/v", entry(), "/f"]).map(|_| ())
     } else {
         Ok(())
     }
@@ -199,13 +208,13 @@ fn uninstall() -> Result<(), String> {
 
 #[cfg(windows)]
 fn installed() -> Result<bool, String> {
-    Ok(reg(&["query", RUN_KEY, "/v", ENTRY]).is_ok())
+    Ok(reg(&["query", RUN_KEY, "/v", entry()]).is_ok())
 }
 
 #[cfg(target_os = "macos")]
 fn agent() -> PathBuf {
     let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join("Library/LaunchAgents/com.radiq.player.engine.plist")
+    home.join(format!("Library/LaunchAgents/com.radiq.player.engine{}.plist", dev_tag()))
 }
 
 #[cfg(target_os = "macos")]
@@ -213,9 +222,10 @@ fn install(exe: &Path) -> Result<(), String> {
     // launchd starts it at login and starts it again if it ends
     let plist = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\"><dict>\n<key>Label</key><string>com.radiq.player.engine</string>\n\
+         <plist version=\"1.0\"><dict>\n<key>Label</key><string>com.radiq.player.engine{}</string>\n\
          <key>ProgramArguments</key><array><string>{}</string><string>--supervise</string></array>\n\
          <key>RunAtLoad</key><true/>\n<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n</dict></plist>\n",
+        dev_tag(),
         exe.display()
     );
     let path = agent();
@@ -243,7 +253,7 @@ fn installed() -> Result<bool, String> {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn unit() -> PathBuf {
     let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join(".config/systemd/user/radiq-player-engine.service")
+    home.join(format!(".config/systemd/user/radiq-player-engine{}.service", dev_tag()))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -256,7 +266,7 @@ fn install(exe: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
     let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
-    let _ = Command::new("systemctl").args(["--user", "enable", "radiq-player-engine.service"]).status();
+    let _ = Command::new("systemctl").args(["--user", "enable", &format!("radiq-player-engine{}.service", dev_tag())]).status();
     Ok(())
 }
 
@@ -264,7 +274,7 @@ fn install(exe: &Path) -> Result<(), String> {
 fn uninstall() -> Result<(), String> {
     let path = unit();
     if path.exists() {
-        let _ = Command::new("systemctl").args(["--user", "disable", "radiq-player-engine.service"]).status();
+        let _ = Command::new("systemctl").args(["--user", "disable", &format!("radiq-player-engine{}.service", dev_tag())]).status();
         std::fs::remove_file(&path).map_err(|e| e.to_string())?;
     }
     Ok(())
