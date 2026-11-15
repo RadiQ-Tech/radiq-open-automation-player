@@ -5052,7 +5052,6 @@ class StudioWindow(QMainWindow):
             return
         self.events = events
         table = self.events_table
-        table.setRowCount(len(events))
         today = datetime.now().strftime("%Y-%m-%d")
         # one row per time an event runs at; those at the same time make a block, in the list's order
         rows = []
@@ -5361,9 +5360,12 @@ class StudioWindow(QMainWindow):
         if not items:
             return None, []
         time = items[0].data(Qt.ItemDataRole.UserRole + 1)
-        ids = [e["id"] for e in getattr(self, "events", None) or []
-               if time in [full_time(e["time"])] + [full_time(m["time"]) for m in e.get("more_times") or []]]
-        return time, ids
+        return time, self.block_at(time)
+
+    def block_at(self, time):
+        """The ids of the events at this time ("19:30:00"), in the list's order."""
+        return [e["id"] for e in getattr(self, "events", None) or []
+                if time in [full_time(e["time"])] + [full_time(m["time"]) for m in e.get("more_times") or []]]
 
     def events_menu(self, pos):
         row = self.events_table.rowAt(pos.y())
@@ -5385,7 +5387,9 @@ class StudioWindow(QMainWindow):
         move.setEnabled(len(block) > 1)
         for text, to, can in (("First", "first", where > 0), ("Up", "up", where > 0),
                               ("Down", "down", where < len(block) - 1), ("Last", "last", where < len(block) - 1)):
-            move.addAction(text, lambda to=to: self.move_event(to)).setEnabled(can)
+            # the event and time right-clicked, not the selection when chosen: a redraw of the list meanwhile
+            # could change it
+            move.addAction(text, lambda to=to, i=event["id"], t=_time: self.move_event(to, i, t)).setEnabled(can)
         menu.addAction(theme.icon("play"), "Run now", self.run_event)
         menu.addSeparator()
         menu.addAction(theme.icon("trash"), "Delete", self.delete_event)
@@ -5401,11 +5405,14 @@ class StudioWindow(QMainWindow):
         body["enabled"] = on
         self.api.call("PUT", f"/events/{event_id}", body, self.after)
 
-    def move_event(self, to):
-        """Moves the selected event first, up, down or last among the events at the same time: they play in
-        that order. The whole list's order is sent (the others keep their places)."""
-        event_id = self.selected_event()
-        _time, block = self.selected_block()
+    def move_event(self, to, event_id=None, _time=None):
+        """Moves an event (the selected one if not given) first, up, down or last among the events at the same
+        time: they play in that order. The whole list's order is sent (the others keep their places)."""
+        if event_id is None:
+            event_id = self.selected_event()
+            _time, block = self.selected_block()
+        else:
+            block = self.block_at(_time)
         if event_id not in block or len(block) < 2:
             return
         new = [i for i in block if i != event_id]

@@ -557,6 +557,32 @@ def window_checks(media, appdata, engine, results):
         wait(lambda: False, 0.4)
     chosen = [window.events_table.item(i.row(), 0).data(w.Qt.ItemDataRole.UserRole) for i in window.events_table.selectionModel().selectedRows()]
     results.append(check("...after a move (even one the engine refused), the row chosen stays chosen through refreshes", chosen == [ids[2]], chosen))
+    # events at several times (more rows than events): a row low in the list stays chosen through refreshes (the
+    # list shrank to one row per event at each refresh, dropping it, so Move did nothing), and the menu's Move works
+    more = [{"time": "23:40:00", "days": [1, 2, 3, 4, 5, 6, 7]}, {"time": "23:50:00", "days": [1, 2, 3, 4, 5, 6, 7]}]
+    multi = [call("POST", "/events", {"name": f"Multi {n}", "time": "23:30:00", "more_times": more,
+                                      "files": [str(media / "x.wav")]})[1]["id"] for n in (1, 2, 3)]
+    window.refresh_lists()
+    def multi_row(event_id, at):
+        return next((r for r in range(window.events_table.rowCount())
+                     if window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole) == event_id
+                     and window.events_table.item(r, 0).data(w.Qt.ItemDataRole.UserRole + 1) == at), None)
+    wait(lambda: multi_row(multi[2], "23:50:00") is not None, 4.0)
+    low = multi_row(multi[0], "23:50:00")
+    window.events_table.selectRow(low)
+    for _ in range(3):
+        window.refresh_lists()
+        wait(lambda: False, 0.4)
+    chosen = [window.events_table.item(i.row(), 0).data(w.Qt.ItemDataRole.UserRole) for i in window.events_table.selectionModel().selectedRows()]
+    window.move_event("down", multi[0], "23:50:00")   # as the right-click menu calls it
+    wait(lambda: [e["id"] for e in call("GET", "/events")[1] if e["id"] in multi] == [multi[1], multi[0], multi[2]], 4.0)
+    order = [e["id"] for e in call("GET", "/events")[1] if e["id"] in multi]
+    results.append(check("...events at several times: a row low in the list stays chosen, and Move › Down moves it",
+                         low is not None and low >= len(window.events) and chosen == [multi[0]]
+                         and order == [multi[1], multi[0], multi[2]], (low, len(window.events), chosen, order)))
+    for i in multi:
+        call("DELETE", f"/events/{i}")
+    window.refresh_lists()
     window.enable_event(ids[1], False)
     wait(lambda: any(e["id"] == ids[1] and e.get("enabled") is False for e in call("GET", "/events")[1]), 4.0)
     window.refresh_lists()
