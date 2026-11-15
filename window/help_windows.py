@@ -25,7 +25,8 @@ CONTACTS = [
 # (id, title, HTML). Links between pages are "page:<id>". guide_sw.py has the same pages in Kiswahili.
 GUIDE = [
     ("start", "Getting started", """
-<p>RadiQ Player is two programs: the <b>engine</b>, which plays the station, and this <b>window</b>, which
+<p>RadiQ Player is an automation player for radio stations.</p>
+<p>It is two programs: the <b>engine</b>, which plays the station, and this <b>window</b>, which
 controls it. When you open the window it starts the engine; when you close it, the engine closes too, and the
 next time you open it nothing plays until you press Play. If the window crashes, the music plays on (and after
 a crash or a power cut the engine plays on where it was). (To keep the engine playing without the window, turn off <i>Close the
@@ -149,8 +150,9 @@ row for each time.</p>
 one's place ("1 of 3"). Right-click one › <i>Move</i> › First, Up, Down or Last to change the order.</p>
 <p><b>Right-click an event</b> for <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (it stays in the list,
 greyed with "(off)", and doesn't run), <i>Move</i>, <i>Run now</i> and <i>Delete</i>.</p>
-<p><b>Alert.</b> A few seconds before an event starts, the countdown at the top (<i>Next timed event</i>) turns
-red and flashes, and a line across the window says what starts and how. How many seconds (10 at first; 0
+<p><b>Reminder.</b> A few seconds before an event starts, the countdown at the top (<i>Next timed event</i>)
+turns blue and a quiet line across the window says what comes up, at what time and how ("Coming up: ...").
+Nothing is wrong: it is only a reminder. How many seconds (10 at first; 0
 turns it off): <i>Settings › Options › General › Timed events</i>. It makes no sound (that would go on air).</p>"""),
     ("mic", "Mic and voice tracks", """
 <p><i>Tools › Mic / line input…</i> picks the input (a mic or a desk's line out), its gain and how much the

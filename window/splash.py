@@ -184,7 +184,7 @@ class Splash(QWidget):
         names.setSpacing(1)
         names.addStretch()
         names.addWidget(BrandName(card, 26))
-        names.addWidget(text_label(card, "Radio automation for RadiQ stations", 9, theme.TEXT_DIM, QFont.Weight.Medium))
+        names.addWidget(text_label(card, "An automation player for radio stations", 9, theme.TEXT_DIM, QFont.Weight.Medium))
         names.addStretch()
         brand.addLayout(names)
         brand.addStretch()

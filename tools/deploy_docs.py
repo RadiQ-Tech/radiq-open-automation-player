@@ -183,7 +183,7 @@ def api_calls():
 def technical(path, info):
     story = [release_table(info), Spacer(1, 6)]
     story += [p("1. What RadiQ Player is", "h2"),
-              p("RadiQ Player is a radio automation player for RadiQ stations. It plays the station's music and "
+              p("RadiQ Player is an automation player for radio stations. It plays the station's music and "
                 "programs, puts ad breaks on air exactly on time and logs every play to the millisecond, which is "
                 "RadiQ's proof of play. RadiQ Desktop drives it like the other players it supports (RadioBOSS, mAirList, "
                 "ZaraRadio, Jazler, PlayIt Live): it adds each ad break as a timed event whose file is a .m3u playlist, "

@@ -1,6 +1,6 @@
 # RadiQ Player - notes for Claude
 
-A radio automation player for RadiQ stations (see README.md, docs/API.md, docs/ROADMAP.md). Started
+An automation player for radio stations (see README.md, docs/API.md, docs/ROADMAP.md). Started
 2026-11-11 from a RadiQ Desktop session. Its first job is to be a seventh player RadiQ Desktop can drive,
 like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 

@@ -2766,6 +2766,7 @@ class StudioWindow(QMainWindow):
         self.event_alert = QLabel("")
         self.event_alert.setObjectName("event_alert")
         self.event_alert.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.event_alert.setTextFormat(Qt.TextFormat.RichText)
         self.event_alert.hide()
         outer.addWidget(self.event_alert)
 
@@ -3385,7 +3386,7 @@ class StudioWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle("About RadiQ Player")
         box.setIconPixmap(theme.logo_tile(64, self.devicePixelRatioF() or 1.0))
-        box.setText("<b style='font-size:13pt'>RadiQ Player</b><br>Radio automation for RadiQ stations")
+        box.setText("<b style='font-size:13pt'>RadiQ Player</b><br>An automation player for radio stations")
         box.setInformativeText(
             f"Window {APP_VERSION}<br>Engine {status.get('version') or 'not connected'}<br>"
             f"Output: {status.get('output') or '-'}<br>API: {self.api.base}<br><br>"
@@ -5062,15 +5063,20 @@ class StudioWindow(QMainWindow):
                 self.moved_event = None
 
     def show_event_alert(self, event, state):
-        """A few seconds before a timed event (Options: `event_alert_seconds`, 0 = off): the countdown at the
-        top flashes red (twice a second) and a line across the window says what starts and how."""
+        """A few seconds before a timed event (Options: `event_alert_seconds`, 0 = off): a calm reminder, not a
+        warning (nothing is wrong): the countdown at the top turns the accent colour and a quiet line across the
+        window says what comes up, when and how. No red, no flashing."""
         alert = int(self.window_settings.get("event_alert_seconds", 10) or 0)
         seconds = event.get("in_seconds") if event else None
         due = bool(alert) and seconds is not None and 0 <= seconds <= alert   # stopped too: a hard event starts by itself
         if due:
-            flash = "on" if int(time.monotonic() * 2) % 2 == 0 else "off"
-            how = "exactly on time" if event.get("hard", True) else "after the song"
-            self.event_alert.setText(f"⚠  {event['name']}  starts in {clock_text(seconds)}  ·  {how}")
+            flash = "soon"
+            how = "on the dot" if event.get("hard", True) else "after this song"
+            at = (event.get("at") or "")[11:19]
+            when = f"at {time_12(at)}  ·  " if at else ""
+            self.event_alert.setText(
+                f"Coming up:  <b>{html.escape(event['name'])}</b>  ·  {when}{how}  ·  in "
+                f"<b style='color:{theme.CYAN}'>{clock_text(seconds)}</b>")
         else:
             flash = ""
         self.event_alert.setVisible(due)
@@ -5078,8 +5084,8 @@ class StudioWindow(QMainWindow):
         if due and self.tray is not None and self.tray.isVisible() and not self.isVisible() \
                 and self.alerted != (event.get("id"), event.get("at")):
             self.alerted = (event.get("id"), event.get("at"))
-            self.tray.showMessage("RadiQ Player", f"{event['name']} starts in {clock_text(seconds)}",
-                                  QSystemTrayIcon.MessageIcon.Warning, 8000)
+            self.tray.showMessage("RadiQ Player", f"Coming up: {event['name']} in {clock_text(seconds)}",
+                                  QSystemTrayIcon.MessageIcon.Information, 8000)
         for label in (self.next_event, self.event_alert):
             if label.property("alert") != flash:
                 label.setProperty("alert", flash)
