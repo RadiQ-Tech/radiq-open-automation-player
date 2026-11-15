@@ -482,7 +482,9 @@ air, or with headphones, before a station uses it.
   last), downloads both back to check the version and the SHA-512, and marks the guide published.
 - `update_metadata.json` is RadiQ's format (version, release_date, release_notes, download_url, checksum)
   with `downloads` per system; the window's update check reads it.
-- `tools/deploy_test.py` (14 checks, a fake S3 server).
+- macOS and Linux: `--from-ci` adds the zips GitHub Actions built from the release's commit; the metadata
+  has each system's link and SHA-512 (`downloads`, `checksums`), and the deployment guide how to install them.
+- `tools/deploy_test.py` (20 checks, a fake S3 server and a fake gh).
 
 ## Next
 

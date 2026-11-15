@@ -24,6 +24,8 @@ keys of its own (AWS_PROFILE / --profile, %USERPROFILE%\\.aws\\credentials, AWS_
 connection: 15 retries, 8 MB parts two at a time, and a zip already uploaded (same SHA-256) isn't sent again.
 
 Other options:
+    --from-ci [RUN_ID]  add the Linux and macOS zips GitHub Actions built from the release's commit (gh; the
+                        successful run of the build workflow, or that run), to the folder and the metadata
     --skip-build        use dist/ as it is (tools/make_package.py made it) instead of building
     --rebuild           make the release folder again even if it exists (not after it is published)
     --allow-dirty       build even with changes not committed (the commit is then marked "+changes")
@@ -54,7 +56,9 @@ NAME = "RadiQ Player"
 BUCKET = "radiqdownloads"
 PREFIX = "radiqplayer"
 PLATFORM = "windows" if sys.platform == "win32" else "macos" if sys.platform == "darwin" else "linux"
-RUNS_ON = {"windows": "Windows 10 or 11, 64-bit", "macos": "macOS 12 or later", "linux": "Linux, 64-bit"}[PLATFORM]
+SYSTEMS = ("windows", "linux", "macos")
+RUNS = {"windows": "Windows 10 or 11, 64-bit", "linux": "Linux, 64-bit (Ubuntu 22.04 or later)",
+        "macos": "macOS 11 or later, Apple silicon (M1 or newer)"}
 
 
 def fail(message):
@@ -98,8 +102,12 @@ def folder_size(folder):
     return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
 
 
+def zip_name(ver, system=PLATFORM):
+    return f"RadiQ-Player-{ver}-{system}.zip"
+
+
 def names(ver):
-    return {"folder": f"RadiQ_Player_{ver}", "zip": f"RadiQ-Player-{ver}-{PLATFORM}.zip",
+    return {"folder": f"RadiQ_Player_{ver}", "zip": zip_name(ver),
             "technical": f"RadiQ_Player_{ver}_Technical_Description.pdf",
             "guide": f"RadiQ_Player_{ver}_User_Guide.pdf", "deployment": f"RadiQ_Player_{ver}_Deployment_Guide.pdf"}
 
@@ -113,8 +121,13 @@ def release_info(ver, release, args, head=None):
         published = json.loads((release / "published.json").read_text(encoding="utf-8")).get("date")
     if head is None:  # a saved release: its commit is in its metadata
         head = json.loads((release / "update_metadata.json").read_text(encoding="utf-8")).get("commit", "unknown")
+    systems = {}
+    for system in SYSTEMS:  # this PC's zip, and those GitHub built for the other systems (--from-ci)
+        path = release / zip_name(ver, system)
+        if path.exists():
+            systems[system] = {"name": path.name, "url": f"{base}/{path.name}", "runs_on": RUNS[system], **hashes(path)}
     return {"version": ver, "date": day, "notes": notes, "commit": head, "prepared": date.today().isoformat(),
-            "runs_on": RUNS_ON, "bucket": args.bucket, "prefix": args.prefix, "folder_name": n["folder"],
+            "runs_on": "; ".join(v["runs_on"] for v in systems.values()), "systems": systems, "bucket": args.bucket, "prefix": args.prefix, "folder_name": n["folder"],
             "zip_name": n["zip"], "download_url": f"{base}/{n['zip']}", "metadata_url": f"{base}/update_metadata.json",
             "files": {"zip": hashes(release / n["zip"])}, "folder_size": folder_size(release / NAME),
             "published": published}
@@ -122,9 +135,67 @@ def release_info(ver, release, args, head=None):
 
 def metadata(info):
     zip_ = info["files"]["zip"]
+    systems = info["systems"]
     return {"version": info["version"], "release_date": info["date"], "release_notes": info["notes"],
-            "download_url": info["download_url"], "downloads": {PLATFORM: info["download_url"]},
-            "checksum": zip_["sha512"], "sha256": zip_["sha256"], "size": zip_["size"], "commit": info["commit"]}
+            "download_url": info["download_url"], "downloads": {k: v["url"] for k, v in systems.items()},
+            "checksum": zip_["sha512"], "checksums": {k: v["sha512"] for k, v in systems.items()},
+            "sha256": zip_["sha256"], "size": zip_["size"], "commit": info["commit"]}
+
+
+def from_ci(release, ver, args):
+    """Adds the Linux and macOS zips GitHub Actions built from the release's own commit (the build workflow's
+    artifacts RadiQ-Player-linux and RadiQ-Player-macos) to the release folder and its update_metadata.json."""
+    meta_file = release / "update_metadata.json"
+    commit_ = json.loads(meta_file.read_text(encoding="utf-8")).get("commit", "")
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit_):
+        fail(f"the release was built from {commit_!r}, not a commit GitHub has built")
+
+    def run(*cmd):
+        if cmd[0] == "gh" and os.environ.get("RADIQ_DEPLOY_FAKE_GH"):  # tools/deploy_test.py: a fake GitHub
+            cmd = (sys.executable, os.environ["RADIQ_DEPLOY_FAKE_GH"], *cmd[1:])
+        done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if done.returncode:
+            fail(f"{' '.join(cmd[:3])}: {(done.stderr or done.stdout).strip()[:400]}")
+        return done.stdout.strip()
+
+    full = run("git", "rev-parse", commit_)
+    run_id = args.from_ci
+    if run_id == "auto":
+        runs = json.loads(run("gh", "run", "list", "--commit", full, "--workflow", "build.yml", "--json",
+                              "databaseId,status,conclusion"))
+        done = [r for r in runs if r["status"] == "completed" and r["conclusion"] == "success"]
+        if not done:
+            states = ", ".join(f"{r['status']} {r['conclusion'] or ''}".strip() for r in runs) or "none"
+            fail(f"no successful GitHub build of {commit_} yet ({states}): wait for it, or push the commit")
+        run_id = str(done[0]["databaseId"])
+    else:
+        head = json.loads(run("gh", "run", "view", run_id, "--json", "headSha,conclusion"))
+        if head["headSha"] != full or head["conclusion"] != "success":
+            fail(f"run {run_id} is {head['conclusion']} for {head['headSha'][:7]}, not a successful build of {commit_}")
+    import tempfile
+    added = []
+    with tempfile.TemporaryDirectory(prefix="radiq-ci-") as tmp:
+        for system in SYSTEMS:
+            if system == PLATFORM:
+                continue
+            print(f"Downloading the {system} build from GitHub (run {run_id})...", flush=True)
+            run("gh", "run", "download", run_id, "--name", f"RadiQ-Player-{system}", "--dir", str(Path(tmp) / system))
+            got = Path(tmp) / system / zip_name(ver, system)
+            if not got.exists():
+                found = [x.name for x in (Path(tmp) / system).iterdir()]
+                fail(f"GitHub's {system} build has {found}, not {got.name}")
+            target = release / got.name
+            if target.exists() and hashes(target)["sha512"] != hashes(got)["sha512"]:
+                fail(f"{target.name} is in the release already, a different file")
+            shutil.copy2(got, target)
+            added.append(got.name)
+    info = release_info(ver, release, args)
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    if meta.get("checksum") != info["files"]["zip"]["sha512"]:
+        fail("update_metadata.json doesn't match this release's zip")
+    meta_file.write_text(json.dumps(metadata(info), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_docs(release, info)
+    print(f"Added {', '.join(added)} to {release}")
 
 
 def write_docs(release, info, only_deployment=False):
@@ -244,8 +315,9 @@ def upload(release, ver, args):
             s3.upload_file(str(path), args.bucket, key, ExtraArgs=extra, Config=transfer)
 
     try:
-        put(release / info["zip_name"], f"{args.prefix}/{info['zip_name']}", "application/zip", "public, max-age=86400",
-            sha256=info["files"]["zip"]["sha256"])
+        for system in info["systems"].values():  # every system's zip before the metadata that points to them
+            put(release / system["name"], f"{args.prefix}/{system['name']}", "application/zip", "public, max-age=86400",
+                sha256=system["sha256"])
         put(meta_file, f"{args.prefix}/update_metadata.json", "application/json", "no-cache, max-age=0")
     except NoCredentialsError:
         fail(f"no AWS keys: none set up for boto3 and no {args.keys}")
@@ -256,24 +328,29 @@ def upload(release, ver, args):
     got = published_version(info["metadata_url"])
     if not got or got.get("version") != ver or got.get("checksum") != meta["checksum"]:
         fail(f"{info['metadata_url']} doesn't give {ver} with this zip's checksum (got {got and got.get('version')})")
-    sha512 = hashlib.sha512()
-    with fetch(info["download_url"], timeout=300) as answer:
-        for block in iter(lambda: answer.read(1 << 20), b""):
-            sha512.update(block)
-    if sha512.hexdigest() != meta["checksum"]:
-        fail(f"{info['download_url']} downloads a file whose SHA-512 isn't the zip's")
+    for system in info["systems"].values():
+        sha512 = hashlib.sha512()
+        with fetch(system["url"], timeout=600) as answer:
+            for block in iter(lambda: answer.read(1 << 20), b""):
+                sha512.update(block)
+        if sha512.hexdigest() != system["sha512"]:
+            fail(f"{system['url']} downloads a file whose SHA-512 isn't the zip's")
+    if got.get("downloads") != meta.get("downloads"):
+        fail(f"{info['metadata_url']} doesn't list every system's download")
 
     today = date.today().isoformat()
     (release / "published.json").write_text(json.dumps(
         {"date": today, "download_url": info["download_url"], "metadata_url": info["metadata_url"],
          "bucket": args.bucket, "prefix": args.prefix}, indent=2) + "\n", encoding="utf-8")
     write_docs(release, release_info(ver, release, args), only_deployment=True)
-    print(f"\nPublished {ver} and checked:\n  {info['download_url']}\n  {info['metadata_url']}")
+    links = "\n  ".join([v["url"] for v in info["systems"].values()] + [info["metadata_url"]])
+    print(f"\nPublished {ver} and checked:\n  {links}")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Make a RadiQ Player release and publish it to S3")
     parser.add_argument("--upload", action="store_true")
+    parser.add_argument("--from-ci", nargs="?", const="auto", metavar="RUN_ID")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
@@ -298,6 +375,8 @@ def main(argv=None):
         release = save(ver, args)
     else:
         print(f"{release} is saved already (--rebuild to make it again)")
+    if args.from_ci:
+        from_ci(release, ver, args)
     if args.upload:
         upload(release, ver, args)
 

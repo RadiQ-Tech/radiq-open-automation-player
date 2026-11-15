@@ -71,6 +71,24 @@ class FakeS3(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
 
+FAKE_GH = r'''
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ["run", "list"]:
+    state = os.environ["FAKE_GH_STATE"]
+    print(json.dumps([{"databaseId": 77, "status": "completed" if state == "success" else "in_progress",
+                       "conclusion": "success" if state == "success" else ""}]))
+elif args[:2] == ["run", "download"]:
+    name, folder = args[args.index("--name") + 1], Path(args[args.index("--dir") + 1])
+    system = name.rsplit("-", 1)[1]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"RadiQ-Player-{os.environ['FAKE_GH_VERSION']}-{system}.zip").write_bytes(system.encode() * 5000)
+else:
+    sys.exit("fake gh: " + " ".join(args))
+'''
+
+
 def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  ({detail})"), flush=True)
     return bool(ok)
@@ -189,6 +207,40 @@ def main():
     results.append(check("an interrupted upload again: the zip already there (same SHA-256) isn't sent again",
                          code == 0 and "uploaded already" in out and [p["key"].rsplit("/", 1)[-1] for p in PUTS] == ["update_metadata.json"],
                          f"{PUTS} {out[-300:]}"))
+
+    # the macOS and Linux builds from GitHub Actions (a fake gh), added to the published release
+    fake_gh = TMP / "fake_gh.py"
+    fake_gh.write_text(FAKE_GH, encoding="utf-8")
+    meta_file = release / "update_metadata.json"
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    meta_file.write_text(json.dumps({**meta, "commit": head}), encoding="utf-8")  # a commit GitHub could have built
+    gh_env = {"RADIQ_DEPLOY_FAKE_GH": str(fake_gh), "FAKE_GH_VERSION": ver, "FAKE_GH_STATE": "in_progress"}
+    PUTS.clear()
+    code, out = run("--from-ci", "--upload", extra_env=gh_env)
+    results.append(check("GitHub's build not finished: refused, nothing added or uploaded",
+                         code != 0 and "no successful GitHub build" in out and not PUTS
+                         and not (release / deploy.zip_name(ver, "linux")).exists(), out[-300:]))
+    code, out = run("--from-ci", "--upload", extra_env={**gh_env, "FAKE_GH_STATE": "success"})
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    others = [deploy.zip_name(ver, s) for s in deploy.SYSTEMS if s != deploy.PLATFORM]
+    results.append(check("--from-ci: the Linux and macOS zips added, the metadata lists all three with their SHA-512",
+                         code == 0 and all((release / z).exists() for z in others)
+                         and sorted(meta.get("downloads", {})) == sorted(deploy.SYSTEMS)
+                         and meta["checksums"]["linux"] == deploy.hashes(release / deploy.zip_name(ver, "linux"))["sha512"]
+                         and meta["checksum"] == zip_hash.get("sha512"), f"{meta.get('downloads')} {out[-400:]}"))
+    order = [p["key"].rsplit("/", 1)[-1] for p in PUTS]
+    results.append(check("uploaded: the two new zips (this system's already there), the metadata last, every link checked",
+                         sorted(order[:-1]) == sorted(others) and order[-1] == "update_metadata.json"
+                         and all(z in out for z in others) and "Published" in out, f"{order} {out[-300:]}"))
+    dep = pdf_text(release / n["deployment"]).replace("\n", " ")
+    linux_url = f"{BASE}/{deploy.zip_name(ver, 'linux')}"
+    results.append(check("the deployment guide: each system's link and how to install on macOS and Linux",
+                         all(f"{BASE}/{z}" in dep.replace(" ", "") for z in others) and "macOS and Linux" in dep
+                         and "Published and checked" in dep, dep[:300]))
+    info = updates.read_answer(json.loads(STORE[f"/{BUCKET}/{PREFIX}/update_metadata.json"][0]))
+    results.append(check("the window's update check gets this system's zip from it",
+                         info["download"] == meta["downloads"][deploy.PLATFORM], info))
 
     code, out = run("--rebuild")
     results.append(check("a published version isn't made again (a number is never reused)",
