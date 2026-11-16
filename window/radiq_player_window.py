@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorD
                              QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QSizePolicy, QHeaderView, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
                              QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QStyle, QStyledItemDelegate, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QTimeEdit,
-                             QSystemTrayIcon, QVBoxLayout, QWidget)
+                             QSystemTrayIcon, QVBoxLayout, QWidget, QWidgetAction)
 
 import theme  # noqa: E402
 import help_windows  # noqa: E402
@@ -487,6 +487,181 @@ class MoodPicker(QPushButton):
         self.moods = list(moods)[:self.LIMIT]
         self.show_moods()
         self.changed.emit()
+
+
+class TicksPicker(QPushButton):
+    """A dropdown of ticks (the hours or days an hour clock runs): `items` are (value, label); `quick` are
+    (label, values) shortcuts (All day, Weekdays…). It shows `summary(values)`, or `empty` when none is ticked."""
+
+    changed = pyqtSignal()
+
+    def __init__(self, items, empty, summary, quick=(), parent=None, columns=0):
+        super().__init__(parent)
+        self.setObjectName("picker")
+        self.columns = columns   # >0: the items as a grid of toggle buttons (24 hours in 4 rows of 6)
+        self.buttons = {}
+        self.items = list(items)
+        self.empty = empty
+        self.summary = summary
+        self.quick = list(quick)
+        self.values = []
+        self.menu = StayOpenMenu(self)
+        self.menu.aboutToShow.connect(self.fill)
+        self.setMenu(self.menu)
+        self.show_values()
+
+    def show_values(self):
+        self.setText(f"  {self.summary(self.values) if self.values else self.empty}")
+
+    def set_values(self, values, emit=True):
+        order = [value for value, _ in self.items]
+        self.values = [v for v in order if v in set(values)]
+        self.show_values()
+        for action in self.menu.actions():
+            if action.isCheckable():
+                action.blockSignals(True)
+                action.setChecked(action.data() in self.values)
+                action.blockSignals(False)
+        for value, button in self.buttons.items():
+            button.blockSignals(True)
+            button.setChecked(value in self.values)
+            button.blockSignals(False)
+        if emit:
+            self.changed.emit()
+
+    def fill(self):
+        self.menu.clear()
+        self.buttons = {}
+        for label, values in self.quick:
+            self.menu.addAction(label, lambda values=values: self.set_values(values))
+        if self.quick:
+            self.menu.addSeparator()
+        if self.columns:
+            grid_widget = QWidget()
+            grid = QGridLayout(grid_widget)
+            grid.setContentsMargins(8, 4, 8, 8)
+            grid.setSpacing(4)
+            for i, (value, label) in enumerate(self.items):
+                button = QPushButton(label)
+                button.setObjectName("tick")
+                button.setCheckable(True)
+                button.setChecked(value in self.values)
+                button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                button.toggled.connect(lambda on, value=value: self.set_values(
+                    [v for v in self.values if v != value] + ([value] if on else [])))
+                grid.addWidget(button, i // self.columns, i % self.columns)
+                self.buttons[value] = button
+            holder = QWidgetAction(self.menu)
+            holder.setDefaultWidget(grid_widget)
+            self.menu.addAction(holder)
+            return
+        for value, label in self.items:
+            action = self.menu.addAction(label)
+            action.setData(value)
+            action.setCheckable(True)
+            action.setChecked(value in self.values)
+            action.toggled.connect(lambda on, value=value: self.set_values(
+                [v for v in self.values if v != value] + ([value] if on else [])))
+
+
+def hours_text(hours):
+    """Hours (0-23) as ranges: [6, 7, 8, 9, 16] -> "6 AM – 10 AM, 4 PM – 5 PM"; all of them -> "All day"."""
+    hours = sorted(set(hours))
+    if len(hours) == 24:
+        return "All day"
+    runs, start = [], None
+    for i, hour in enumerate(hours):
+        if start is None:
+            start = hour
+        if i + 1 == len(hours) or hours[i + 1] != hour + 1:
+            runs.append(f"{time_12(f'{start:02d}:00').replace(':00', '')} – {time_12(f'{(hour + 1) % 24:02d}:00').replace(':00', '')}")
+            start = None
+    return ", ".join(runs)
+
+
+def clock_days_text(days):
+    """Days (1 = Monday): "Every day", "Weekdays", "Weekend", or their names."""
+    days = sorted(set(days))
+    return {7: "Every day"}.get(len(days)) or ("Weekdays" if days == [1, 2, 3, 4, 5] else "Weekend" if days == [6, 7]
+                                              else ", ".join(DAYS[d - 1] for d in days))
+
+
+# common hour clocks: a name picked fills its usual hours (and days)
+CLOCK_NAMES = {"Morning": (range(6, 10), range(1, 8)), "Midday": (range(10, 14), range(1, 8)),
+               "Afternoon": (range(14, 16), range(1, 8)), "Drive time": (range(16, 19), range(1, 6)),
+               "Evening": (range(19, 22), range(1, 8)), "Night": (range(22, 24), range(1, 8)),
+               "Overnight": (range(0, 6), range(1, 8)), "Weekend": (range(0, 24), range(6, 8))}
+
+
+class ClockDialog(QDialog):
+    """An hour clock's name and when it runs (New… and Rename…): a name picked from the common ones (which
+    fills its hours) or typed; the hours and days ticked go into the week grid."""
+
+    def __init__(self, parent=None, name="", hours=(), days=(), taken=()):
+        super().__init__(parent)
+        self.setWindowTitle("Hour clock" if name else "New hour clock")
+        self.setMinimumWidth(460)
+        self.taken = {t.lower() for t in taken}
+        self.touched = False   # hours or days chosen by hand (a name picked after doesn't change them)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
+        self.name = QComboBox()
+        self.name.setEditable(True)
+        self.name.addItems(list(CLOCK_NAMES))
+        self.name.setCurrentText(name)
+        self.name.lineEdit().setPlaceholderText("Pick one or type a name (e.g. Morning, Weekend)")
+        self.name.lineEdit().setMaxLength(40)
+        self.name.setMaxVisibleItems(len(CLOCK_NAMES))
+        self.name.textActivated.connect(self.name_picked)
+        form.addRow("Name", self.name)
+        self.hours = TicksPicker([(h, time_12(f"{h:02d}:00").replace(":00", "")) for h in range(24)], "No hours (set them in the week)",
+                                 hours_text, [("All day", list(range(24))), ("Clear", [])], columns=6)
+        self.hours.setToolTip("The hours it runs: click them in the grid (it stays open), 12 AM is midnight")
+        self.days = TicksPicker([(d, day) for d, day in enumerate(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                                                                  "Saturday", "Sunday"], 1)], "No days", clock_days_text,
+                                [("Every day", list(range(1, 8))), ("Weekdays", [1, 2, 3, 4, 5]), ("Weekend", [6, 7])])
+        self.days.setToolTip("The days it runs at those hours")
+        self.hours.set_values(hours, emit=False)
+        self.days.set_values(days or range(1, 8), emit=False)
+        for picker in (self.hours, self.days):
+            picker.changed.connect(lambda: setattr(self, "touched", True))
+        form.addRow("Hours", self.hours)
+        form.addRow("Days", self.days)
+        layout.addLayout(form)
+        note = QLabel("It runs at these hours on these days: the week grid is filled in (you can change it there too). "
+                      "Hours another clock had there become this one's.")
+        note.setObjectName("hint")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        if not name:
+            self.name.setCurrentIndex(-1)
+            self.name.setEditText("")
+
+    def name_picked(self, text):
+        """A common name fills its usual hours and days, unless they were chosen by hand."""
+        if text in CLOCK_NAMES and not self.touched:
+            hours, days = CLOCK_NAMES[text]
+            self.hours.set_values(list(hours), emit=False)
+            self.days.set_values(list(days), emit=False)
+
+    def clock_name(self):
+        return self.name.currentText().strip()
+
+    def accept(self):
+        name = self.clock_name()
+        if not name:
+            QMessageBox.information(self, self.windowTitle(), "Give the clock a name (e.g. Morning, Weekend).")
+            return
+        if name.lower() in self.taken:
+            QMessageBox.information(self, self.windowTitle(), f"There is already a clock named {name}.")
+            return
+        super().accept()
 
 
 ROTATIONS = [("rested", "Rested (never picked)"), ("light", "Light (about half as often)"), ("normal", "Normal"),
@@ -4139,7 +4314,7 @@ class StudioWindow(QMainWindow):
         inner.addWidget(self.clock_list)
         row = QHBoxLayout()
         self.clock_buttons = []   # Rename…, Delete: only with a clock
-        for text, slot in (("New…", self.new_clock), ("Rename…", self.rename_clock), ("Delete", self.delete_clock)):
+        for text, slot in (("New…", self.new_clock), ("Edit…", self.rename_clock), ("Delete", self.delete_clock)):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
@@ -5452,22 +5627,42 @@ class StudioWindow(QMainWindow):
                 clock["slots"] = [s for s in clock["slots"] if s != name]
             self.redraw_music()
 
+    def clock_names(self, but=None):
+        return [c["name"] for c in self.music.get("clocks", []) if c is not but]
+
+    def place_clock(self, name, hours, days, old_cells=()):
+        """Puts a clock on the week at these hours and days (taking them from any other); `old_cells` it had
+        before and isn't at now go back to the other hours' clock."""
+        for cell in old_cells:
+            self.cells[cell] = None
+        for day in days:
+            for hour in hours:
+                self.cells[(day, hour)] = name
+
     def new_clock(self):
-        name, ok = QInputDialog.getText(self, "New hour clock", "Name (e.g. Morning, Weekend):")
-        if ok and name.strip():
-            self.music.setdefault("clocks", []).append({"name": name.strip(), "slots": []})
+        dialog = ClockDialog(self.music_window, taken=self.clock_names())
+        if dialog.exec():
+            name = dialog.clock_name()
+            self.music.setdefault("clocks", []).append({"name": name, "slots": []})
+            self.place_clock(name, dialog.hours.values, dialog.days.values)
             self.redraw_music(len(self.music["clocks"]) - 1)
 
     def rename_clock(self):
+        """Its name and (when changed there) its hours and days."""
         clock = self.current_clock()
         if not clock:
             return
-        name, ok = QInputDialog.getText(self, "Rename clock", "Name:", text=clock["name"])
-        if ok and name.strip():
-            old, clock["name"] = clock["name"], name.strip()
+        mine = [cell for cell, name in self.cells.items() if name == clock["name"]]
+        hours = sorted({hour for _day, hour in mine})
+        days = sorted({day for day, _hour in mine})
+        dialog = ClockDialog(self.music_window, clock["name"], hours, days, taken=self.clock_names(but=clock))
+        if dialog.exec():
+            old, clock["name"] = clock["name"], dialog.clock_name()
             self.cells = {k: (clock["name"] if v == old else v) for k, v in self.cells.items()}
             if self.default_name == old:
                 self.default_name = clock["name"]
+            if dialog.touched:   # hours or days changed: the week follows (else its own pattern stays)
+                self.place_clock(clock["name"], dialog.hours.values, dialog.days.values, mine)
             self.redraw_music()
 
     def delete_clock(self):
