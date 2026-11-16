@@ -516,7 +516,29 @@ def window_checks(media, appdata, engine, results):
     alarm.use_stream.click()
     filled = alarm.listen_url.text()
     labels = [alarm.findChildren(w.QLabel)[i].text() for i in range(len(alarm.findChildren(w.QLabel)))]
+    # who is told, live: none (Send a test alert off), then e-mail once complete; a provider fills in the server
+    nobody = (alarm.test.isEnabled(), alarm.test_result.text().startswith("No one is told yet"), alarm.provider.currentIndex())
+    alarm.provider.setCurrentIndex(0)
+    alarm.provider.activated.emit(0)   # Gmail
+    gmail = (alarm.smtp_server.text(), alarm.smtp_port.value(), alarm.smtp_security.currentData())
+    alarm.provider.setCurrentIndex(3)
+    alarm.provider.activated.emit(3)   # Yahoo: SSL on 465
+    yahoo = (alarm.smtp_server.text(), alarm.smtp_port.value(), alarm.smtp_security.currentData())
+    alarm.smtp_user.setText("station@yahoo.com")
+    alarm.smtp_to.setText("a@x.tz, b@x.tz")
+    no_password = alarm.test.isEnabled()
+    alarm.smtp_password.setText("app-password")
+    alarm.sms_user.setText("radiq")
+    alarm.sms_key.setText("key")
+    alarm.sms_to.setText("+255712345678")
+    told = (alarm.test.isEnabled(), alarm.test_result.text())
     alarm.close()
+    results.append(check("Silence alarm: who is told shown live (no one: Send a test alert off; e-mail once it has a password); "
+                         "Provider fills in the server (Gmail 587 STARTTLS, Yahoo 465 SSL)",
+                         nobody == (False, True, -1) and gmail == ("smtp.gmail.com", 587, "starttls")
+                         and yahoo == ("smtp.mail.yahoo.com", 465, "ssl") and not no_password
+                         and told == (True, "Alerts go to: e-mail to 2 addresses, SMS to 1 phone."),
+                         (nobody, gmail, yahoo, no_password, told)))
     shout = w.listen_address({"kind": "shoutcast", "host": "h", "port": 8000, "stream_id": 2})
     results.append(check("Silence alarm: off greys the dead-air settings (said so), on brings them back; Use my stream fills in "
                          "http://88.150.230.110:18470/stream; \"Webhook (web address)\"",
