@@ -382,6 +382,28 @@ def window_checks(media, appdata, engine, results):
                        "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)
     window.slot_list.setCurrentRow(0)
     slot_buttons = [b.isEnabled() for b in window.slot_buttons]   # Remove, ↑ (first: off), ↓
+    # the same category twice in a row is refused (Add off, told why); with another between it is allowed
+    clock = window.current_clock()
+    window.slot_category.setCurrentText("Bongo")
+    twice = (window.add_slot_button.isEnabled(), window.slot_repeat.isHidden(), "twice in a row" in window.slot_repeat.text())
+    window.add_slot()
+    after_refused = list(clock["slots"])
+    window.slot_category.setCurrentText("Gospel")
+    gospel_on = window.add_slot_button.isEnabled() and window.slot_repeat.isHidden()
+    window.add_slot()
+    window.slot_category.setCurrentText("Bongo")
+    window.add_slot()                      # Bongo, Gospel, Bongo: more Bongo, not in a row
+    window.slot_list.setCurrentRow(0)      # after the first Bongo: Bongo would follow Bongo
+    window.slot_category.setCurrentText("Gospel")
+    between = window.add_slot_button.isEnabled()   # Gospel after the first Bongo: next to Gospel, refused
+    results.append(check("Hour clock: a category can't be added twice in a row (Add off, told why); with another between, it can",
+                         twice == (False, False, True) and after_refused == ["Bongo"] and gospel_on
+                         and clock["slots"] == ["Bongo", "Gospel", "Bongo"] and not between,
+                         (twice, after_refused, gospel_on, clock["slots"], between)))
+    clock["slots"] = ["Bongo"]
+    window.show_slots()
+    window.slot_list.setCurrentRow(0)
+    window.slot_category.setCurrentText("Bongo")
     music_shown = (empty_hints and no_clock == (False, True, True, False) and no_category == (True, False, True, True)
                    and slot_buttons == [True, False, False], window.slot_category.currentText(),
                    [window.week.verticalHeaderItem(h).text() for h in (0, 6, 13)],
