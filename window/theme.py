@@ -217,6 +217,7 @@ def stylesheet():
 QMainWindow, QDialog, QMessageBox, QInputDialog {{ background: {BACKGROUND}; }}
 QWidget#page {{ background: {PANEL}; }}
 QLabel {{ background: transparent; }}
+QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled {{ color: {TEXT_FAINT}; }}
 QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px 8px; border-radius: 4px; }}
 
 QMenuBar {{ background: {BAR}; padding: 2px 6px; border-bottom: 1px solid {LINE}; }}

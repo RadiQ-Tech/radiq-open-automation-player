@@ -206,8 +206,8 @@ several streams, set the <b>Stream ID</b>. Each reconnects by itself; the status
 <p><i>Tools › Silence alarm…</i> watches for dead air while playing (10 s under -50 dBFS by default). It can
 skip the silent song, play a fallback file, playlist or folder when nothing is left, and call a webhook
 (for example to send a Telegram message) when the silence starts and ends.</p>
-<p><b>Listen to the stream</b>: put the station's public stream address there and the player listens to it like a
-listener does. If listeners hear silence, or the stream is down, while it plays, the window shows
+<p><b>Listen to the stream</b>: put the station's public stream address there (<i>Use my stream</i> fills in the one
+this player sends) and the player listens to it like a listener does. If listeners hear silence, or the stream is down, while it plays, the window shows
 <b>STREAM SILENT</b> and the alerts are sent.</p>
 <p>The <b>E-mail</b> tab sends the alerts by e-mail (for Gmail: smtp.gmail.com, port 587, and an app password
 from Google Account › Security › App passwords). The <b>SMS</b> tab sends them by SMS through Africa's Talking

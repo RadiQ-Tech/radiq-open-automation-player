@@ -502,6 +502,28 @@ def window_checks(media, appdata, engine, results):
     offered = [device_box.device.itemText(i) for i in range(device_box.device.count())]
     device_box.close()
     inputs.close()
+    # Silence alarm: off greys what only counts while watching (and says so); Use my stream fills in the stream's
+    # listening address (Icecast http://host:port/mount; Shoutcast 2's stream ID); "Webhook (web address)"
+    class StreamsApi:
+        def call(self, method, path, body=None, done=None):
+            done({"servers": [{"kind": "icecast", "host": "", "enabled": False},
+                              {"kind": "icecast", "host": "88.150.230.110", "port": 18470, "mount": "/stream", "enabled": True}]}, None)
+    alarm = w.SilenceDialog({"enabled": False}, api=StreamsApi())
+    off = (alarm.seconds.isEnabled(), alarm.listen_url.isEnabled(), alarm.use_stream.isEnabled(), alarm.off_note.isHidden(),
+           alarm.enabled.isEnabled())
+    alarm.enabled.setChecked(True)
+    on = (alarm.seconds.isEnabled(), alarm.webhook.isEnabled(), alarm.use_stream.isEnabled(), alarm.off_note.isHidden())
+    alarm.use_stream.click()
+    filled = alarm.listen_url.text()
+    labels = [alarm.findChildren(w.QLabel)[i].text() for i in range(len(alarm.findChildren(w.QLabel)))]
+    alarm.close()
+    shout = w.listen_address({"kind": "shoutcast", "host": "h", "port": 8000, "stream_id": 2})
+    results.append(check("Silence alarm: off greys the dead-air settings (said so), on brings them back; Use my stream fills in "
+                         "http://88.150.230.110:18470/stream; \"Webhook (web address)\"",
+                         off == (False, False, False, False, True) and on == (True, True, True, True)
+                         and filled == "http://88.150.230.110:18470/stream" and "Webhook (web address)" in labels
+                         and "Tell this address" not in labels and shout == "http://h:8000/stream/2/",
+                         (off, on, filled, shout)))
     results.append(check("Mic / line inputs: Windows' default input named, \"dips the music 12 dB\", mic 1's Remove off with why, "
                          "the test signal not offered",
                          lines == ["Mic 1   ·  Windows' default (Internal Microphone (AMD Audio Device)), gain +0 dB, dips the music 12 dB",
