@@ -438,6 +438,12 @@ class MoodPicker(QPushButton):
     def show_moods(self):
         super().setText(f"  {self.text_of()}" if self.moods else "  Any mood")
 
+    def unavailable(self, why):
+        """Greyed out, saying why (e.g. no clock to set moods for yet)."""
+        self.moods = []
+        self.setEnabled(False)
+        super().setText(f"  {why}")
+
     def fill(self):
         self.menu.clear()
         chosen = {m.lower() for m in self.moods}
@@ -4109,12 +4115,16 @@ class StudioWindow(QMainWindow):
                                       "(e.g. Bongo, Gospel, Oldies).")
         self.category_list.setObjectName("bordered")
         self.category_list.doubleClicked.connect(lambda _: self.edit_category())
+        self.category_list.currentRowChanged.connect(lambda _: self.update_category_buttons())
         inner.addWidget(self.category_list)
         row = QHBoxLayout()
+        self.category_buttons = []   # Edit…, Remove: only with a category selected
         for text, slot in (("Add…", self.add_category), ("Edit…", self.edit_category), ("Remove", self.remove_category)):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
+            if text != "Add…":
+                self.category_buttons.append(button)
         inner.addLayout(row)
         box.setMinimumWidth(340)   # its three buttons whole ("Remove" was cut off)
         columns.addWidget(box, 3)
@@ -4128,10 +4138,13 @@ class StudioWindow(QMainWindow):
         self.clock_list.setMaximumHeight(110)
         inner.addWidget(self.clock_list)
         row = QHBoxLayout()
+        self.clock_buttons = []   # Rename…, Delete: only with a clock
         for text, slot in (("New…", self.new_clock), ("Rename…", self.rename_clock), ("Delete", self.delete_clock)):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
+            if text != "New…":
+                self.clock_buttons.append(button)
         inner.addLayout(row)
         self.clock_moods = MoodPicker()   # picked from a list, or Other mood… typed
         self.clock_moods.changed.connect(self.set_clock_moods)
@@ -4143,21 +4156,24 @@ class StudioWindow(QMainWindow):
         self.slot_list = HintList("Choose a category below and Add it; add several, in the order they play.")
         self.slot_list.setObjectName("bordered")
         self.slot_list.setMinimumHeight(80)
+        self.slot_list.currentRowChanged.connect(lambda _: self.update_slot_buttons())
         inner.addWidget(self.slot_list)
         row = QHBoxLayout()   # the category to add, and Add (the box was squeezed to nothing beside four buttons)
         self.slot_category = QComboBox()
         self.slot_category.setMinimumWidth(160)
         self.slot_category.setPlaceholderText("(no categories yet)")
         row.addWidget(self.slot_category, 1)
-        button = make_button("Add", self.add_slot)
-        button.setToolTip("Adds the chosen category to the clock, after the selected one (or at the end)")
-        row.addWidget(button)
+        self.add_slot_button = make_button("Add", self.add_slot)
+        self.add_slot_button.setToolTip("Adds the chosen category to the clock, after the selected one (or at the end)")
+        row.addWidget(self.add_slot_button)
         inner.addLayout(row)
         row = QHBoxLayout()
+        self.slot_buttons = []   # Remove, ↑, ↓: only with a category of the clock selected
         for text, slot in (("Remove", self.remove_slot), ("↑", lambda: self.move_slot(-1)), ("↓", lambda: self.move_slot(1))):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
+            self.slot_buttons.append(button)
         row.addStretch()
         inner.addLayout(row)
         box.setMinimumWidth(380)
@@ -4268,6 +4284,8 @@ class StudioWindow(QMainWindow):
 
         layout.addStretch()
         self.music = {}
+        self.show_slots()   # nothing loaded yet: the clock's parts say what comes first
+        self.update_category_buttons()
         return scroll
 
     def build_carts(self):
@@ -5316,6 +5334,7 @@ class StudioWindow(QMainWindow):
             item = QListWidgetItem(text + ("   ⚠ empty" if count == 0 else ""))
             item.setToolTip("\n".join(c.get("folders", [])))
             self.category_list.addItem(item)
+        self.update_category_buttons()
         names = [c["name"] for c in music.get("categories", [])]
         chosen_category = self.slot_category.currentText()
         self.slot_category.clear()
@@ -5359,10 +5378,35 @@ class StudioWindow(QMainWindow):
     def show_slots(self):
         self.slot_list.clear()
         clock = self.current_clock()
+        categories = bool(self.music.get("categories"))
         if clock:
             self.slot_list.addItems([f"{i + 1}. {s}" for i, s in enumerate(clock["slots"])])
-        self.clock_moods.setEnabled(clock is not None)
-        self.clock_moods.setText(", ".join(clock.get("moods", [])) if clock else "")
+            self.clock_moods.setEnabled(True)
+            self.clock_moods.setText(", ".join(clock.get("moods", [])))
+        else:   # nothing to set yet: said, not just greyed out
+            self.clock_moods.unavailable("Make an hour clock first (New…)")
+        self.slot_list.hint = ("Make an hour clock first (New… above)." if clock is None else
+                               "Add a category first (Categories › Add…), then add it here." if not categories else
+                               "Choose a category below and Add it; add several, in the order they play.")
+        self.slot_list.viewport().update()
+        for button in self.clock_buttons:
+            button.setEnabled(clock is not None)
+        self.slot_category.setEnabled(clock is not None and categories)
+        self.add_slot_button.setEnabled(clock is not None and categories)
+        self.update_slot_buttons()
+
+    def update_category_buttons(self):
+        chosen = 0 <= self.category_list.currentRow() < self.category_list.count()
+        for button in self.category_buttons:
+            button.setEnabled(chosen)
+
+    def update_slot_buttons(self):
+        """Remove, ↑, ↓ act on the selected category of the clock."""
+        row = self.slot_list.currentRow()
+        count = self.slot_list.count()
+        chosen = 0 <= row < count
+        for button, can in zip(self.slot_buttons, (chosen, chosen and row > 0, chosen and row < count - 1)):
+            button.setEnabled(can)
 
     def set_clock_moods(self):
         clock = self.current_clock()

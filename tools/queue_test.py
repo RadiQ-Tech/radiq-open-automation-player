@@ -370,10 +370,20 @@ def window_checks(media, appdata, engine, results):
     window.show_music({"categories": [], "clocks": [], "grid": []}, None)
     empty_hints = all(isinstance(lst, w.HintList) and lst.count() == 0 and lst.hint
                       for lst in (window.category_list, window.clock_list, window.slot_list))
+    # with no clock (nor category): Moods says to make one first, and what can't act yet is greyed out
+    no_clock = (window.clock_moods.isEnabled(), "Make an hour clock first" in window.clock_moods.text_of() + w.QPushButton.text(window.clock_moods),
+                window.slot_list.hint.startswith("Make an hour clock first"),
+                any(b.isEnabled() for b in window.clock_buttons + window.slot_buttons + window.category_buttons + [window.add_slot_button]))
+    window.show_music({"categories": [], "clocks": [{"name": "Morning", "slots": []}], "grid": []}, None)
+    no_category = (window.slot_list.hint.startswith("Add a category first"), window.add_slot_button.isEnabled(),
+                   all(b.isEnabled() for b in window.clock_buttons), window.clock_moods.isEnabled())
     window.show_music({"categories": [{"name": "Bongo", "folders": []}, {"name": "Gospel", "folders": []}],
                        "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
                        "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)
-    music_shown = (empty_hints, window.slot_category.currentText(),
+    window.slot_list.setCurrentRow(0)
+    slot_buttons = [b.isEnabled() for b in window.slot_buttons]   # Remove, ↑ (first: off), ↓
+    music_shown = (empty_hints and no_clock == (False, True, True, False) and no_category == (True, False, True, True)
+                   and slot_buttons == [True, False, False], window.slot_category.currentText(),
                    [window.week.verticalHeaderItem(h).text() for h in (0, 6, 13)],
                    isinstance(window.week.itemDelegate(), w.WeekCell) and not window.week.showGrid(),
                    window.week.item(6, 0).toolTip(), window.time_events.text())
@@ -412,7 +422,7 @@ def window_checks(media, appdata, engine, results):
                          mood_shown == (["Love", "Romantic"], "Taarab", ["Love", "Worship", "Taarab nights"], (8, False, True),
                                         ("", True), True, True), mood_shown))
     window.music_window.close()
-    results.append(check("Music scheduling: empty lists say what to do, a category chosen to add, 12-hour week of boxes, timed events",
+    results.append(check("Music scheduling: empty lists say what to do (Moods: make a clock first; what can't act greyed), a category chosen to add, 12-hour week of boxes, timed events",
                          music_shown == (True, "Bongo", ["12 AM", "6 AM", "1 PM"], True, "Mon 6:00 AM: Morning",
                                          "Time the music to timed events"), music_shown))
     # Voice tracking ahead: the day and "for 3 hours" shown whole, hours as 12 AM … 11 PM, a plan's times too;
