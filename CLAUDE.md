@@ -91,7 +91,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   de-esser, several mics (each its own dip), this PC's default input opened (not played): 33 checks.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
   put after the song on air, overlaps to the millisecond, trimmed and turned up, hearing the songs on
-  the headphones ("null" preview output) with the talk point and the song after: 29 checks.
+  the headphones ("null" preview output) with the talk point and the song after, deleting a recording (not
+  one queued, nor another file): 32 checks.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
   login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password, two
   servers at once (each at its bitrate, one lost and the other going on), Ogg Vorbis (titles in
@@ -131,7 +132,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet and their names: 85 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off) and their names: 85 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened

@@ -3010,6 +3010,37 @@ impl Engine {
         })
     }
 
+    /// Deletes a voice track recorded here (a WAV in the data folder's voicetracks folder, nothing else);
+    /// refused (409) while it is recorded, on air, in the queue or in a plan (voice tracking ahead).
+    pub fn delete_voice_track(&self, body: &Value) -> ApiResult {
+        let file = body["file"].as_str().map(str::trim).filter(|f| !f.is_empty()).ok_or((400, "give the file".to_string()))?;
+        let folder = std::fs::canonicalize(self.data_dir.join("voicetracks")).map_err(|_| (404, "no voice tracks".to_string()))?;
+        let path = std::fs::canonicalize(file).map_err(|_| (404, "no such file".to_string()))?;
+        if path.parent() != Some(folder.as_path()) || !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")) {
+            return Err((400, "only voice tracks recorded here can be deleted".into()));
+        }
+        let same = |other: &str| std::fs::canonicalize(other).is_ok_and(|p| p == path);
+        if self.input.lock().unwrap().recorder.as_ref().is_some_and(|r| same(&r.path.to_string_lossy())) {
+            return Err((409, "it is being recorded".into()));
+        }
+        {
+            let st = self.lock();
+            if st.active.iter().any(|a| same(&a.item.file)) {
+                return Err((409, "it is on air".into()));
+            }
+            if st.queue.iter().any(|q| same(&q.file)) {
+                return Err((409, "it is in the queue: take it out first".into()));
+            }
+            if st.plans.values().any(|plan| plan.items.iter().any(|i| same(&i.file))) {
+                return Err((409, "it is in a voice-tracking plan: take it out of the plan first".into()));
+            }
+        }
+        std::fs::remove_file(&path).map_err(|e| (500, e.to_string()))?;
+        self.cues.set(file, crate::cues::Cue::default());   // its cue points go with it (kept by the path given)
+        self.log(&format!("voice track deleted: {file}"));
+        Ok(json!({"deleted": file}))
+    }
+
     /// The plans made (voice tracking ahead), in order of their hours.
     pub fn plans(&self) -> Value {
         let st = self.lock();

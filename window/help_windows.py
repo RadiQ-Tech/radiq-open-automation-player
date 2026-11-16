@@ -171,7 +171,9 @@ Voice tracks are recorded from the first.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) records a link from the input and puts it after a song: it starts
 over the song's end and the next song starts as it finishes. <b>Edit…</b> trims a recording and sets its
 level; there you can also cut out a part in the middle (a stumble) and draw fades by hand on the waveform. With <i>Hear the songs on the headphones</i>, the end of the song before plays in your headphones
-and recording starts at the right moment; <b>Song after ▶</b> starts the next song under your voice.</p>"""),
+and recording starts at the right moment; <b>Song after ▶</b> starts the next song under your voice.
+<b>Delete…</b> (or the Delete key) deletes a recording you don't need, with its file; not one that is in the
+queue or on air (take it out of the queue first).</p>"""),
     ("plans", "Voice tracking ahead", """
 <p><i>Tools › Voice tracking ahead…</i> prepares a coming hour: choose the day and the hour and press
 <b>Make plan</b> (or plan several hours at once). The songs are picked now, as music scheduling would,

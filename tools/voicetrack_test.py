@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.error
 import urllib.request
 import wave
@@ -195,6 +196,23 @@ def main():
         call("POST", "/input", {"device": None})
         code, answer = call("POST", "/voicetracks/record", {"name": "x"})
         results.append(check("no input: can't record", code == 409, answer.get("error")))
+        # deleting a recording: not while it is in the queue, nor a file that isn't a voice track recorded here
+        call("POST", "/stop")
+        call("POST", "/queue/clear", {})
+        call("POST", "/cues", {"file": track["file"], "cue_in": 0.5})
+        call("POST", "/queue", {"files": [track["file"]]})
+        code, answer = call("POST", "/voicetracks/delete", {"file": track["file"]})
+        results.append(check("Delete: refused while it is in the queue", code == 409 and Path(track["file"]).is_file(), answer.get("error")))
+        call("POST", "/queue/clear", {})
+        code, answer = call("POST", "/voicetracks/delete", {"file": track["file"]})
+        listed = [f["file"] for f in call("GET", "/voicetracks")[1]["files"]]
+        cue = call("GET", "/cues?file=" + urllib.parse.quote(track["file"]))[1]
+        results.append(check("...then deleted: the file gone, not listed, its cue points gone", code == 200 and not Path(track["file"]).exists()
+                             and track["file"] not in listed and cue.get("cue_in") is None, (answer, cue.get("cue_in"))))
+        code, answer = call("POST", "/voicetracks/delete", {"file": str(work / "a.wav")})
+        code2, answer2 = call("POST", "/voicetracks/delete", {"file": track["file"]})
+        results.append(check("...a song (not a voice track recorded here) refused, one already gone 404",
+                             code == 400 and (work / "a.wav").is_file() and code2 == 404, (answer.get("error"), answer2.get("error"))))
         results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
     finally:
         engine.terminate()

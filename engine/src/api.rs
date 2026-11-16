@@ -195,6 +195,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Get, ["api", "voicetracks"]) => Ok(engine.voice_tracks()),
         (Method::Post, ["api", "voicetracks", "record"]) => engine.record_voice(&parse::<Value>(body).unwrap_or_default()),
         (Method::Post, ["api", "voicetracks", "next"]) => engine.preview_next(),
+        (Method::Post, ["api", "voicetracks", "delete"]) => engine.delete_voice_track(&parse::<Value>(body)?),
         (Method::Post, ["api", "preview"]) => engine.preview(&parse::<Value>(body)?),
         (Method::Post, ["api", "preview", "stop"]) => engine.preview_stop(),
         (Method::Post, ["api", "voicetracks", "stop"]) => engine.stop_recording(),

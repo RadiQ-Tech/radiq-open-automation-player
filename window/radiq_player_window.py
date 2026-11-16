@@ -160,7 +160,7 @@ def run_quietly(args):
 # what each button's text gets as its icon
 BUTTON_ICONS = {
     "Add…": "plus", "Add": "plus", "Add files…": "plus", "Edit…": "edit", "Remove": "trash", "New…": "plus",
-    "Rename…": "edit", "Change": "edit", "Delete": "trash", "↑": "up", "↓": "down", "Set for the selected hours": "check",
+    "Rename…": "edit", "Change": "edit", "Delete": "trash", "Delete…": "trash", "↑": "up", "↓": "down", "Set for the selected hours": "check",
     "Save": "save", "Add to queue": "plus", "Play next": "play-next", "Music folders…": "folder", "Rescan": "refresh",
     "New event…": "plus", "Run now": "play", "Put after": "play-next", "Close": "clear", "Remove folder": "trash",
     "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop", "Cue points…": "sliders", "Song rules…": "music",
@@ -821,6 +821,10 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         self.place = QLabel("")
         self.place.setObjectName("muted")
         row.addWidget(self.place, 1)
+        self.delete_button = make_button("Delete…", self.delete)
+        self.delete_button.setToolTip("Deletes the selected recording (not one in the queue or on air)")
+        row.addWidget(self.delete_button)
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.files, self.delete)
         self.edit_button = edit = make_button("Edit…", self.edit)
         edit.setToolTip("Trim the selected recording (cue in, cue out) on its waveform and set its level")
         row.addWidget(edit)
@@ -856,6 +860,7 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         self.place.setText(f"Goes after: {title}" if title else "Select a song in the queue (or play one) to put it after")
         chosen = self.recording() is not None
         self.edit_button.setEnabled(chosen)
+        self.delete_button.setEnabled(chosen and not self.record.isChecked())
         self.insert_button.setEnabled(chosen and target is not None)
 
     def recording(self):
@@ -863,7 +868,7 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         item = self.files.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
-    def load(self):
+    def load(self, row=0):
         def got(answer, error):
             if error or not answer:
                 return
@@ -874,7 +879,7 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
                 item.setData(Qt.ItemDataRole.UserRole, track["file"])
                 self.files.addItem(item)
             if self.files.count():
-                self.files.setCurrentRow(0)
+                self.files.setCurrentRow(min(row, self.files.count() - 1))
             else:
                 hint = QListWidgetItem("No voice tracks yet: type a name above and press Record.")
                 hint.setFlags(Qt.ItemFlag.NoItemFlags)   # not a recording: can't be chosen
@@ -904,6 +909,25 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
     def edit(self):
         if self.recording():
             CueDialog(self.window, self.recording()).exec()
+
+    def delete(self):
+        """Deletes the selected recording, once asked (the engine refuses one in the queue or on air)."""
+        file = self.recording()
+        if not file or self.record.isChecked():
+            return
+        text = self.files.currentItem().text()
+        asked = QMessageBox.question(self, "Voice tracks", f"Delete this voice track?\n\n{text}\n\nIts file is deleted too.")
+        if asked != QMessageBox.StandardButton.Yes:
+            return
+        row = self.files.currentRow()
+
+        def done(_answer, error):
+            if error:
+                QMessageBox.warning(self, "Voice tracks", f"It wasn't deleted: {error}")
+                return
+            self.window.footer.setText("Voice track deleted")
+            self.load(row)
+        self.api.call("POST", "/voicetracks/delete", {"file": file}, done)
 
     def insert(self):
         after, title = self.target()
