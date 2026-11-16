@@ -327,13 +327,14 @@ def window_checks(media, appdata, engine, results):
     app.processEvents()
     hint = voice.files.item(0).text() if voice.files.count() else ""
     fits = all(box.width() >= box.fontMetrics().horizontalAdvance(box.text()) + 30 for box in (voice.lead, voice.before, voice.after))
-    shown = (hint, voice.edit_button.isEnabled(), voice.insert_button.isEnabled(), voice.recording(), voice.lead.suffix(), fits)
+    shown = (hint, voice.edit_button.isEnabled() or voice.delete_button.isEnabled(), voice.insert_button.isEnabled(),
+             voice.recording(), voice.lead.suffix(), fits)
     voice.close()
     voice_names = (w.voice_track_text({"name": "2026-11-15 202641", "seconds": 4.2}),
              w.voice_track_text({"name": "2026-11-15 090502 Link into the news", "seconds": 31}))
     results.append(check("...a recording's name as words: \"Voice track · 15 Nov 2026, 8:26 PM · 0:04\" (the file has 202641)",
                          voice_names == ("Voice track  ·  15 Nov 2026, 8:26 PM  ·  0:04", "Link into the news  ·  15 Nov 2026, 9:05 AM  ·  0:31"), voice_names))
-    results.append(check("Voice tracks, none yet: the list says how to make one; Edit… and Put after off; the boxes' text not cut",
+    results.append(check("Voice tracks, none yet: the list says how to make one; Delete…, Edit… and Put after off; the boxes' text not cut",
                          hint.startswith("No voice tracks yet") and shown[1:] == (False, False, None, " s", True), shown))
     # Help › Check for updates automatically: the same setting as Options' (the check itself faked: nothing online)
     asked = []

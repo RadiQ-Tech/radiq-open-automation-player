@@ -167,7 +167,8 @@ wimbo: kinaanza juu ya mwisho wa wimbo na wimbo unaofuata unaanza kinapoisha. <b
 rekodi na kuweka sauti yake; hapo unaweza pia kuondoa kipande katikati (kosa la kutamka) na kuchora fade kwa
 mkono kwenye waveform. Ukiweka alama <i>Hear the songs on the headphones</i>, mwisho wa wimbo uliotangulia
 unapigwa kwenye headphones zako na kurekodi kunaanza wakati sahihi; <b>Song after ▶</b> inaanzisha wimbo
-unaofuata chini ya sauti yako.</p>"""),
+unaofuata chini ya sauti yako. <b>Delete…</b> (au kitufe cha Delete) inafuta rekodi usiyoihitaji, pamoja na
+faili lake; si iliyo kwenye foleni (queue) au hewani (iondoe kwenye foleni kwanza).</p>"""),
     ("plans", "Kurekodi viunganishi mapema", """
 <p><i>Tools › Voice tracking ahead…</i> inaandaa saa ijayo: chagua siku na saa kisha bonyeza <b>Make
 plan</b> (au panga saa kadhaa kwa mara moja). Nyimbo zinachaguliwa sasa, kama ratiba ya muziki
