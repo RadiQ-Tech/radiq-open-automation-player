@@ -93,7 +93,9 @@ light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium
     ("music", "Ratiba ya muziki", """
 <p>Ratiba ya muziki ikiwashwa, engine inajaza foleni yenyewe, kwa hiyo hakuna ukimya hewani.</p>
 <ul>
-<li><b>Categories</b> (makundi) ni folda za nyimbo (Bongo, Injili, Jingles…).</li>
+<li><b>Categories</b> (makundi) ni folda za nyimbo (Bongo, Injili, Jingles…). Nyimbo zao zinatoka kwenye maktaba
+ya muziki, kwa hiyo folda za kundi lazima ziwe ndani ya music folders: isipokuwa, OK inakuuliza uiongeze
+(vinginevyo kundi linabaki tupu, "0 songs ⚠ not in the music folders").</li>
 <li><b>Clock</b> (saa ya muziki) ni mpangilio wa makundi ndani ya saa moja. <i>New…</i> inauliza jina lake
 (chagua la kawaida, kama Morning au Drive time, au andika lako) na inapocheza: <b>saa</b> (zibofye kwenye
 jedwali) na <b>siku</b> (kila siku, siku za kazi, wikendi au zako); jedwali la wiki linajazwa. <i>Edit…</i>

@@ -421,6 +421,42 @@ def window_checks(media, appdata, engine, results):
                          "Any mood; Song rules offers them and Other mood…",
                          mood_shown == (["Love", "Romantic"], "Taarab", ["Love", "Worship", "Taarab nights"], (8, False, True),
                                         ("", True), True, True), mood_shown))
+    # a category whose folder isn't in the music folders: said in the list, and OK offers to add it (the library
+    # then reads it); one inside them asks nothing
+    inside_and_out = w.outside_music([r"D:\Music\Bongo", r"d:\music", r"D:\Musical", r"E:\Reggae"], [r"D:\Music"])
+    window.music_folder_list = [r"D:\Music"]
+    window.show_music({"categories": [{"name": "Reggae", "folders": [r"E:\Reggae"], "tracks": 0},
+                                      {"name": "Bongo", "folders": [r"D:\Music\Bongo"], "tracks": 0}], "clocks": [], "grid": []}, None)
+    marks = [window.category_list.item(i).text() for i in range(2)]
+    asked = []
+    real_question = w.QMessageBox.question
+    w.QMessageBox.question = lambda *a, **k: asked.append(a[2]) or w.QMessageBox.StandardButton.Yes
+    outside_dialog = w.CategoryDialog("Reggae", [r"E:\Reggae"], music_folders=[r"D:\Music"])
+    outside_dialog.accept()
+    inside_dialog = w.CategoryDialog("Bongo", [r"D:\Music\Bongo"], music_folders=[r"D:\Music"])
+    inside_dialog.accept()
+    w.QMessageBox.question = real_question
+    offered = (outside_dialog.add_to_music, len(asked), "music folders" in (asked or [""])[0], inside_dialog.add_to_music)
+    outside_dialog.close()
+    inside_dialog.close()
+    real_folders = call("GET", "/library/folders")[1]
+    extra = media / "reggae"
+    extra.mkdir(exist_ok=True)
+    window.music_folder_list = list(real_folders)
+    window.add_music_folders([str(extra)])
+    for _ in range(200):   # the engine's answer (wait() comes later)
+        app.processEvents()
+        if str(extra) in call("GET", "/library/folders")[1]:
+            break
+        time.sleep(0.02)
+    added = str(extra) in call("GET", "/library/folders")[1] and str(extra) in window.music_folder_list
+    call("POST", "/library/folders", {"folders": real_folders})   # as it was, for the checks after
+    window.music_folder_list = list(real_folders)
+    results.append(check("Category outside the music folders: \"not in the music folders\" in the list, OK offers to add it (added), "
+                         "one inside asks nothing",
+                         inside_and_out == [r"D:\Musical", r"E:\Reggae"] and "not in the music folders" in marks[0]
+                         and "⚠ empty" in marks[1] and offered == ([r"E:\Reggae"], 1, True, []) and added,
+                         (inside_and_out, marks, offered, added)))
     # a new hour clock: a common name picked fills its hours and days, the hours ticked in a grid; OK puts it on the
     # week; a name already used is refused; Edit… changes its hours (the week follows)
     clock_dialog = w.ClockDialog(taken=["Morning"])
