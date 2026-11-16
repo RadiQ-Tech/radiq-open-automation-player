@@ -3020,6 +3020,11 @@ class SilenceDialog(QDialog):
         self.smtp_to = QLineEdit(", ".join(email.get("to") or []))
         self.smtp_to.setPlaceholderText("who is told: addresses, separated by commas")
         form.addRow("Send to", self.smtp_to)
+        self.email_warning = QLabel()   # what isn't an e-mail address
+        self.email_warning.setObjectName("warning")
+        self.email_warning.setWordWrap(True)
+        self.email_warning.hide()
+        form.addRow(self.email_warning)
         form.addRow(self.note("Gmail: turn on 2-step verification, then make an app password (Google Account › Security › "
                               "App passwords) and use it here. The password stays on this PC."))
         tabs.addTab(page, "E-mail")
@@ -3037,6 +3042,11 @@ class SilenceDialog(QDialog):
         self.sms_to = QLineEdit(", ".join(sms.get("to") or []))
         self.sms_to.setPlaceholderText("+255712345678, +255…")
         form.addRow("Send to", self.sms_to)
+        self.sms_warning = QLabel()   # numbers without the country code (Africa's Talking refuses them)
+        self.sms_warning.setObjectName("warning")
+        self.sms_warning.setWordWrap(True)
+        self.sms_warning.hide()
+        form.addRow(self.sms_warning)
         self.sms_sender = QLineEdit(sms.get("sender_id") or "")
         self.sms_sender.setMaxLength(11)
         self.sms_sender.setPlaceholderText("the sender name, if the account has one")
@@ -3058,6 +3068,7 @@ class SilenceDialog(QDialog):
         layout.addLayout(bottom)
         for field in (self.webhook, self.smtp_server, self.smtp_password, self.smtp_to, self.sms_user, self.sms_key, self.sms_to):
             field.textChanged.connect(lambda _: self.show_who())
+        self.enabled.toggled.connect(lambda _: self.show_who())
         self.smtp_server.textEdited.connect(lambda _: self.provider.setCurrentIndex(len(EMAIL_PROVIDERS)))
         self.show_who()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -3094,11 +3105,31 @@ class SilenceDialog(QDialog):
             told.append(f"SMS to {len(phones)} phone{'' if len(phones) == 1 else 's'}")
         return told
 
+    @staticmethod
+    def bad_phones(numbers):
+        """The numbers Africa's Talking won't take: they need the country code (+255…), digits only."""
+        return [n for n in numbers if not re.fullmatch(r"\+\d{8,15}", n.replace(" ", "").replace("-", ""))]
+
+    @staticmethod
+    def bad_emails(addresses):
+        return [a for a in addresses if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a)]
+
     def show_who(self):
-        """The line beside Send a test alert: who is told (the button only when someone is)."""
+        """The line beside Send a test alert: who is told (the button only when someone is), and what's wrong
+        with the numbers and addresses typed."""
+        bad = self.bad_phones(self.split(self.sms_to.text()))
+        self.sms_warning.setText(f"⚠ {', '.join(bad)}: {'it needs' if len(bad) == 1 else 'they need'} the country code, "
+                                 "e.g. +255712345678 (not 0712345678)" if bad else "")
+        self.sms_warning.setVisible(bool(bad))
+        bad = self.bad_emails(self.split(self.smtp_to.text()))
+        self.email_warning.setText(f"⚠ {', '.join(bad)}: not an e-mail address" if bad else "")
+        self.email_warning.setVisible(bool(bad))
         told = self.who()
         if told:
-            self.test_result.setText("Alerts go to: " + ", ".join(told) + ".")
+            text = "Alerts go to: " + ", ".join(told) + "."
+            if not self.enabled.isChecked():
+                text += " But the alarm is off: tick Watch for dead air (Dead air tab) to have them sent."
+            self.test_result.setText(text)
         else:
             self.test_result.setText("No one is told yet: fill in a webhook (Dead air), or the E-mail or SMS tab.")
         self.test.setEnabled(self.api is not None and bool(told))

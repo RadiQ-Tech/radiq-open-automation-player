@@ -532,13 +532,21 @@ def window_checks(media, appdata, engine, results):
     alarm.sms_key.setText("key")
     alarm.sms_to.setText("+255712345678")
     told = (alarm.test.isEnabled(), alarm.test_result.text())
+    alarm.sms_to.setText("+255712345678, 0712345678")
+    alarm.smtp_to.setText("a@x.tz, station")
+    warned = (alarm.sms_warning.isHidden(), alarm.sms_warning.text(), alarm.email_warning.text())
+    alarm.enabled.setChecked(False)
+    off_said = "the alarm is off" in alarm.test_result.text()
     alarm.close()
     results.append(check("Silence alarm: who is told shown live (no one: Send a test alert off; e-mail once it has a password); "
-                         "Provider fills in the server (Gmail 587 STARTTLS, Yahoo 465 SSL)",
+                         "Provider fills in the server (Gmail 587 STARTTLS, Yahoo 465 SSL); a number without its country code and "
+                         "what isn't an address warned; the alarm off said",
                          nobody == (False, True, -1) and gmail == ("smtp.gmail.com", 587, "starttls")
                          and yahoo == ("smtp.mail.yahoo.com", 465, "ssl") and not no_password
-                         and told == (True, "Alerts go to: e-mail to 2 addresses, SMS to 1 phone."),
-                         (nobody, gmail, yahoo, no_password, told)))
+                         and told == (True, "Alerts go to: e-mail to 2 addresses, SMS to 1 phone.")
+                         and warned == (False, "⚠ 0712345678: it needs the country code, e.g. +255712345678 (not 0712345678)",
+                                        "⚠ station: not an e-mail address") and off_said,
+                         (nobody, gmail, yahoo, no_password, told, warned, off_said)))
     shout = w.listen_address({"kind": "shoutcast", "host": "h", "port": 8000, "stream_id": 2})
     results.append(check("Silence alarm: off greys the dead-air settings (said so), on brings them back; Use my stream fills in "
                          "http://88.150.230.110:18470/stream; \"Webhook (web address)\"",
