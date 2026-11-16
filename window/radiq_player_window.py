@@ -492,15 +492,29 @@ class MoodPicker(QPushButton):
         self.setEnabled(False)
         super().setText(f"  {why}")
 
+    COLUMNS = 4   # the moods as a grid of toggle buttons (a long list was taller than the screen)
+
     def fill(self):
         self.menu.clear()
+        self.buttons = {}
         chosen = {m.lower() for m in self.moods}
-        for mood in mood_choices(self.used + self.moods):
-            action = self.menu.addAction(mood)
-            action.setCheckable(True)
-            action.setChecked(mood.lower() in chosen)
-            action.setEnabled(mood.lower() in chosen or len(self.moods) < self.LIMIT)
-            action.toggled.connect(lambda on, mood=mood: self.toggle(mood, on))
+        grid_widget = QWidget()
+        grid = QGridLayout(grid_widget)
+        grid.setContentsMargins(8, 8, 8, 4)
+        grid.setSpacing(4)
+        for i, mood in enumerate(mood_choices(self.used + self.moods)):
+            button = QPushButton(mood)
+            button.setObjectName("tick")
+            button.setCheckable(True)
+            button.setChecked(mood.lower() in chosen)
+            button.setEnabled(mood.lower() in chosen or len(self.moods) < self.LIMIT)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.toggled.connect(lambda on, mood=mood: self.toggle(mood, on))
+            grid.addWidget(button, i // self.COLUMNS, i % self.COLUMNS)
+            self.buttons[mood] = button
+        holder = QWidgetAction(self.menu)
+        holder.setDefaultWidget(grid_widget)
+        self.menu.addAction(holder)
         self.menu.addSeparator()
         other = self.menu.addAction(OTHER_MOOD, self.ask_other)
         other.setEnabled(len(self.moods) < self.LIMIT)
@@ -512,18 +526,18 @@ class MoodPicker(QPushButton):
         if on and len(moods) < self.LIMIT:
             moods.append(mood)
         self.set_moods(moods)
-        # the ticks and the limit, in place (the menu isn't rebuilt from inside its own action's signal)
+        # the ticks and the limit, in place (the menu isn't rebuilt from inside its own button's signal)
         chosen = {m.lower() for m in self.moods}
         full = len(self.moods) >= self.LIMIT
+        for mood, button in getattr(self, "buttons", {}).items():
+            ticked = mood.lower() in chosen
+            if button.isChecked() != ticked:
+                button.blockSignals(True)
+                button.setChecked(ticked)
+                button.blockSignals(False)
+            button.setEnabled(ticked or not full)
         for action in self.menu.actions():
-            if action.isCheckable():
-                ticked = action.text().lower() in chosen
-                if action.isChecked() != ticked:
-                    action.blockSignals(True)
-                    action.setChecked(ticked)
-                    action.blockSignals(False)
-                action.setEnabled(ticked or not full)
-            elif action.text() == OTHER_MOOD:
+            if action.text() == OTHER_MOOD:
                 action.setEnabled(not full)
 
     def ask_other(self):
