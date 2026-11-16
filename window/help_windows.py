@@ -57,7 +57,7 @@ engine.</p>
 <p><b>Play</b>, <b>Pause</b>, <b>Stop</b> and <b>Next</b> (the buttons at the bottom left, icons only: point at one for its name) control the queue (Stop can ask first: Options ›
 General › Ask first). Play is lit while playing, Pause (amber) while paused; a paused song goes on from where
 it was. Beside them, <b>Repeat playlist</b> (each item played goes back to the end of the queue) and <b>Repeat
-track</b> (the song on air plays again and again; Next goes on to the next song). RadiQ's events and voice
+track</b> (the song on air plays again and again; Next goes on to the next song). Timed events and voice
 tracks are never repeated. The crossfade box sets how much songs overlap (0 = gapless). The volume is this
 PC's output only, not the stream; click the speaker to mute it and again to unmute (the stream goes on).</p>
 <p>Next to the level meter, <b>LIM</b> shows how much the limiter is turning the station down so nothing is
@@ -111,10 +111,10 @@ own, such as Worship, Love or Party) for <a href="page:music">music scheduling</
 rules keep too many songs of one tempo from playing in a row, and can stop a slow song going straight to a
 fast one; the mood rule does the same for moods. A clock can prefer some <b>moods</b> (a Night clock with
 Love songs, for example): in its hours those come first.</li>
-<li><b>Timing</b>: near RadiQ's next ad break or program, and if you ask at the top of the hour, the songs
+<li><b>Timing</b>: near the next timed event (an ad break or program, RadiQ's too), and if you ask at the top of the hour, the songs
 are chosen so the music gets there on time (with short fillers if needed).</li>
 </ul>
-<p>RadiQ's ads and programs (timed events) cut in as before and the music goes on after them.
+<p>Timed events (RadiQ's ads and programs too) cut in as before and the music goes on after them.
 Open it with <i>Tools › Music scheduling</i>. To prepare an hour before it is on air, see
 <a href="page:plans">Voice tracking ahead</a>.</p>"""),
     ("jingles", "Jingle buttons", """

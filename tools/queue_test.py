@@ -346,6 +346,22 @@ def window_checks(media, appdata, engine, results):
     voice.close()
     results.append(check("...recording and no sound from the mic (muted in Windows): a warning after 2 s, gone when sound comes",
                          not early and warned and cleared, (early, warned, cleared)))
+    # Music scheduling: empty lists say what to do; the category to add is chosen once there are some; the week's
+    # hours as 12 AM … 11 PM, each a box of its own; "timed events", not RadiQ's only
+    window.show_music({"categories": [], "clocks": [], "grid": []}, None)
+    empty_hints = all(isinstance(lst, w.HintList) and lst.count() == 0 and lst.hint
+                      for lst in (window.category_list, window.clock_list, window.slot_list))
+    window.show_music({"categories": [{"name": "Bongo", "folders": []}, {"name": "Gospel", "folders": []}],
+                       "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
+                       "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)
+    music_shown = (empty_hints, window.slot_category.currentText(),
+                   [window.week.verticalHeaderItem(h).text() for h in (0, 6, 13)],
+                   isinstance(window.week.itemDelegate(), w.WeekCell) and not window.week.showGrid(),
+                   window.week.item(6, 0).toolTip(), window.time_events.text())
+    window.music_window.close()
+    results.append(check("Music scheduling: empty lists say what to do, a category chosen to add, 12-hour week of boxes, timed events",
+                         music_shown == (True, "Bongo", ["12 AM", "6 AM", "1 PM"], True, "Mon 6:00 AM: Morning",
+                                         "Time the music to timed events"), music_shown))
     # Voice tracking ahead: the day and "for 3 hours" shown whole, hours as 12 AM … 11 PM, a plan's times too;
     # with no recordings, "Or a recording" says so and Put after is off
     planner = w.PlanDialog(window)
