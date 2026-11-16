@@ -1,5 +1,5 @@
-//! Alerts sent directly, beside the webhook: e-mail (SMTP, sent by curl) and SMS (Africa's Talking,
-//! or a gateway that takes the same request); and the stream listener, which plays the station's public
+//! Alerts sent directly, beside the webhook: e-mail (SMTP, sent by curl) and SMS (Africa's Talking, Beem,
+//! NextSMS, Twilio, Infobip, or any gateway taking a web address with {to} and {message}); and the stream listener, which plays the station's public
 //! stream like a listener does (curl into Symphonia) and keeps when it was last heard loud.
 
 use std::io::Write;
@@ -19,6 +19,16 @@ use symphonia::core::meta::MetadataOptions;
 pub const MAX_RECIPIENTS: usize = 10;
 const AFRICAS_TALKING: &str = "https://api.africastalking.com/version1/messaging";
 const AFRICAS_TALKING_SANDBOX: &str = "https://api.sandbox.africastalking.com/version1/messaging";
+const BEEM: &str = "https://apisms.beem.africa";
+const NEXTSMS: &str = "https://messaging-service.co.tz";
+const TWILIO: &str = "https://api.twilio.com";
+/// The SMS services: (config name, the name told in errors).
+pub const SMS_PROVIDERS: [(&str, &str); 6] = [("africastalking", "Africa's Talking"), ("beem", "Beem"), ("nextsms", "NextSMS"),
+                                                ("twilio", "Twilio"), ("infobip", "Infobip"), ("other", "the SMS gateway")];
+
+fn default_sms_provider() -> String {
+    "africastalking".into()
+}
 
 fn default_smtp_port() -> u16 {
     587
@@ -50,9 +60,13 @@ pub struct Email {
     pub to: Vec<String>,
 }
 
-/// SMS through Africa's Talking (the account's username and API key; "sandbox" for its sandbox).
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+/// SMS through a service (`provider`, see `SMS_PROVIDERS`). What the two account fields hold:
+/// Africa's Talking: username ("sandbox" for its sandbox) and API key; Beem: API key and secret key; NextSMS: username
+/// and password; Twilio: Account SID and auth token; Infobip: none and API key; other: none (or what `url` uses).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Sms {
+    #[serde(default = "default_sms_provider")]
+    pub provider: String,
     #[serde(default)]
     pub username: String,
     /// Kept in config.json; the API never gives it back (see `has_api_key`).
@@ -64,9 +78,17 @@ pub struct Sms {
     /// The sender name, when the account has one.
     #[serde(default)]
     pub sender_id: Option<String>,
-    /// Another address taking the same request (Africa's Talking's, or its sandbox's, when empty).
+    /// Africa's Talking: another address taking the same request (its own, or its sandbox's, when empty).
+    /// Beem, NextSMS, Twilio: another server in place of theirs (for tests). Infobip: the account's base URL
+    /// (xxxxx.api.infobip.com). Other: the address called for each number, with {to} and {message} in it.
     #[serde(default)]
     pub url: Option<String>,
+}
+
+impl Default for Sms {
+    fn default() -> Self {
+        Sms { provider: default_sms_provider(), username: String::new(), api_key: String::new(), to: Vec::new(), sender_id: None, url: None }
+    }
 }
 
 fn clean_list(list: &[String]) -> Vec<String> {
@@ -117,16 +139,55 @@ fn looks_like_email(address: &str) -> bool {
 }
 
 impl Sms {
+    fn url_text(&self) -> &str {
+        self.url.as_deref().map(str::trim).unwrap_or("")
+    }
+
+    /// The account field the service needs filled in (None: it has none).
+    fn needs_username(&self) -> Option<&'static str> {
+        match self.provider.as_str() {
+            "africastalking" => Some("the account's username"),
+            "beem" => Some("the API key"),
+            "nextsms" => Some("the username"),
+            "twilio" => Some("the Account SID"),
+            _ => None,
+        }
+    }
+
     pub fn is_set(&self) -> bool {
-        !self.username.trim().is_empty() && !clean_list(&self.to).is_empty()
+        let account = match self.provider.as_str() {
+            "infobip" => !self.url_text().is_empty() && !self.api_key.trim().is_empty(),
+            "other" => !self.url_text().is_empty(),
+            _ => !self.username.trim().is_empty(),
+        };
+        account && !clean_list(&self.to).is_empty()
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.username.trim().is_empty() && self.to.iter().all(|t| t.trim().is_empty()) {
-            return Ok(());
+        if !SMS_PROVIDERS.iter().any(|(name, _)| *name == self.provider) {
+            return Err(format!("sms: the service is one of {}", SMS_PROVIDERS.map(|(n, _)| n).join(", ")));
         }
-        if self.username.trim().is_empty() {
-            return Err("sms: the account's username is needed".into());
+        let account_given = match self.needs_username() {
+            Some(_) => !self.username.trim().is_empty(),
+            None => !self.url_text().is_empty(),
+        };
+        if !account_given && self.to.iter().all(|t| t.trim().is_empty()) {
+            return Ok(()); // not used
+        }
+        if let Some(what) = self.needs_username() {
+            if self.username.trim().is_empty() {
+                return Err(format!("sms: {what} is needed"));
+            }
+        }
+        match self.provider.as_str() {
+            "infobip" if self.url_text().is_empty() => return Err("sms: Infobip's base URL (from its portal, e.g. xxxxx.api.infobip.com) is needed".into()),
+            "other" if !self.url_text().contains("{to}") || !self.url_text().contains("{message}") => {
+                return Err("sms: the address needs {to} and {message} in it (where the number and the text go)".into())
+            }
+            "twilio" if self.sender_id.as_deref().map(str::trim).unwrap_or("").is_empty() => {
+                return Err("sms: Twilio needs the number (or sender name) it sends from".into())
+            }
+            _ => {}
         }
         let to = clean_list(&self.to);
         if to.is_empty() || to.len() > MAX_RECIPIENTS {
@@ -138,24 +199,110 @@ impl Sms {
                 return Err(format!("sms: {number:?} is not a number like +255712345678"));
             }
         }
-        if let Some(url) = self.url.as_deref().filter(|u| !u.trim().is_empty()) {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err("sms: the address must start with http:// or https://".into());
-            }
+        let url = self.url_text();
+        if !url.is_empty() && self.provider != "infobip" && !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err("sms: the address must start with http:// or https://".into());
         }
-        if self.sender_id.as_deref().is_some_and(|s| s.chars().count() > 11) {
-            return Err("sms: the sender name is 11 letters at most".into());
+        // a Twilio sender is a phone number (+1...) or a name
+        let longest = if self.provider == "twilio" { 16 } else { 11 };
+        if self.sender_id.as_deref().is_some_and(|s| s.trim().chars().count() > longest) {
+            return Err(format!("sms: the sender name is {longest} letters at most"));
         }
         Ok(())
     }
 
-    fn address(&self) -> String {
-        match self.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-            Some(url) => url.to_string(),
-            None if self.username.trim() == "sandbox" => AFRICAS_TALKING_SANDBOX.into(),
-            None => AFRICAS_TALKING.into(),
+    fn name(&self) -> &'static str {
+        SMS_PROVIDERS.iter().find(|(n, _)| *n == self.provider).map(|(_, told)| *told).unwrap_or("the SMS gateway")
+    }
+
+    /// The server: `url` in place of the service's own (Infobip's is the account's; https:// added when left out).
+    fn server(&self, own: &str) -> String {
+        let url = self.url_text().trim_end_matches('/');
+        match url {
+            "" => own.to_string(),
+            _ if url.starts_with("http://") || url.starts_with("https://") => url.to_string(),
+            _ => format!("https://{url}"),
         }
     }
+
+    fn address(&self) -> String {
+        match self.provider.as_str() {
+            "beem" => self.server(BEEM) + "/v1/send",
+            "nextsms" => self.server(NEXTSMS) + "/api/sms/v1/text/single",
+            "twilio" => format!("{}/2010-04-01/Accounts/{}/Messages.json", self.server(TWILIO), form_encode(self.username.trim())),
+            "infobip" => self.server("") + "/sms/2/text/advanced",
+            "other" => self.url_text().to_string(),
+            _ => match self.url_text() {
+                "" if self.username.trim() == "sandbox" => AFRICAS_TALKING_SANDBOX.into(),
+                "" => AFRICAS_TALKING.into(),
+                url => url.to_string(),
+            },
+        }
+    }
+
+    fn sender(&self) -> Option<&str> {
+        self.sender_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// The request to the service for these numbers: (address, headers, body; None for a GET).
+    fn request(&self, numbers: &[String], message: &str) -> (String, Vec<String>, Option<String>) {
+        let bare: Vec<String> = numbers.iter().map(|n| n.trim_start_matches('+').to_string()).collect();
+        let basic = || format!("Authorization: Basic {}", base64(&format!("{}:{}", self.username.trim(), self.api_key.trim())));
+        let json = "Content-Type: application/json".to_string();
+        let form = "Content-Type: application/x-www-form-urlencoded".to_string();
+        match self.provider.as_str() {
+            "beem" => {
+                let recipients: Vec<_> = bare.iter().enumerate().map(|(i, n)| serde_json::json!({"recipient_id": i + 1, "dest_addr": n})).collect();
+                let body = serde_json::json!({"source_addr": self.sender().unwrap_or("INFO"), "schedule_time": "", "encoding": 0,
+                                              "message": message, "recipients": recipients});
+                (self.address(), vec![basic(), json], Some(body.to_string()))
+            }
+            "nextsms" => {
+                let mut body = serde_json::json!({"to": bare, "text": message});
+                if let Some(sender) = self.sender() {
+                    body["from"] = sender.into();
+                }
+                (self.address(), vec![basic(), json], Some(body.to_string()))
+            }
+            "twilio" => {
+                let body = format!("To={}&From={}&Body={}", form_encode(&numbers[0]), form_encode(self.sender().unwrap_or("")), form_encode(message));
+                (self.address(), vec![basic(), form], Some(body))
+            }
+            "infobip" => {
+                let destinations: Vec<_> = bare.iter().map(|n| serde_json::json!({"to": n})).collect();
+                let mut one = serde_json::json!({"destinations": destinations, "text": message});
+                if let Some(sender) = self.sender() {
+                    one["from"] = sender.into();
+                }
+                let body = serde_json::json!({"messages": [one]});
+                (self.address(), vec![format!("Authorization: App {}", self.api_key.trim()), json], Some(body.to_string()))
+            }
+            "other" => {
+                let address = self.address().replace("{to}", &form_encode(&numbers[0])).replace("{message}", &form_encode(message));
+                (address, vec![], None)
+            }
+            _ => {
+                let mut body = format!("username={}&to={}&message={}", form_encode(self.username.trim()), form_encode(&numbers.join(",")), form_encode(message));
+                if let Some(sender) = self.sender() {
+                    body.push_str(&format!("&from={}", form_encode(sender)));
+                }
+                (self.address(), vec![format!("apiKey: {}", self.api_key.trim()), form, "Accept: application/json".into()], Some(body))
+            }
+        }
+    }
+}
+
+/// Base64 (for HTTP Basic sign-in).
+fn base64(text: &str) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in text.as_bytes().chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { LETTERS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
 }
 
 fn curl() -> Command {
@@ -231,22 +378,39 @@ fn form_encode(text: &str) -> String {
 /// Sends `text` by SMS (cut at 300 letters: two messages at most).
 pub fn send_sms(sms: &Sms, text: &str) -> Result<(), String> {
     let message: String = text.chars().take(300).collect();
-    let mut form = format!("username={}&to={}&message={}", form_encode(sms.username.trim()), form_encode(&clean_list(&sms.to).join(",")), form_encode(&message));
-    if let Some(sender) = sms.sender_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        form.push_str(&format!("&from={}", form_encode(sender)));
-    }
-    let mut command = curl();
-    command.args(["-s", "-S", "-m", "20", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-w", "%{http_code}", "-X", "POST"]);
-    command.args(["-H", "Accept: application/json", "-H", "Content-Type: application/x-www-form-urlencoded"]);
-    command.args(["-H", &format!("apiKey: {}", sms.api_key.trim()), "--data-binary", "@-", &sms.address()]);
-    let code = run(command, Some(form.as_bytes()))?;
-    if code.starts_with('2') {
-        Ok(())
-    } else if code == "401" {
-        Err("the gateway refused the username or API key (401)".into())
+    let numbers = clean_list(&sms.to);
+    // Twilio and a web address take one number a request; the others all of them at once
+    let batches: Vec<Vec<String>> = if ["twilio", "other"].contains(&sms.provider.as_str()) {
+        numbers.iter().map(|n| vec![n.clone()]).collect()
     } else {
-        Err(format!("the gateway answered {code}"))
+        vec![numbers]
+    };
+    let mut errors = Vec::new();
+    for batch in batches.iter().filter(|b| !b.is_empty()) {
+        let (address, headers, body) = sms.request(batch, &message);
+        let mut command = curl();
+        command.args(["-s", "-S", "-m", "20", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-w", "%{http_code}"]);
+        for header in &headers {
+            command.args(["-H", header]);
+        }
+        if body.is_some() {
+            command.args(["-X", "POST", "--data-binary", "@-"]);
+        }
+        command.arg(&address);
+        let answer = run(command, body.as_deref().map(str::as_bytes)).and_then(|code| match code.as_str() {
+            c if c.starts_with('2') => Ok(()),
+            "401" | "403" => Err(format!("{} refused the account details ({code})", sms.name())),
+            _ => Err(format!("{} answered {code}", sms.name())),
+        });
+        if let Err(e) = answer {
+            if batches.len() > 1 {
+                errors.push(format!("{}: {e}", batch[0]));
+            } else {
+                errors.push(e);
+            }
+        }
     }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
 // --- the stream listener ---
@@ -442,5 +606,35 @@ mod tests {
         s.sender_id = Some("A name too long".into());
         assert!(s.validate().is_err());
         assert_eq!(form_encode("a b&c=+"), "a+b%26c%3D%2B");
+        assert_eq!((base64("a"), base64("ab"), base64("abc"), base64("key:secret")), ("YQ==".into(), "YWI=".into(), "YWJj".into(), "a2V5OnNlY3JldA==".into()));
+
+        // the other services: what each needs, where it goes
+        let to = vec!["+255712345678".to_string()];
+        let other = Sms { provider: "other".into(), to: to.clone(), url: Some("https://sms.example/send?to={to}".into()), ..Default::default() };
+        assert!(other.validate().is_err(), "no {{message}}");
+        let other = Sms { url: Some("https://sms.example/send?to={to}&text={message}".into()), ..other };
+        assert!(other.validate().is_ok() && other.is_set());
+        assert_eq!(other.request(&to, "dead air").0, "https://sms.example/send?to=%2B255712345678&text=dead+air");
+        let infobip = Sms { provider: "infobip".into(), api_key: "K".into(), to: to.clone(), ..Default::default() };
+        assert!(infobip.validate().is_err() && !infobip.is_set(), "no base URL");
+        let infobip = Sms { url: Some("abc12.api.infobip.com/".into()), ..infobip };
+        assert!(infobip.validate().is_ok() && infobip.is_set());
+        let (address, headers, body) = infobip.request(&to, "hi");
+        assert_eq!(address, "https://abc12.api.infobip.com/sms/2/text/advanced");
+        assert!(headers[0] == "Authorization: App K" && body.unwrap().contains(r#""destinations":[{"to":"255712345678"}]"#));
+        let twilio = Sms { provider: "twilio".into(), username: "AC1".into(), api_key: "T".into(), to: to.clone(), ..Default::default() };
+        assert!(twilio.validate().is_err(), "no sender");
+        let twilio = Sms { sender_id: Some("+15005550006".into()), ..twilio };
+        assert!(twilio.validate().is_ok());
+        let (address, headers, body) = twilio.request(&to, "hi");
+        assert_eq!(address, "https://api.twilio.com/2010-04-01/Accounts/AC1/Messages.json");
+        assert!(headers[0] == format!("Authorization: Basic {}", base64("AC1:T")) && body.unwrap() == "To=%2B255712345678&From=%2B15005550006&Body=hi");
+        let beem = Sms { provider: "beem".into(), username: "k".into(), api_key: "s".into(), to: to.clone(), ..Default::default() };
+        let (address, _, body) = beem.request(&to, "hi");
+        assert!(address == "https://apisms.beem.africa/v1/send" && body.unwrap().contains(r#""dest_addr":"255712345678""#));
+        let next = Sms { provider: "nextsms".into(), ..beem };
+        assert_eq!(next.request(&to, "hi").0, "https://messaging-service.co.tz/api/sms/v1/text/single");
+        assert!(Sms { provider: "nextsms".into(), to: to.clone(), ..Default::default() }.validate().is_err(), "no username");
+        assert!(Sms { provider: "pigeon".into(), ..Default::default() }.validate().is_err());
     }
 }

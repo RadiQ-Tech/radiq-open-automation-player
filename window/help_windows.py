@@ -210,8 +210,10 @@ skip the silent song, play a fallback file, playlist or folder when nothing is l
 this player sends) and the player listens to it like a listener does. If listeners hear silence, or the stream is down, while it plays, the window shows
 <b>STREAM SILENT</b> and the alerts are sent.</p>
 <p>The <b>E-mail</b> tab sends the alerts by e-mail: choose the <b>Provider</b> (Gmail, Outlook, Microsoft 365, Yahoo)
-and the server is filled in; for Gmail the password is an app password from Google Account › Security › App passwords. The <b>SMS</b> tab sends them by SMS through Africa's Talking
-(an account with credit; its username and API key). The line beside <b>Send a test alert</b> says who is told (it can be clicked once someone is); it saves and tries them all.</p>"""),
+and the server is filled in; for Gmail the password is an app password from Google Account › Security › App passwords. The <b>SMS</b> tab sends them by SMS: choose the <b>Service</b>
+(Africa's Talking, Beem Africa, NextSMS, Twilio, Infobip, or <i>Other</i>: any service that sends with a web address,
+with {to} and {message} in it) and fill in what it asks for (an account with credit). Numbers go with the country
+code: +255712345678. The line beside <b>Send a test alert</b> says who is told (it can be clicked once someone is); it saves and tries them all.</p>"""),
     ("options", "Options", """
 <p><i>Settings › Options…</i> (Ctrl+,) has:</p>
 <ul>

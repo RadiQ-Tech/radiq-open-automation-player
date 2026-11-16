@@ -537,7 +537,29 @@ def window_checks(media, appdata, engine, results):
     warned = (alarm.sms_warning.isHidden(), alarm.sms_warning.text(), alarm.email_warning.text())
     alarm.enabled.setChecked(False)
     off_said = "the alarm is off" in alarm.test_result.text()
+    # the SMS services: each its own fields (named as it names them); the body sent says which
+    form = alarm.sms_form
+    alarm.sms_provider.setCurrentIndex(alarm.sms_provider.findData("twilio"))
+    twilio = (form.labelForField(alarm.sms_user).text(), form.labelForField(alarm.sms_key).text(), form.isRowVisible(alarm.sms_address),
+              form.labelForField(alarm.sms_sender).text())
+    alarm.sms_key.setText("token")
+    alarm.sms_sender.setText("+15005550006")
+    twilio_body = alarm.alert()["sms"]
+    alarm.sms_provider.setCurrentIndex(alarm.sms_provider.findData("other"))
+    other = (form.isRowVisible(alarm.sms_user), form.isRowVisible(alarm.sms_key), form.isRowVisible(alarm.sms_address),
+             "SMS" in alarm.test_result.text())
+    alarm.sms_address.setText("https://sms.example/send?to={to}&text={message}")
+    other_body = alarm.alert()["sms"]
+    other_told = "SMS to 2 phones" in alarm.test_result.text()
     alarm.close()
+    results.append(check("Silence alarm › SMS: Service picks the fields (Twilio: Account SID, Auth token, From; Other: only the "
+                         "address); the body says which; who is told follows",
+                         twilio == ("Account SID", "Auth token", False, "From")
+                         and twilio_body["provider"] == "twilio" and twilio_body["sender_id"] == "+15005550006"
+                         and twilio_body["api_key"] == "token" and twilio_body["url"] is None
+                         and other == (False, False, True, False) and other_body["provider"] == "other"
+                         and other_body["username"] == "" and "api_key" not in other_body and other_body["url"].endswith("{message}") and other_told,
+                         (twilio, twilio_body, other, other_body, other_told)))
     results.append(check("Silence alarm: who is told shown live (no one: Send a test alert off; e-mail once it has a password); "
                          "Provider fills in the server (Gmail 587 STARTTLS, Yahoo 465 SSL); a number without its country code and "
                          "what isn't an address warned; the alarm off said",
