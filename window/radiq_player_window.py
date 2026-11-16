@@ -2592,29 +2592,38 @@ def server_text(server):
 
 
 class StreamServersDialog(QDialog):
-    """The streaming servers (up to 4): the station is sent to each one turned on, at its own quality."""
+    """The streaming servers (up to 4): the station is sent to each one turned on, at its own quality.
+    The engine always keeps one server's setup: one with no address is a blank, not listed (an empty list
+    says how to add one) and sent back turned off when every server is removed."""
 
     MAX = 4
+    HINT = ("No streaming servers yet. Add… to send the station to an Icecast or Shoutcast server "
+            "(its address, port and password come from your streaming provider).")
 
     def __init__(self, servers, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Streaming")
         self.resize(640, 320)
-        self.servers = [dict(s) for s in servers] or [{}]
+        servers = [dict(s) for s in servers]
+        self.blank = next((s for s in servers if not (s.get("host") or "").strip()), {})
+        self.servers = [s for s in servers if (s.get("host") or "").strip()]
         layout = QVBoxLayout(self)
         note = QLabel("The station is sent to every server turned on, each at its own quality "
                       "(e.g. a main server and a backup, or a low-quality stream for phones).")
         note.setWordWrap(True)
         layout.addWidget(note)
-        self.list = QListWidget()
+        self.list = HintList(self.HINT)
         self.list.setObjectName("bordered")
         self.list.doubleClicked.connect(lambda _: self.edit())
+        self.list.currentRowChanged.connect(lambda _: self.update_buttons())
         layout.addWidget(self.list)
         row = QHBoxLayout()
         self.add_button = make_button("Add…", self.add)
         row.addWidget(self.add_button)
-        row.addWidget(make_button("Edit…", self.edit))
-        row.addWidget(make_button("Remove", self.remove))
+        self.edit_button = make_button("Edit…", self.edit)
+        row.addWidget(self.edit_button)
+        self.remove_button = make_button("Remove", self.remove)
+        row.addWidget(self.remove_button)
         row.addStretch()
         layout.addLayout(row)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -2630,13 +2639,22 @@ class StreamServersDialog(QDialog):
             error = (server.get("state") or {}).get("error")
             if error:
                 self.list.item(self.list.count() - 1).setToolTip(error)
-        self.list.setCurrentRow(min(current, len(self.servers) - 1))
+        if self.servers:
+            self.list.setCurrentRow(min(current, len(self.servers) - 1))
         self.add_button.setEnabled(len(self.servers) < self.MAX)
+        self.add_button.setToolTip("" if len(self.servers) < self.MAX else f"At most {self.MAX} servers")
+        self.update_buttons()
+
+    def update_buttons(self):
+        """Edit… and Remove act on the selected server."""
+        chosen = 0 <= self.list.currentRow() < len(self.servers)
+        self.edit_button.setEnabled(chosen)
+        self.remove_button.setEnabled(chosen)
 
     def add(self):
         if len(self.servers) >= self.MAX:
             return
-        first = self.servers[0] if self.servers else {}
+        first = self.servers[0] if self.servers else self.blank
         # a new server starts with the station's details of the first
         info = {k: first[k] for k in ("name", "genre", "description", "url") if k in first}
         info["enabled"] = True
@@ -2660,17 +2678,16 @@ class StreamServersDialog(QDialog):
 
     def remove(self):
         row = self.list.currentRow()
-        if 0 <= row < len(self.servers) and len(self.servers) > 1:
+        if 0 <= row < len(self.servers):
             self.servers.pop(row)
             self.redraw(row)
-        elif len(self.servers) == 1:
-            # the last one: turned off instead (the engine keeps one server's setup)
-            self.servers[0]["enabled"] = False
-            self.redraw()
 
     def body(self):
         keep = ("enabled", "kind", "format", "stream_id", "host", "port", "mount", "user", "password", "bitrate", "name", "genre", "description", "url", "public")
-        return {"servers": [{k: s[k] for k in keep if k in s} for s in self.servers]}
+        # none left: the engine keeps one server's setup, a blank turned off (the station's details kept)
+        servers = self.servers or [{**{k: v for k, v in self.blank.items() if k in ("name", "genre", "description", "url", "public")},
+                                    "enabled": False, "host": ""}]
+        return {"servers": [{k: s[k] for k in keep if k in s} for s in servers]}
 
 
 class SilenceDialog(QDialog):

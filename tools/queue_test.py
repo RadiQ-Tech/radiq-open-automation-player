@@ -425,6 +425,22 @@ def window_checks(media, appdata, engine, results):
                          and turned_on == (False, -1, "Nothing (the music stops)", True, "Morning", True, True)
                          and turned_off == (True, "Morning") and loaded_on == (True, False, -1, False),
                          (off_first, turned_on, turned_off, loaded_on)))
+    # Streaming: the engine's blank server (no address) isn't listed as one; the empty list says how to add one;
+    # Edit…/Remove only with one selected; removing the last sends the blank back turned off
+    blank_only = w.StreamServersDialog([{"host": "", "port": 8000, "mount": "/live", "enabled": False, "name": "Radio Test"}])
+    empty = (blank_only.list.count(), "No streaming servers yet" in blank_only.list.hint, blank_only.edit_button.isEnabled(),
+             blank_only.remove_button.isEnabled(), blank_only.add_button.isEnabled(), blank_only.body()["servers"])
+    one = w.StreamServersDialog([{"host": "stream.example.com", "port": 8000, "mount": "/live", "enabled": True, "kind": "icecast"}])
+    listed = (one.list.count(), "stream.example.com" in one.list.item(0).text(), one.edit_button.isEnabled(), one.remove_button.isEnabled())
+    one.remove()
+    removed = (one.list.count(), one.edit_button.isEnabled(), one.body()["servers"])
+    blank_only.close()
+    one.close()
+    results.append(check("Streaming: no server shows an empty list with how to add one (not \"(no address)\"), Edit…/Remove only "
+                         "with one selected, the last removed sends a blank turned off",
+                         empty == (0, True, False, False, True, [{"enabled": False, "host": "", "name": "Radio Test"}])
+                         and listed == (1, True, True, True) and removed == (0, False, [{"enabled": False, "host": ""}]),
+                         (empty, listed, removed)))
     window.show_music({"categories": [{"name": "Bongo", "folders": []}, {"name": "Gospel", "folders": []}],
                        "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
                        "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)
