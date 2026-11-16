@@ -329,7 +329,23 @@ def window_checks(media, appdata, engine, results):
     fits = all(box.width() >= box.fontMetrics().horizontalAdvance(box.text()) + 30 for box in (voice.lead, voice.before, voice.after))
     shown = (hint, voice.edit_button.isEnabled() or voice.delete_button.isEnabled(), voice.insert_button.isEnabled(),
              voice.recording(), voice.lead.suffix(), fits)
+    # recording with no sound at all from the input (a mic muted in Windows): said after 2 s, gone with sound
+    real_status = window.status
+    window.status = {**(real_status or {}), "mic": {"level_db": -100.0, "recording": True}}
+    voice.started = w.datetime.now()
+    voice.watch_input()
+    early = voice.silent.isVisible()
+    voice.quiet_since = w.datetime.now() - w.timedelta(seconds=3)
+    voice.watch_input()
+    warned = voice.silent.isVisible()
+    window.status = {**(real_status or {}), "mic": {"level_db": -24.0, "recording": True}}
+    voice.watch_input()
+    cleared = not voice.silent.isVisible()
+    voice.started = None
+    window.status = real_status
     voice.close()
+    results.append(check("...recording and no sound from the mic (muted in Windows): a warning after 2 s, gone when sound comes",
+                         not early and warned and cleared, (early, warned, cleared)))
     voice_names = (w.voice_track_text({"name": "2026-11-15 202641", "seconds": 4.2}),
              w.voice_track_text({"name": "2026-11-15 090502 Link into the news", "seconds": 31}))
     results.append(check("...a recording's name as words: \"Voice track · 15 Nov 2026, 8:26 PM · 0:04\" (the file has 202641)",

@@ -340,6 +340,7 @@ QLabel#title {{ font-size: 21pt; font-weight: 600; color: {TEXT_STRONG}; }}
 QLabel#clock {{ font-size: 26pt; font-weight: 300; color: {TEXT}; }}
 QLabel#muted {{ color: {TEXT_DIM}; }}
 QLabel#faint {{ color: {TEXT_FAINT}; }}
+QLabel#warning {{ color: {WARN_TEXT}; }}
 QLabel#section {{ color: {TEXT_FAINT}; font-size: 8pt; font-weight: 700; }}
 QLabel#time {{ color: {TEXT_DIM}; font-size: 9pt; }}
 QLabel#badge {{ border-radius: 10px; padding: 3px 12px; font-weight: 700; font-size: 8pt; }}
