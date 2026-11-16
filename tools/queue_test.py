@@ -488,6 +488,27 @@ def window_checks(media, appdata, engine, results):
                            "state": {"connected": True, "listeners": 3, "peak_listeners": 7}})
     one_heard = w.listeners_text({"listeners": 1})
     toggled.close()
+    # Mic / line inputs: Windows' default named (the one it is now), the dip said in words, mic 1's Remove off
+    # with why, the engine's test signal not offered as an input
+    inputs = w.InputsDialog({"devices": ["Internal Microphone (AMD Audio Device)", "test-tone"], "inputs": [
+        {"device": "", "gain_db": 0, "duck_db": -12, "state": {"input": "Internal Microphone (AMD Audio Device)"}},
+        {"name": "Guest", "device": "USB Mic", "gain_db": 3, "duck_db": 0}]})
+    lines = [inputs.list.item(i).text() for i in range(inputs.list.count())]
+    inputs.list.setCurrentRow(0)
+    first_remove = (inputs.remove_button.isEnabled(), "voice tracks" in inputs.remove_button.toolTip())
+    inputs.list.setCurrentRow(1)
+    second_remove = inputs.remove_button.isEnabled()
+    device_box = w.InputDialog({"devices": ["Internal Microphone (AMD Audio Device)", "test-tone"], "device": ""}, inputs, 1)
+    offered = [device_box.device.itemText(i) for i in range(device_box.device.count())]
+    device_box.close()
+    inputs.close()
+    results.append(check("Mic / line inputs: Windows' default input named, \"dips the music 12 dB\", mic 1's Remove off with why, "
+                         "the test signal not offered",
+                         lines == ["Mic 1   ·  Windows' default (Internal Microphone (AMD Audio Device)), gain +0 dB, dips the music 12 dB",
+                                   "Guest   ·  USB Mic, gain +3 dB, music not dipped"]
+                         and first_remove == (False, True) and second_remove
+                         and offered == ["No input", "Windows' default input", "Internal Microphone (AMD Audio Device)"],
+                         (lines, first_remove, second_remove, offered)))
     results.append(check("Streaming: Stop stops the selected server at once (kept in the list, \"stopped\", its password kept), "
                          "Start sends it again; OK needn't send it again; its listeners shown",
                          before == ("Stop", True) and stopped == (1, False, 1, True, "Start", True, True)

@@ -863,9 +863,10 @@ class InputDialog(QDialog):
         form.addRow("Name", self.name)
         self.device = QComboBox()
         self.device.addItem("No input", None)
-        self.device.addItem("Default input", "")
+        self.device.addItem("Windows' default input", "")
         for name in info.get("devices", []):
-            self.device.addItem(name, name)
+            if name != TEST_INPUT:   # the engine's test signal (for the tests): kept only if already chosen
+                self.device.addItem(name, name)
         current = info.get("device")
         index = self.device.findData(current) if current is not None else 0
         if current and index < 0:
@@ -944,6 +945,9 @@ class InputDialog(QDialog):
                 "low_cut_hz": self.low_cut.currentData(), "presence_db": self.presence.value(), "de_esser": self.de_esser.currentData()}
 
 
+TEST_INPUT = "test-tone"   # the engine's built-in test signal: not offered as an input
+
+
 class InputsDialog(QDialog):
     """The mics and line inputs (up to 4): each is opened on its own; voice tracks are recorded from mic 1."""
 
@@ -963,6 +967,8 @@ class InputsDialog(QDialog):
         self.list = QListWidget()
         self.list.setObjectName("bordered")
         self.list.doubleClicked.connect(lambda _: self.edit())
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
         layout.addWidget(self.list)
         row = QHBoxLayout()
         self.add_button = make_button("Add…", self.add)
@@ -987,7 +993,7 @@ class InputsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.list.currentRowChanged.connect(lambda row: self.remove_button.setEnabled(row > 0))
+        self.list.currentRowChanged.connect(lambda _: self.update_remove())
         self.redraw()
         self.api = getattr(parent, "api", None)
         self.poll = QTimer(self)
@@ -1016,10 +1022,17 @@ class InputsDialog(QDialog):
     def text(number, item):
         name = item.get("name") or f"Mic {number}"
         device = item.get("device")
-        where = "no input" if device is None else "default input" if device == "" else device
         state = item.get("state") or {}
+        if device is None:
+            where = "no input"
+        elif device == "":   # Windows' default: the one it is now
+            where = f"Windows' default ({state['input']})" if state.get("input") else "Windows' default input"
+        else:
+            where = device
         how = "  ·  open" if state.get("open") else f"  ·  ⚠ {state['error']}" if state.get("error") else ""
-        return f"{name}   ·  {where}, gain {item.get('gain_db', 0):+g} dB, music -{abs(item.get('duck_db', -12)):g} dB{how}"
+        dip = abs(item.get("duck_db", -12))
+        music = f"dips the music {dip:g} dB" if dip else "music not dipped"
+        return f"{name}   ·  {where}, gain {item.get('gain_db', 0):+g} dB, {music}{how}"
 
     def redraw(self, current=0):
         self.list.clear()
@@ -1027,7 +1040,15 @@ class InputsDialog(QDialog):
             self.list.addItem(self.text(number, item))
         self.list.setCurrentRow(min(current, len(self.inputs) - 1))
         self.add_button.setEnabled(len(self.inputs) < self.MAX)
-        self.remove_button.setEnabled(self.list.currentRow() > 0)
+        self.add_button.setToolTip("" if len(self.inputs) < self.MAX else f"At most {self.MAX} inputs")
+        self.update_remove()
+
+    def update_remove(self):
+        """Remove: not mic 1 (voice tracks are recorded from it; set it to "No input" with Edit… instead)."""
+        row = self.list.currentRow()
+        self.remove_button.setEnabled(row > 0)
+        self.remove_button.setToolTip("Mic 1 stays: voice tracks are recorded from it (Edit… it and choose \"No input\" "
+                                      "to turn it off)" if row == 0 else "")
 
     def add(self):
         if len(self.inputs) >= self.MAX:
