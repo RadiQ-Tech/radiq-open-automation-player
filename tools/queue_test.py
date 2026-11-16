@@ -436,11 +436,40 @@ def window_checks(media, appdata, engine, results):
     removed = (one.list.count(), one.edit_button.isEnabled(), one.body()["servers"])
     blank_only.close()
     one.close()
+    # whether a server is connected: a new one "not started yet" (not "connecting…"), then what the engine says,
+    # checked every 2 s while the window is open: connected (green, since, MB sent), or not connected (red, why)
+    class FakeApi:
+        def __init__(self):
+            self.state = {"connected": True, "since": "2026-11-16T16:31:05", "bytes": 3_400_000, "error": None}
+        def call(self, method, path, body=None, done=None):
+            done({"servers": [{"kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live",
+                               "enabled": True, "state": dict(self.state)}]}, None)
+    fake = FakeApi()
+    live = w.StreamServersDialog([], api=fake)
+    live.servers.append({"kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live", "enabled": True, "unsaved": True})
+    live.redraw(0)
+    live.refresh()
+    not_started = live.list.item(0).text()
+    live.servers[0].pop("unsaved")
+    live.refresh()
+    connected = (live.list.item(0).text(), live.list.item(0).foreground().color().name() == w.QColor(w.theme.GREEN).name())
+    fake.state = {"connected": False, "error": "wrong password (HTTP 401)", "bytes": 0}
+    live.refresh()
+    down = (live.list.item(0).text(), live.list.item(0).foreground().color().name() == w.QColor(w.theme.RED).name(),
+            live.list.item(0).toolTip())
+    watching = live.watch.isActive() and live.watch.interval() == 2000 and "unsaved" not in str(live.body())
+    live.close()
     results.append(check("Streaming: no server shows an empty list with how to add one (not \"(no address)\"), Edit…/Remove only "
                          "with one selected, the last removed sends a blank turned off",
                          empty == (0, True, False, False, True, [{"enabled": False, "host": "", "name": "Radio Test"}])
                          and listed == (1, True, True, True) and removed == (0, False, [{"enabled": False, "host": ""}]),
                          (empty, listed, removed)))
+    results.append(check("Streaming: connected or not shown live (every 2 s): a new server \"not started yet\", then connected in green "
+                         "(since 4:31 PM, MB sent), not connected in red with why",
+                         "not started yet" in not_started and "connecting" not in not_started
+                         and connected == ("stream.example.com:8000/live   ·  Icecast, MP3 128 kbps   ·  ● connected since 4:31 PM, 3.4 MB sent", True)
+                         and down[0].endswith("⚠ not connected: wrong password (HTTP 401)") and down[1] and "401" in down[2] and watching,
+                         (not_started, connected, down, watching)))
     window.show_music({"categories": [{"name": "Bongo", "folders": []}, {"name": "Gospel", "folders": []}],
                        "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
                        "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)

@@ -2571,6 +2571,18 @@ class StreamDialog(QDialog):
         return config
 
 
+def server_colour(server):
+    """Green when connected, red when it can't connect, None otherwise (off, not started, connecting)."""
+    state = server.get("state") or {}
+    if not server.get("enabled") or server.get("unsaved"):
+        return None
+    return theme.GREEN if state.get("connected") else theme.RED if state.get("error") else None
+
+
+def same_server(a, b):
+    return all(a.get(k) == b.get(k) for k in ("kind", "host", "port", "mount", "format", "stream_id"))
+
+
 def server_text(server):
     """One line for a streaming server: where, the quality, and how it is."""
     icecast = server.get("kind", "icecast") == "icecast"
@@ -2580,11 +2592,15 @@ def server_text(server):
     state = server.get("state") or {}
     if not server.get("enabled"):
         how = "off"
+    elif server.get("unsaved"):   # added or changed here: the engine has it once OK is pressed
+        how = "not started yet: OK starts it"
     elif state.get("connected"):
-        how = "● connected"
+        since = (state.get("since") or "").partition("T")[2][:5]
+        sent = state.get("bytes", 0) / 1e6
+        how = "● connected" + (f" since {time_12(since)}" if since else "") + (f", {sent:.1f} MB sent" if sent >= 0.1 else "")
     elif state.get("error"):
         error = state["error"]
-        how = "⚠ " + (error if len(error) <= 50 else error[:48] + "…")
+        how = "⚠ not connected: " + (error if len(error) <= 50 else error[:48] + "…")
     else:
         how = "connecting…"
     form = "Ogg" if server.get("format") == "ogg" else "MP3"
@@ -2600,10 +2616,11 @@ class StreamServersDialog(QDialog):
     HINT = ("No streaming servers yet. Add… to send the station to an Icecast or Shoutcast server "
             "(its address, port and password come from your streaming provider).")
 
-    def __init__(self, servers, parent=None):
+    def __init__(self, servers, parent=None, api=None):
         super().__init__(parent)
         self.setWindowTitle("Streaming")
-        self.resize(640, 320)
+        self.resize(780, 340)   # a server's line whole, with why it isn't connected
+        self.api = api
         servers = [dict(s) for s in servers]
         self.blank = next((s for s in servers if not (s.get("host") or "").strip()), {})
         self.servers = [s for s in servers if (s.get("host") or "").strip()]
@@ -2614,6 +2631,7 @@ class StreamServersDialog(QDialog):
         layout.addWidget(note)
         self.list = HintList(self.HINT)
         self.list.setObjectName("bordered")
+        self.list.setItemDelegate(theme.TextColours(self.list))   # connected green, not connected red
         self.list.doubleClicked.connect(lambda _: self.edit())
         self.list.currentRowChanged.connect(lambda _: self.update_buttons())
         layout.addWidget(self.list)
@@ -2626,19 +2644,49 @@ class StreamServersDialog(QDialog):
         row.addWidget(self.remove_button)
         row.addStretch()
         layout.addLayout(row)
+        where = QLabel("Whether each server is connected shows here (checked every 2 s) and, all the time, at the "
+                       "bottom of the main window: ● Streaming in green, or ● Stream down in red.")
+        where.setObjectName("muted")
+        where.setWordWrap(True)
+        layout.addWidget(where)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.redraw()
+        self.watch = QTimer(self)   # the servers' state while the window is open
+        self.watch.timeout.connect(self.refresh)
+        if api is not None:
+            self.watch.start(2000)
+
+    def refresh(self):
+        def got(info, error):
+            if error or not isinstance(info, dict):
+                return
+            live = info.get("servers") or []
+            changed = False
+            for server in self.servers:
+                if server.get("unsaved"):
+                    continue
+                match = next((s for s in live if same_server(s, server)), None)
+                if match is not None and match.get("state") != server.get("state"):
+                    server["state"] = match.get("state")
+                    changed = True
+            if changed:
+                self.redraw(self.list.currentRow())
+        self.api.call("GET", "/streams", done=got)
 
     def redraw(self, current=0):
         self.list.clear()
         for server in self.servers:
             self.list.addItem(server_text(server))
+            item = self.list.item(self.list.count() - 1)
+            colour = server_colour(server)
+            if colour:
+                item.setForeground(QColor(colour))
             error = (server.get("state") or {}).get("error")
             if error:
-                self.list.item(self.list.count() - 1).setToolTip(error)
+                item.setToolTip(error)
         if self.servers:
             self.list.setCurrentRow(min(current, len(self.servers) - 1))
         self.add_button.setEnabled(len(self.servers) < self.MAX)
@@ -2660,7 +2708,7 @@ class StreamServersDialog(QDialog):
         info["enabled"] = True
         dialog = StreamDialog(info, self)
         if dialog.exec():
-            self.servers.append(dialog.config())
+            self.servers.append({**dialog.config(), "unsaved": True})
             self.redraw(len(self.servers) - 1)
 
     def edit(self):
@@ -2671,8 +2719,9 @@ class StreamServersDialog(QDialog):
         if dialog.exec():
             old = self.servers[row]
             new = dialog.config()
-            new["state"] = old.get("state") if all(new.get(k) == old.get(k) for k in ("kind", "host", "port", "mount", "format", "stream_id")) else {}
+            new["state"] = old.get("state") if same_server(new, old) else {}
             new["password_set"] = bool(new.get("password")) or old.get("password_set", False)
+            new["unsaved"] = True   # the engine has the change once OK is pressed
             self.servers[row] = new
             self.redraw(row)
 
@@ -5284,7 +5333,7 @@ class StudioWindow(QMainWindow):
             if error:
                 QMessageBox.warning(self, "Streaming", error)
                 return
-            dialog = StreamServersDialog((info or {}).get("servers", []), self)
+            dialog = StreamServersDialog((info or {}).get("servers", []), self, self.api)
             if dialog.exec():
                 self.footer.setText("Connecting the streams…")
                 self.api.call("POST", "/streams", dialog.body(), self.stream_saved)
@@ -5294,7 +5343,8 @@ class StudioWindow(QMainWindow):
         if error:
             QMessageBox.warning(self, "Streaming", error)
         else:
-            self.footer.setText("Streaming saved")
+            self.footer.setText("Streaming saved: connecting (the bottom bar shows ● Streaming once connected, "
+                                "Settings › Streaming… each server)")
 
     def edit_silence(self):
         def got(alert, error):
