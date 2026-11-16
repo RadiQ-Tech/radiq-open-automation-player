@@ -118,6 +118,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tools/guide_test.py
 
+      - name: No undefined names in the window and tools
+        if: success() || failure()
+        run: python tools/names_test.py
+
       - name: The window opens
         if: success() || failure()
         env:

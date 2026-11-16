@@ -95,7 +95,7 @@ def window_command():
     return f'"{quiet if quiet.exists() else python}" "{Path(__file__).resolve()}"'
 
 
-def configured_apican(config=None):
+def configured_api(config=None):
     """The engine's address from its config.json ("0.0.0.0", every network, is reached at 127.0.0.1 here)."""
     config = engine_config() if config is None else config
     listen = (config.get("listen") or "").replace("0.0.0.0", "127.0.0.1")

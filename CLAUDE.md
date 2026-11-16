@@ -124,6 +124,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.
+- `python tools/names_test.py` - every name the window's and tools' code uses is defined (no engine, no Qt; ast):
+  catches a typo or a word typed into a file by accident (line 98 became `def configured_apican(` twice, and
+  only start-up failed): 1 check. Run it before committing window changes.
 - `python tools/intro_test.py` - quiet intros start sooner (port 9361): found, to the ms, not for a loud
   start or outside the library, after a mix point, expected starts vs the play log, the limit, off: 12 checks.
 - `python tools/import_test.py` - cue points from mAirList's .mmd and RadioBOSS's database (port 9359):
