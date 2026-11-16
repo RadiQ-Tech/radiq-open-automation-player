@@ -512,6 +512,24 @@ class MoodPicker(QPushButton):
         self.changed.emit()
 
 
+class GuardedDialog(QDialog):
+    """A window that asks `may_close()` before it closes (by Close, its X or Escape): unsaved changes."""
+
+    def __init__(self, parent, may_close):
+        super().__init__(parent)
+        self.may_close = may_close
+
+    def closeEvent(self, event):
+        if self.may_close():
+            event.accept()
+        else:
+            event.ignore()
+
+    def reject(self):
+        if self.may_close():
+            super().reject()
+
+
 class TicksPicker(QPushButton):
     """A dropdown of ticks (the hours or days an hour clock runs): `items` are (value, label); `quick` are
     (label, values) shortcuts (All day, Weekdays…). It shows `summary(values)`, or `empty` when none is ticked."""
@@ -3484,7 +3502,7 @@ class StudioWindow(QMainWindow):
         open_music.setToolTip("Categories, hour clocks, the week and the rules")
         open_music.clicked.connect(self.show_music_window)
         self.tabs.setCornerWidget(open_music, Qt.Corner.TopRightCorner)
-        self.music_window = QDialog(self)
+        self.music_window = GuardedDialog(self, self.music_may_close)
         self.music_window.setWindowTitle("Music scheduling")
         self.music_window.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.music_window.resize(1180, 760)
@@ -3493,12 +3511,19 @@ class StudioWindow(QMainWindow):
         holder.addWidget(self.build_music(), 1)
         row = QHBoxLayout()
         row.setContentsMargins(10, 4, 10, 6)
-        row.addStretch()
+        # what Save did and what comes next (it was only told in the main window's footer, behind this one)
+        self.music_status = QLabel("")
+        self.music_status.setWordWrap(True)
+        self.music_status.setTextFormat(Qt.TextFormat.RichText)
+        self.music_status.linkActivated.connect(self.music_status_link)
+        row.addWidget(self.music_status, 1)
+        row.addSpacing(12)
         save = QPushButton("Save")
         save.setObjectName("primary")
         save.setMinimumWidth(110)
         save.setToolTip("Save everything in this window: categories, clocks, the week, the rules and timing")
         save.clicked.connect(self.save_music)
+        self.music_save_button = save
         row.addWidget(save)
         close = QPushButton("Close")
         close.clicked.connect(self.music_window.close)
@@ -4294,7 +4319,7 @@ class StudioWindow(QMainWindow):
         top = QHBoxLayout()
         self.music_on = QCheckBox("Fill the queue automatically from the hour clocks")
         self.music_on.setToolTip("While playing, the queue is kept topped up with songs; timed events still cut in")
-        self.music_on.clicked.connect(lambda on: self.api.call("POST", "/music/enabled", {"value": on}, self.music_saved))
+        self.music_on.clicked.connect(self.set_music_on)
         top.addWidget(self.music_on)
         top.addStretch()
         self.music_info = QLabel("")
@@ -5482,7 +5507,12 @@ class StudioWindow(QMainWindow):
     # --- music scheduling ---
 
     def show_music_window(self):
+        self.music_saved_at = None
         self.load_music()
+        if not hasattr(self, "music_watch"):   # "Unsaved changes" and the next step, kept up to date while it is open
+            self.music_watch = QTimer(self)
+            self.music_watch.timeout.connect(lambda: self.music_window.isVisible() and self.tell_music())
+            self.music_watch.start(1000)
         self.music_window.show()
         self.music_window.raise_()
         self.music_window.activateWindow()
@@ -5518,6 +5548,8 @@ class StudioWindow(QMainWindow):
         now = music.get("clock_now")
         self.music_info.setText(f"Now: {now} clock" if now else "Now: no clock (any song of the library)")
         self.redraw_music()
+        self.music_saved_body = self.music_body()   # what the engine has: edits are told against it
+        self.tell_music()
 
     def redraw_music(self, keep_clock=None):
         music = self.music
@@ -5764,12 +5796,26 @@ class StudioWindow(QMainWindow):
             self.cells[(index.column() + 1, index.row())] = name
         self.redraw_music()
 
-    def save_music(self):
+    def set_music_on(self, on):
+        """Fill the queue…: saved at once, by itself (what else is being edited stays as it is)."""
+        def done(music, error):
+            if error:
+                QMessageBox.warning(self.music_window, "Music scheduling", error)
+                self.music_on.setChecked(not on)
+                return
+            self.music["enabled"] = on
+            if isinstance(music, dict) and "clock_now" in music:
+                now = music.get("clock_now")
+                self.music_info.setText(f"Now: {now} clock" if now else "Now: no clock (any song of the library)")
+            self.footer.setText("Music scheduling on: the queue fills itself" if on else "Music scheduling off")
+            self.tell_music(saved=None)
+        self.api.call("POST", "/music/enabled", {"value": on}, done)
+
+    def music_body(self):
+        """Everything in the window as POST /api/music takes it (None before it is loaded)."""
         if not self.music:
-            return
-        self.set_clock_moods()  # typed but not yet left
+            return None
         default = None if self.default_clock.currentIndex() <= 0 else self.default_clock.currentText()
-        self.default_name = default
         body = {
             "enabled": self.music_on.isChecked(),
             "categories": [{k: c[k] for k in ("name", "folders", "song_separation_minutes", "artist_separation_minutes") if c.get(k) is not None}
@@ -5787,15 +5833,94 @@ class StudioWindow(QMainWindow):
                        "filler": None if self.timing_filler.currentIndex() <= 0 else self.timing_filler.currentText(),
                        "max_overrun_seconds": self.timing_overrun.value()},
         }
+        return json.loads(json.dumps(body))   # a copy: the snapshot mustn't share lists with the window
+
+    def music_changed(self):
+        """Edited since it was loaded or saved (Fill the queue… saves by itself: not counted)."""
+        body = self.music_body()
+        if body is None or getattr(self, "music_saved_body", None) is None:
+            return False
+        strip = lambda b: {k: v for k, v in b.items() if k != "enabled"}  # noqa: E731
+        return json.dumps(strip(body), sort_keys=True) != json.dumps(strip(self.music_saved_body), sort_keys=True)
+
+    def save_music(self):
+        if not self.music:
+            return
+        self.set_clock_moods()  # typed but not yet left
+        body = self.music_body()
+        self.default_name = body["default_clock"]
+        self.music_save_button.setEnabled(False)
+        self.music_status.setText("Saving…")
         self.api.call("POST", "/music", body, self.music_saved)
 
     def music_saved(self, music, error):
+        self.music_save_button.setEnabled(True)
         if error:
-            QMessageBox.warning(self, "Music scheduling", error)
-            self.load_music()
+            self.music_status.setText(f"<span style='color:{theme.RED}'>⚠ Not saved: {html.escape(error)}</span>")
+            QMessageBox.warning(self.music_window, "Music scheduling", f"Not saved: {error}")
             return
         self.show_music(music, None)
         self.footer.setText("Music scheduling saved")
+        self.tell_music(saved=datetime.now())
+
+    def music_next_step(self):
+        """What is still missing for music scheduling to fill the queue, in a line (None: nothing)."""
+        music = self.music or {}
+        categories = music.get("categories", [])
+        clocks = music.get("clocks", [])
+        if not categories:
+            return "Next: add a category (Categories › Add…): a name and the folders of its songs."
+        empty = [c["name"] for c in categories if c.get("tracks") == 0]
+        if empty:
+            return (f"⚠ {', '.join(empty[:3])} {'has' if len(empty) == 1 else 'have'} no songs: check {'its' if len(empty) == 1 else 'their'} "
+                    "folders (they must be in the music folders).")
+        if not clocks:
+            return "Next: make an hour clock (Hour clocks › New…) and add categories to it."
+        idle = [c["name"] for c in clocks if not c.get("slots")]
+        if idle:
+            return (f"Next: add categories to {', '.join(idle[:3])} (select {'it' if len(idle) == 1 else 'each'} and Add): "
+                    f"{'it plays' if len(idle) == 1 else 'they play'} nothing yet, so {'its' if len(idle) == 1 else 'their'} "
+                    "hours play any song.")
+        if not any(self.cells.values()) and not self.default_name:
+            return "Next: put the clocks on the week (select hours, choose a clock, Set) or choose one for Other hours."
+        if not self.music_on.isChecked():
+            return "Music scheduling is off. <a href='on'>Turn it on</a> to let the queue fill itself from the clocks."
+        now = music.get("clock_now")
+        return f"Music scheduling is on: the queue fills itself{f' (now from {html.escape(now)})' if now else ''}."
+
+    def tell_music(self, saved=None):
+        """The line beside Save: saved (when), unsaved changes, and what comes next."""
+        if saved is not None:
+            self.music_saved_at = saved
+        parts = []
+        if self.music_changed():
+            parts.append(f"<span style='color:{theme.WARN_TEXT}'>Unsaved changes: Save keeps them.</span>")
+        elif getattr(self, "music_saved_at", None):
+            parts.append(f"<span style='color:{theme.OK_TEXT}'>✓ Saved at {time_12(self.music_saved_at.strftime('%H:%M'))}.</span>")
+        step = self.music_next_step()
+        if step:
+            parts.append(step)
+        self.music_status.setText("  ".join(parts))
+
+    def music_status_link(self, link):
+        if link == "on":
+            self.music_on.setChecked(True)
+            self.set_music_on(True)
+
+    def music_may_close(self):
+        """Closing with unsaved changes: Save, Discard or Cancel."""
+        if not self.music_changed():
+            return True
+        answer = QMessageBox.question(self.music_window, "Music scheduling", "Save the changes to music scheduling?",
+                                      QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                                      | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Save)
+        if answer == QMessageBox.StandardButton.Cancel:
+            return False
+        if answer == QMessageBox.StandardButton.Save:
+            self.save_music()
+        else:
+            self.music_saved_body = self.music_body()   # discarded: the window loads the saved ones when opened again
+        return True
 
     def refresh_lists(self):
         if self.library_scanning:

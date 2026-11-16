@@ -421,6 +421,41 @@ def window_checks(media, appdata, engine, results):
                          "Any mood; Song rules offers them and Other mood…",
                          mood_shown == (["Love", "Romantic"], "Taarab", ["Love", "Worship", "Taarab nights"], (8, False, True),
                                         ("", True), True, True), mood_shown))
+    # Save's line: what comes next (a clock without categories), "Unsaved changes" once edited, Close asks
+    # (Discard closes), and ticking Fill the queue… keeps what is being edited
+    window.show_music({"categories": [{"name": "Bongo", "folders": ["D:/m"], "tracks": 25}],
+                       "clocks": [{"name": "Morning", "slots": ["Bongo"]}, {"name": "Midday", "slots": []}],
+                       "grid": [{"days": [1], "hours": [6], "clock": "Morning"}], "enabled": False}, None)
+    next_step = window.music_status.text()
+    clean = not window.music_changed()
+    window.song_gap.setValue(window.song_gap.value() + 5)
+    window.tell_music()
+    edited = window.music_changed() and "Unsaved changes" in window.music_status.text()
+    asked_close = []
+    real_question = w.QMessageBox.question
+    w.QMessageBox.question = lambda *a, **k: asked_close.append(a[2]) or w.QMessageBox.StandardButton.Cancel
+    kept_open = window.music_may_close() is False
+    w.QMessageBox.question = lambda *a, **k: w.QMessageBox.StandardButton.Discard
+    discarded = window.music_may_close() is True and not window.music_changed()
+    w.QMessageBox.question = real_question
+    window.song_gap.setValue(window.song_gap.value() + 5)
+    gap_before = window.song_gap.value()
+    window.music_on.setChecked(True)
+    window.set_music_on(True)
+    for _ in range(100):
+        app.processEvents()
+        time.sleep(0.02)
+    kept_edit = window.song_gap.value() == gap_before and window.music_changed()
+    window.set_music_on(False)
+    window.music_on.setChecked(False)
+    for _ in range(50):
+        app.processEvents()
+        time.sleep(0.02)
+    save_line = ("Midday" in next_step and "Add" in next_step, clean, edited, kept_open and bool(asked_close), discarded, kept_edit)
+    window.music_window.may_close = lambda: True   # the checks after edit it and close it without asking
+    results.append(check("Music scheduling's Save line: the next step (a clock without categories), unsaved changes told, Close asks "
+                         "(Cancel stays, Discard closes), Fill the queue… keeps the edits",
+                         save_line == (True, True, True, True, True, True), (next_step, save_line)))
     # a category whose folder isn't in the music folders: said in the list, and OK offers to add it (the library
     # then reads it); one inside them asks nothing
     inside_and_out = w.outside_music([r"D:\Music\Bongo", r"d:\music", r"D:\Musical", r"E:\Reggae"], [r"D:\Music"])
