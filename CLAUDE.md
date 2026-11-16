@@ -76,7 +76,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   next song as much later). 41 checks.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
-  song and artist separation, no gaps, an event cutting in, turned off: 13 checks.
+  song and artist separation, no gaps, an event cutting in, turned off, started and stopped by the clocks
+  (`start_stop`: on in a clock's hours, Stop kept, outside only what was queued by hand, then stopped): 15 checks.
 - `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
   the play log, stop, while paused, errors, groups, the jingles' volume and a button's own, a button's own
   dip, looping without a gap, the volume and dip changed while one plays, a group's own volume: 26 checks.
@@ -132,7 +133,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once: 96 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once, Start and stop the music on its own: 97 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
@@ -191,6 +192,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Picking is `Engine::picker` (what the rules remember) + `Engine::pick` (one song), used by `fill`
   and by `make_plan`. Plans (`plans.rs`, `State::plans`, `plans.json`): an hour's items made ahead;
   `fill` takes them (`take_planned`, `Plan::taken`) when the expected start is in that hour.
+  Started and stopped by the clocks (`Setup::start_stop`, off by default): `Engine::start_stop_music` (each
+  tick) plays on the edge into hours the grid gives a clock (`music_due`; `State::music_due` remembers the
+  last tick, so Stop in them is kept), and outside them takes the scheduler's picks (`auto`) out of the queue
+  and stops once nothing is on air or queued; `fill` picks nothing outside them; `music_ends_after` is a
+  timing target (`target_after`'s `end`); `clock_at` ignores `default_clock` then.
 - The window's watchdog (`window/window_watchdog.py`, no Qt): `radiq_player_window.py` runs it first (unless
   `RADIQ_WINDOW_CHILD=1` or `--no-watchdog`); the window is its child, touches `window.alive` every 2 s (hung
   after 45 s), exits 0 when closed on purpose, `REOPEN` (75) for a new theme; it ends with `os._exit` (Qt's

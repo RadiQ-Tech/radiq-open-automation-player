@@ -406,6 +406,25 @@ def window_checks(media, appdata, engine, results):
                          and between == (["Bongo", "Gospel"], False, True, -1)
                          and refused == ["Bongo", "Gospel", "Bongo"] and only_one == (False, -1, True),
                          (first, second, between, refused, only_one)))
+    # Start and stop the music on its own (off at first): Other hours then "Nothing", greyed; what it was is kept
+    window.show_music({"categories": [{"name": "Bongo", "folders": []}], "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
+                       "grid": [{"days": [1], "hours": [6], "clock": "Morning"}], "default_clock": "Morning"}, None)
+    off_first = (window.start_stop.isChecked(), window.default_clock.currentText(), window.music_body()["start_stop"])
+    window.start_stop.setChecked(True)
+    turned_on = (window.default_clock.isEnabled(), window.default_clock.currentIndex(), window.default_clock.placeholderText(),
+                 window.music_body()["start_stop"], window.music_body()["default_clock"], window.music_changed(),
+                 "stops" in window.music_info.text())
+    window.start_stop.setChecked(False)
+    turned_off = (window.default_clock.isEnabled(), window.default_clock.currentText())
+    window.show_music({"categories": [{"name": "Bongo", "folders": []}], "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
+                       "grid": [{"days": [1], "hours": [6], "clock": "Morning"}], "default_clock": "Morning", "start_stop": True}, None)
+    loaded_on = (window.start_stop.isChecked(), window.default_clock.isEnabled(), window.default_clock.currentIndex(), window.music_changed())
+    results.append(check("Start and stop the music on its own: off at first; on, Other hours is \"Nothing\" (greyed, the chosen clock kept), "
+                         "saved with the setup; off again gives it back; loaded on",
+                         off_first == (False, "Morning", False)
+                         and turned_on == (False, -1, "Nothing (the music stops)", True, "Morning", True, True)
+                         and turned_off == (True, "Morning") and loaded_on == (True, False, -1, False),
+                         (off_first, turned_on, turned_off, loaded_on)))
     window.show_music({"categories": [{"name": "Bongo", "folders": []}, {"name": "Gospel", "folders": []}],
                        "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
                        "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)

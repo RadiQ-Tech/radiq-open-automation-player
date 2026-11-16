@@ -271,6 +271,7 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
   "max_same_tempo": 2,
   "smooth_tempo": true,
   "max_same_mood": 1,
+  "start_stop": false,
   "timing": {"to_events": true, "to_hour": false, "filler": "Jingles", "max_overrun_seconds": 10}
 }
 ```
@@ -282,6 +283,12 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
 - The **grid**: the first rule whose `days` (1 = Monday ... 7 = Sunday, empty = every day) and
   `hours` (0-23, empty = every hour) match picks the clock; otherwise `default_clock`; with no clock,
   any song of the library. The hour is the one the song is expected to start in.
+- `start_stop` (default false): the music starts and stops on its own by the clocks. When an hour the
+  grid gives a clock begins and the player is stopped, it plays (Stop pressed in those hours is kept
+  until the next clock's hours begin). Other hours have no clock (`default_clock` isn't used):
+  nothing is picked for them, the songs the scheduler left in the queue are taken out, and once what
+  is queued has played the player stops. The last songs are timed to end where the hours end (as a
+  timing target). Timed events still play (and the player stops again after them).
 - A song isn't played again within `song_separation_minutes`, nor its artist (tag) within
   `artist_separation_minutes`. When every song breaks a rule, the artist rule gives way first, then
   the one played longest ago is taken. Among those that pass, one of the quarter rested longest is
