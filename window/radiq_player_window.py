@@ -2851,9 +2851,44 @@ class StreamServersDialog(QDialog):
         return {"servers": [{k: s[k] for k in keep if k in s} for s in servers]}
 
 
+def listen_address(server):
+    """Where listeners hear a streaming server: Icecast http://host:port/mount; Shoutcast 1 http://host:port/,
+    Shoutcast 2's stream ID n http://host:port/stream/n/ (None without an address)."""
+    host = (server.get("host") or "").strip()
+    if not host:
+        return None
+    port = server.get("port", 8000)
+    if server.get("kind", "icecast") == "shoutcast":
+        sid = server.get("stream_id", 1) or 1
+        return f"http://{host}:{port}/" + (f"stream/{sid}/" if sid > 1 else "")
+    mount = server.get("mount") or "/"
+    return f"http://{host}:{port}{mount if mount.startswith('/') else '/' + mount}"
+
+
 class SilenceDialog(QDialog):
     """The dead-air alarm: when the station is silent while it should be playing (on this PC's output,
     or on the public stream), and who is told (a webhook, e-mail, SMS)."""
+
+    def got_streams(self, info, error):
+        if not error and isinstance(info, dict):
+            self.streams = [s for s in info.get("servers") or [] if listen_address(s)]
+        self.update_enabled()
+
+    def fill_stream(self):
+        """Use my stream: the first server turned on (else the first there is)."""
+        chosen = next((s for s in self.streams if s.get("enabled")), None) or (self.streams[0] if self.streams else None)
+        if chosen:
+            self.listen_url.setText(listen_address(chosen))
+
+    def update_enabled(self):
+        on = self.enabled.isChecked()
+        for widget in getattr(self, "watched", []):
+            widget.setEnabled(on)
+        self.off_note.setVisible(not on)
+        if hasattr(self, "use_stream"):
+            self.use_stream.setEnabled(on and bool(getattr(self, "streams", [])))
+            self.use_stream.setToolTip("Fills in the listening address of the stream this player sends" if self.streams
+                                       else "No streaming server yet (Settings › Streaming…)")
 
     def __init__(self, alert, parent=None, api=None):
         super().__init__(parent)
@@ -2868,7 +2903,13 @@ class SilenceDialog(QDialog):
         form = QFormLayout(page)
         self.enabled = QCheckBox("Watch for dead air while playing")
         self.enabled.setChecked(alert.get("enabled", True))
+        self.enabled.toggled.connect(self.update_enabled)
         form.addRow(self.enabled)
+        self.off_note = QLabel("Off: nothing is watched (this PC's output nor the stream). Tick it to set the alarm.")
+        self.off_note.setObjectName("muted")
+        self.off_note.setWordWrap(True)
+        form.addRow(self.off_note)
+        self.watched = []   # what only counts while watching: greyed while it's off
         self.seconds = QSpinBox()
         self.seconds.setRange(2, 600)
         self.seconds.setSuffix(" s")
@@ -2892,15 +2933,39 @@ class SilenceDialog(QDialog):
             button = make_button(text)
             button.clicked.connect(lambda _, folder=folder: self.choose(folder))
             row.addWidget(button)
+            self.watched.append(button)
         form.addRow("Fallback", row)
+        row = QHBoxLayout()
         self.listen_url = QLineEdit(alert.get("listen_url") or "")
         self.listen_url.setPlaceholderText("http://… the station's public stream (optional)")
         self.listen_url.setToolTip("Listened to like a listener does: silence there, or the stream down, raises the alarm too "
                                    "(it only tells; this PC's output may be fine)")
-        form.addRow("Listen to the stream", self.listen_url)
+        row.addWidget(self.listen_url, 1)
+        self.use_stream = QPushButton("Use my stream")
+        self.use_stream.setToolTip("Fills in the listening address of the stream this player sends (Settings › Streaming…)")
+        self.use_stream.clicked.connect(self.fill_stream)
+        row.addWidget(self.use_stream)
+        form.addRow("Listen to the stream", row)
         self.webhook = QLineEdit(alert.get("webhook") or "")
         self.webhook.setPlaceholderText("https://… (POST of JSON; or a GET with {message} in it, e.g. a Telegram bot)")
-        form.addRow("Tell this address", self.webhook)
+        self.webhook.setToolTip("A web address told of the alarm (a webhook): optional; e-mail and SMS are on their own tabs")
+        form.addRow("Webhook (web address)", self.webhook)
+        self.watched += [self.seconds, self.threshold, self.skip, self.fallback, self.listen_url, self.use_stream, self.webhook]
+        for widget in (self.seconds, self.threshold, self.listen_url, self.webhook):
+            label = form.labelForField(widget) or form.labelForField(widget.parentWidget())
+            if label is not None:
+                self.watched.append(label)
+        for field in (self.fallback, self.listen_url):   # the rows' labels (their fields are inside a row)
+            for i in range(form.rowCount()):
+                item = form.itemAt(i, QFormLayout.ItemRole.FieldRole)
+                if item is not None and item.layout() is not None and item.layout().indexOf(field) >= 0:
+                    label = form.itemAt(i, QFormLayout.ItemRole.LabelRole)
+                    if label is not None and label.widget() is not None:
+                        self.watched.append(label.widget())
+        self.streams = []   # the streaming servers, for Use my stream
+        if api is not None:
+            api.call("GET", "/streams", done=self.got_streams)
+        self.update_enabled()
         tabs.addTab(page, "Dead air")
 
         email = alert.get("email") or {}
