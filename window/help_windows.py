@@ -104,7 +104,9 @@ list such as Love, Worship or Party, or <i>Other mood…</i> to type your own) f
     ("music", "Music scheduling", """
 <p>With music scheduling on, the engine keeps the queue topped up by itself, so there is no dead air.</p>
 <ul>
-<li><b>Categories</b> are folders of songs (Bongo, Gospel, Jingles…).</li>
+<li><b>Categories</b> are folders of songs (Bongo, Gospel, Jingles…). Their songs come from the music library,
+so a category's folders must be in the music folders: when one isn't, OK offers to add it (else the category
+stays empty, "0 songs ⚠ not in the music folders").</li>
 <li>A <b>clock</b> is the order of categories in an hour. <i>New…</i> asks its name (pick a common one, such as
 Morning or Drive time, or type your own) and when it runs: the <b>hours</b> (click them in a grid) and the
 <b>days</b> (every day, weekdays, the weekend or your own); the week grid is filled in. <i>Edit…</i> changes them.</li>

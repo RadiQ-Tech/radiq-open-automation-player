@@ -318,6 +318,14 @@ class FoldersDialog(QDialog):
         return [self.list.item(i).text() for i in range(self.list.count())]
 
 
+def outside_music(folders, music_folders):
+    """The folders not inside any of the music folders (the library has none of their songs)."""
+    def norm(path):
+        return os.path.normcase(os.path.normpath(path)).rstrip("\\/")
+    roots = [norm(m) for m in music_folders]
+    return [f for f in folders if not any(norm(f) == r or norm(f).startswith(r + os.sep) for r in roots)]
+
+
 class CategoryDialog(FoldersDialog):
     """A music category: a name and its folders (inside the music folders)."""
 
@@ -357,6 +365,21 @@ class CategoryDialog(FoldersDialog):
             QMessageBox.information(self, "Music category", "Give the category a name (e.g. Bongo, Gospel, Jingles).")
             self.name.setFocus()
             return
+        # a category's songs come from the library: a folder outside the music folders would leave it empty
+        self.add_to_music = outside_music(self.folders(), self.music_folders)
+        if self.add_to_music:
+            names = "\n".join(f"  {f}" for f in self.add_to_music)
+            answer = QMessageBox.question(
+                self, "Music category",
+                f"Not in the music folders:\n{names}\n\nA category plays songs of the music library, which doesn't hold "
+                "these yet, so it would stay empty (0 songs).\n\nAdd them to the music folders? (The library then reads "
+                "their songs.)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes)
+            if answer == QMessageBox.StandardButton.Cancel:
+                return
+            if answer != QMessageBox.StandardButton.Yes:
+                self.add_to_music = []
         super().accept()
 
 
@@ -5506,8 +5529,16 @@ class StudioWindow(QMainWindow):
                    if c.get(key) is not None]
             if own:
                 text += "  ·  own rule: " + ", ".join(own)
-            item = QListWidgetItem(text + ("   ⚠ empty" if count == 0 else ""))
-            item.setToolTip("\n".join(c.get("folders", [])))
+            outside = outside_music(c.get("folders", []), getattr(self, "music_folder_list", []))
+            if count == 0 and outside:   # why it is empty: its folder isn't in the library
+                text += "   ⚠ not in the music folders"
+                tip = ("Its songs aren't in the music library: Edit… it and OK to add its folders to the music folders, "
+                       "or add them with Library › Music folders…\n\n" + "\n".join(c.get("folders", [])))
+            else:
+                text += "   ⚠ empty" if count == 0 else ""
+                tip = "\n".join(c.get("folders", []))
+            item = QListWidgetItem(text)
+            item.setToolTip(tip)
             self.category_list.addItem(item)
         self.update_category_buttons()
         names = [c["name"] for c in music.get("categories", [])]
@@ -5602,6 +5633,37 @@ class StudioWindow(QMainWindow):
         if dialog.exec():
             self.music.setdefault("categories", []).append(dialog.category())
             self.redraw_music()
+            self.add_music_folders(getattr(dialog, "add_to_music", []))
+
+    def add_music_folders(self, folders):
+        """Adds folders to the music library (a category's, outside it); the library reads them and the
+        categories' song counts follow as it does."""
+        if not folders:
+            return
+        new = list(getattr(self, "music_folder_list", [])) + [f for f in folders if f not in getattr(self, "music_folder_list", [])]
+        self.music_folder_list = new
+
+        def done(_answer, error):
+            if error:
+                QMessageBox.warning(self.music_window, "Music folders", error)
+                return
+            self.footer.setText("Added to the music folders: the library is reading their songs")
+            self.refresh_library()
+            for seconds in (2, 5, 10, 20, 40, 80):   # the counts as the scan goes on
+                QTimer.singleShot(seconds * 1000, self.refresh_category_counts)
+        self.api.call("POST", "/library/folders", {"folders": new}, done)
+
+    def refresh_category_counts(self):
+        """The categories' song counts from the engine (what is being edited here stays as it is)."""
+        def got(music, error):
+            if error or not music or not self.music:
+                return
+            counts = {c["name"]: c.get("tracks") for c in music.get("categories", [])}
+            for category in self.music.get("categories", []):
+                if category["name"] in counts:
+                    category["tracks"] = counts[category["name"]]
+            self.redraw_music()
+        self.api.call("GET", "/music", done=got)
 
     def edit_category(self):
         row = self.category_list.currentRow()
@@ -5615,8 +5677,9 @@ class StudioWindow(QMainWindow):
             new = dialog.name.text().strip()
             for clock in self.music.get("clocks", []):
                 clock["slots"] = [new if s == old["name"] else s for s in clock["slots"]]
-            categories[row] = dialog.category()
+            categories[row] = {**dialog.category(), "tracks": old.get("tracks")}
             self.redraw_music()
+            self.add_music_folders(getattr(dialog, "add_to_music", []))
 
     def remove_category(self):
         row = self.category_list.currentRow()
