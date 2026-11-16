@@ -84,9 +84,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/alerts_test.py` - alerts (port 9369; a fake SMTP server on 9368, a fake Africa's
-  Talking gateway and webhook on 9367, a stream relay on 9366): the test alert by e-mail/SMS/webhook,
-  secrets kept, errors told, listening to the engine's own stream through the relay (silent, back,
-  down): 19 checks.
+  Talking gateway and webhook on 9367, also fake Beem/NextSMS/Twilio/Infobip/web-address gateways, a stream relay
+  on 9366): the test alert by e-mail/SMS/webhook, secrets kept, errors told, each SMS service's request, listening
+  to the engine's own stream through the relay (silent, back, down): 21 checks.
 - `python tools/input_test.py` - mic/line input (port 9387) with the built-in "test-tone" input:
   talk-over dip, gain, dead air, errors, the compressor and noise gate, the equalizer, the
   de-esser, several mics (each its own dip), this PC's default input opened (not played): 33 checks.
@@ -137,7 +137,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once, Start and stop the music on its own, Streaming's empty list, live connection state and Stop/Start, the Mic / line inputs list, the Silence alarm's dead-air page and who is told: 103 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once, Start and stop the music on its own, Streaming's empty list, live connection state and Stop/Start, the Mic / line inputs list, the Silence alarm's dead-air page, who is told and the SMS services' fields: 104 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
@@ -221,7 +221,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Silence alarm: the mixer stores `Clock::last_loud` (the last frame above the threshold, before the
   volume); `Engine::watch_silence` (each tick) counts from it only while playing with the card there.
   Webhooks go through curl in a thread. Don't point a test's webhook at a real service.
-  `alerts.rs`: e-mail (SMTP through curl) and SMS (Africa's Talking through curl), sent by
+  `alerts.rs`: e-mail (SMTP through curl) and SMS (curl; `Sms::provider`: Africa's Talking, Beem,
+  NextSMS, Twilio, Infobip or a web address with {to}/{message}, `Sms::request` builds each; the window's
+  `SMS_PROVIDERS` names their fields), sent by
   `Engine::send_alerts`; the stream listener (`alerts::listen`, a thread: curl into Symphonia) keeps
   when the stream was last loud, and `Engine::watch_stream` (each tick, while playing) raises its own
   alarm (`State::stream_watch`). The password and API key never leave config.json through the API.

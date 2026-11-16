@@ -207,8 +207,10 @@ inaituma) na player itaisikiliza kama msikilizaji. Kama
 wasikilizaji wanasikia ukimya, au stream imezimika, wakati inapiga, dirisha linaonyesha <b>STREAM SILENT</b> na
 taarifa zinatumwa.</p>
 <p>Kichupo cha <b>E-mail</b> kinatuma taarifa kwa barua pepe: chagua <b>Provider</b> (Gmail, Outlook, Microsoft 365,
-Yahoo) na server inajazwa; kwa Gmail nenosiri ni app password kutoka Google Account › Security › App passwords. Kichupo cha <b>SMS</b> kinazituma kwa SMS kupitia Africa's
-Talking (akaunti yenye salio; username na API key yake). Mstari ulio kando ya <b>Send a test alert</b> unasema nani
+Yahoo) na server inajazwa; kwa Gmail nenosiri ni app password kutoka Google Account › Security › App passwords. Kichupo cha <b>SMS</b> kinazituma kwa SMS: chagua <b>Service</b>
+(Africa's Talking, Beem Africa, NextSMS, Twilio, Infobip, au <i>Other</i>: huduma yoyote inayotuma kwa anwani ya wavuti,
+yenye {to} na {message} ndani yake) na ujaze inachoomba (akaunti yenye salio). Namba ziwe na msimbo wa nchi:
++255712345678. Mstari ulio kando ya <b>Send a test alert</b> unasema nani
 anaambiwa (kitufe kinabonyezeka akiwepo mtu); kinahifadhi na kuzijaribu zote.</p>"""),
     ("options", "Mipangilio", """
 <p><i>Settings › Options…</i> (Ctrl+,) ina:</p>

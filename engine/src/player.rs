@@ -2179,7 +2179,7 @@ impl Engine {
             if alert.email.password.is_empty() {
                 alert.email.password = config.silence_alert.email.password.clone();
             }
-            if alert.sms.api_key.is_empty() {
+            if alert.sms.api_key.is_empty() && alert.sms.provider == config.silence_alert.sms.provider {
                 alert.sms.api_key = config.silence_alert.sms.api_key.clone();
             }
             config.silence_alert = alert;

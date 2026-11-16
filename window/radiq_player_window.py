@@ -2860,6 +2860,47 @@ EMAIL_PROVIDERS = [
 ]
 
 
+# the SMS services (the engine's alerts::SMS_PROVIDERS): the fields each needs, as (label, hint); None: not asked
+SMS_PROVIDERS = {
+    "africastalking": {"name": "Africa's Talking",
+                       "user": ("Username", "the Africa's Talking app's username (sandbox to try it)"),
+                       "key": ("API key", "the app's API key"), "address": None,
+                       "sender": ("Sender name", "the sender name, if the account has one"),
+                       "note": "Africa's Talking (africastalking.com): an account with credit; each alert is one SMS to each "
+                               "number. The key stays on this PC."},
+    "beem": {"name": "Beem Africa",
+             "user": ("API key", "from Beem's dashboard › Profile › Authentication Information"),
+             "key": ("Secret key", "the secret key shown beside it"), "address": None,
+             "sender": ("Sender name", "a sender ID approved for the account (INFO when empty)"),
+             "note": "Beem (beem.africa): an account with SMS credit. The secret key stays on this PC."},
+    "nextsms": {"name": "NextSMS",
+                "user": ("Username", "the NextSMS account's username"),
+                "key": ("Password", "the account's password"), "address": None,
+                "sender": ("Sender name", "a sender ID approved for the account"),
+                "note": "NextSMS (nextsms.co.tz): an account with SMS credit. The password stays on this PC."},
+    "twilio": {"name": "Twilio",
+               "user": ("Account SID", "AC… from the Twilio Console"),
+               "key": ("Auth token", "the Auth Token beside it"), "address": None,
+               "sender": ("From", "your Twilio number (+1…) or an approved sender name"),
+               "note": "Twilio (twilio.com): each alert is one SMS to each number, from the number bought there. "
+                       "The token stays on this PC."},
+    "infobip": {"name": "Infobip",
+                "user": None,
+                "key": ("API key", "from the Infobip portal (API keys)"),
+                "address": ("Base URL", "your account's, e.g. xxxxx.api.infobip.com (on the portal's home page)"),
+                "sender": ("Sender name", "a sender approved for the account"),
+                "note": "Infobip (infobip.com): an account with credit; the base URL and API key are on its portal. "
+                        "The key stays on this PC."},
+    "other": {"name": "Other (a web address)",
+              "user": None, "key": None,
+              "address": ("Address", "https://… with {to} and {message} where the number and the text go"),
+              "sender": None,
+              "note": "Any SMS service that sends with a web address: put {to} and {message} in it, e.g. "
+                      "https://sms.example.co.tz/send?user=X&key=Y&to={to}&text={message}. It is called once for each "
+                      "number. The address stays on this PC."},
+}
+
+
 def listen_address(server):
     """Where listeners hear a streaming server: Icecast http://host:port/mount; Shoutcast 1 http://host:port/,
     Shoutcast 2's stream ID n http://host:port/stream/n/ (None without an address)."""
@@ -3030,15 +3071,22 @@ class SilenceDialog(QDialog):
         tabs.addTab(page, "E-mail")
 
         sms = alert.get("sms") or {}
+        self.sms_saved = sms.get("provider") or "africastalking"   # the key kept is this service's
         page = QWidget()
         form = QFormLayout(page)
+        self.sms_form = form
+        self.sms_provider = QComboBox()
+        for key, setup in SMS_PROVIDERS.items():
+            self.sms_provider.addItem(setup["name"], key)
+        self.sms_provider.setCurrentIndex(max(0, self.sms_provider.findData(self.sms_saved)))
+        form.addRow("Service", self.sms_provider)
         self.sms_user = QLineEdit(sms.get("username") or "")
-        self.sms_user.setPlaceholderText("the Africa's Talking app's username (sandbox to try it)")
         form.addRow("Username", self.sms_user)
         self.sms_key = QLineEdit()
         self.sms_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.sms_key.setPlaceholderText("(kept as it is)" if sms.get("has_api_key") else "the app's API key")
         form.addRow("API key", self.sms_key)
+        self.sms_address = QLineEdit(sms.get("url") or "" if self.sms_saved in ("infobip", "other") else "")
+        form.addRow("Address", self.sms_address)
         self.sms_to = QLineEdit(", ".join(sms.get("to") or []))
         self.sms_to.setPlaceholderText("+255712345678, +255…")
         form.addRow("Send to", self.sms_to)
@@ -3048,12 +3096,13 @@ class SilenceDialog(QDialog):
         self.sms_warning.hide()
         form.addRow(self.sms_warning)
         self.sms_sender = QLineEdit(sms.get("sender_id") or "")
-        self.sms_sender.setMaxLength(11)
-        self.sms_sender.setPlaceholderText("the sender name, if the account has one")
+        self.sms_sender.setMaxLength(16)
         form.addRow("Sender name", self.sms_sender)
-        self.sms_url = sms.get("url")
-        form.addRow(self.note("SMS goes through Africa's Talking (africastalking.com): an account with credit; each "
-                              "alert is one SMS to each number. The key stays on this PC."))
+        self.sms_url = sms.get("url") if self.sms_saved == "africastalking" else None   # another address (tests)
+        self.sms_note = self.note("")
+        form.addRow(self.sms_note)
+        self.sms_provider.currentIndexChanged.connect(lambda _: self.sms_service_changed())
+        self.sms_service_changed()
         tabs.addTab(page, "SMS")
 
         bottom = QHBoxLayout()
@@ -3066,7 +3115,8 @@ class SilenceDialog(QDialog):
         self.test_result.setWordWrap(True)
         bottom.addWidget(self.test_result, 1)
         layout.addLayout(bottom)
-        for field in (self.webhook, self.smtp_server, self.smtp_password, self.smtp_to, self.sms_user, self.sms_key, self.sms_to):
+        for field in (self.webhook, self.smtp_server, self.smtp_password, self.smtp_to, self.sms_user, self.sms_key, self.sms_to,
+                      self.sms_address):
             field.textChanged.connect(lambda _: self.show_who())
         self.enabled.toggled.connect(lambda _: self.show_who())
         self.smtp_server.textEdited.connect(lambda _: self.provider.setCurrentIndex(len(EMAIL_PROVIDERS)))
@@ -3092,6 +3142,23 @@ class SilenceDialog(QDialog):
         else:
             self.smtp_server.setFocus()
 
+    def sms_service_changed(self):
+        """The SMS tab shows the fields the chosen service needs, named as it names them."""
+        provider = self.sms_provider.currentData()
+        service = SMS_PROVIDERS[provider]
+        for field, what in ((self.sms_user, "user"), (self.sms_key, "key"), (self.sms_address, "address"), (self.sms_sender, "sender")):
+            shown = service[what]
+            self.sms_form.setRowVisible(field, bool(shown))
+            if shown:
+                label, hint = shown
+                self.sms_form.labelForField(field).setText(label)
+                field.setPlaceholderText(hint)
+        if service["key"] and self.has_api_key and provider == self.sms_saved:
+            self.sms_key.setPlaceholderText("(kept as it is)")
+        self.sms_note.setText(service["note"])
+        if hasattr(self, "test"):
+            self.show_who()
+
     def who(self):
         """Who is told of an alarm as the window is filled in: the webhook, e-mail and SMS that are complete."""
         told = []
@@ -3101,7 +3168,10 @@ class SilenceDialog(QDialog):
         if mails and self.smtp_server.text().strip() and (self.smtp_password.text() or self.has_password or not self.smtp_user.text().strip()):
             told.append(f"e-mail to {len(mails)} address{'' if len(mails) == 1 else 'es'}")
         phones = self.split(self.sms_to.text())
-        if phones and self.sms_user.text().strip() and (self.sms_key.text().strip() or self.has_api_key):
+        service = SMS_PROVIDERS[self.sms_provider.currentData()]
+        key = self.sms_key.text().strip() or (self.has_api_key and self.sms_provider.currentData() == self.sms_saved)
+        if phones and (not service["user"] or self.sms_user.text().strip()) and (not service["key"] or key) \
+                and (not service["address"] or self.sms_address.text().strip()):
             told.append(f"SMS to {len(phones)} phone{'' if len(phones) == 1 else 's'}")
         return told
 
@@ -3156,9 +3226,13 @@ class SilenceDialog(QDialog):
                  "user": self.smtp_user.text().strip(), "from": self.smtp_from.text().strip(), "to": self.split(self.smtp_to.text())}
         if self.smtp_password.text():
             email["password"] = self.smtp_password.text()
-        sms = {"username": self.sms_user.text().strip(), "to": self.split(self.sms_to.text()),
-               "sender_id": self.sms_sender.text().strip() or None, "url": self.sms_url}
-        if self.sms_key.text().strip():
+        provider = self.sms_provider.currentData()
+        service = SMS_PROVIDERS[provider]
+        url = self.sms_address.text().strip() or None if service["address"] else self.sms_url if provider == "africastalking" else None
+        sms = {"provider": provider, "username": self.sms_user.text().strip() if service["user"] else "",
+               "to": self.split(self.sms_to.text()), "sender_id": (self.sms_sender.text().strip() or None) if service["sender"] else None,
+               "url": url}
+        if self.sms_key.text().strip() and service["key"]:
             sms["api_key"] = self.sms_key.text().strip()
         return {"enabled": self.enabled.isChecked(), "seconds": self.seconds.value(), "threshold_db": self.threshold.value(),
                 "skip": self.skip.isChecked(), "fallback": self.fallback.text().strip() or None, "webhook": self.webhook.text().strip() or None,

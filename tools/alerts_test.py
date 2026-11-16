@@ -1,5 +1,6 @@
 """Alerts (--device null, port 9369, a temp data folder): e-mail to a fake SMTP server (9368), SMS to a
-fake Africa's Talking gateway (9367, also the webhook), and listening to the station's stream: the
+fake Africa's Talking gateway (9367, also the webhook and fake Beem, NextSMS, Twilio, Infobip and a web-address
+gateway), and listening to the station's stream: the
 engine streams to a small relay on this PC (9366, Icecast-like) and listens to it back like a listener;
 the relay then sends silence, the real stream again, and goes down.
 
@@ -119,8 +120,23 @@ class Gateway(BaseHTTPRequestHandler):
     """Africa's Talking's messaging (POST /version1/messaging, apiKey KEY) and the webhook (POST /hook)."""
     sms, hooks = [], []
 
+    other = []   # (path, Authorization header, body) of the other services' requests
+
+    def do_GET(self):   # "Other": the web address with the number and the text in it
+        Gateway.other.append((self.path, None, None))
+        self.send_response(200)
+        self.end_headers()
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        if not self.path.startswith(("/hook", "/version1")):
+            Gateway.other.append((self.path, self.headers.get("Authorization"), body))
+            auth = str(self.headers.get("Authorization"))
+            if auth.startswith("Basic "):
+                auth = base64.b64decode(auth[6:]).decode()
+            self.send_response(401 if "WRONG" in auth else 200)
+            self.end_headers()
+            return
         if self.path == "/hook":
             Gateway.hooks.append(json.loads(body))
             self.send_response(200)
@@ -289,6 +305,62 @@ def main():
         results.append(check("errors told: no SMTP server, the gateway refusing the key; no webhook set",
                              isinstance(answer.get("email"), str) and answer["email"] != "sent" and "401" in str(answer.get("sms"))
                              and answer.get("webhook") is None, answer))
+
+        # the other SMS services, each to its fake (the address in place of theirs): the request each expects
+        local = f"http://127.0.0.1:{GATEWAY_PORT}"
+        two = ["+255712345678", "+255687000111"]
+        basic = lambda user, key: "Basic " + base64.b64encode(f"{user}:{key}".encode()).decode()
+        services = {
+            "beem": {"username": "BKEY", "api_key": "BSECRET", "sender_id": "RADIO", "url": local},
+            "nextsms": {"username": "nuser", "api_key": "npass", "sender_id": "RADIO", "url": local},
+            "twilio": {"username": "AC123", "api_key": "TTOKEN", "sender_id": "+15005550006", "url": local},
+            "infobip": {"api_key": "IKEY", "sender_id": "RADIO", "url": local},
+            "other": {"url": local + "/send?u=x&to={to}&text={message}"},
+        }
+        sent = {}
+        for provider, fields in services.items():
+            Gateway.other.clear()
+            call("POST", "/silence", {**setup, "webhook": None, "email": {}, "sms": {"provider": provider, "to": two, **fields}})
+            _, answer = call("POST", "/silence/test")
+            sent[provider] = (answer.get("sms"), list(Gateway.other))
+        _, shown = call("GET", "/silence")
+        ok = all(answer == "sent" for answer, _ in sent.values())
+        beem = sent["beem"][1][0]
+        beem_body = json.loads(beem[2])
+        ok_beem = (beem[0] == "/v1/send" and beem[1] == basic("BKEY", "BSECRET") and beem_body["source_addr"] == "RADIO"
+                   and [r["dest_addr"] for r in beem_body["recipients"]] == ["255712345678", "255687000111"]
+                   and "test alert" in beem_body["message"])
+        nxt = sent["nextsms"][1][0]
+        ok_next = (nxt[0] == "/api/sms/v1/text/single" and nxt[1] == basic("nuser", "npass")
+                   and json.loads(nxt[2])["to"] == ["255712345678", "255687000111"] and json.loads(nxt[2])["from"] == "RADIO")
+        twi = sent["twilio"][1]
+        forms = [{k: v[0] for k, v in urllib.parse.parse_qs(body).items()} for _, _, body in twi]
+        ok_twilio = (len(twi) == 2 and twi[0][0] == "/2010-04-01/Accounts/AC123/Messages.json" and twi[0][1] == basic("AC123", "TTOKEN")
+                     and [f["To"] for f in forms] == two and forms[0]["From"] == "+15005550006")
+        inf = sent["infobip"][1][0]
+        message = json.loads(inf[2])["messages"][0]
+        ok_infobip = (inf[0] == "/sms/2/text/advanced" and inf[1] == "App IKEY" and message["from"] == "RADIO"
+                      and message["destinations"] == [{"to": "255712345678"}, {"to": "255687000111"}])
+        oth = sent["other"][1]
+        query = [urllib.parse.parse_qs(urllib.parse.urlsplit(path).query) for path, _, _ in oth]
+        ok_other = (len(oth) == 2 and [q["to"][0] for q in query] == two and "test alert" in query[0]["text"][0])
+        results.append(check("other SMS services: Beem (Basic key:secret, dest_addr 255…), NextSMS (Basic, to, from), Twilio "
+                             "(one per number, To/From/Body), Infobip (App key, destinations), a web address ({to}, {message}, GET each)",
+                             ok and ok_beem and ok_next and ok_twilio and ok_infobip and ok_other
+                             and shown.get("sms", {}).get("provider") == "other",
+                             {k: v[0] for k, v in sent.items()} if not ok else (ok_beem, ok_next, ok_twilio, ok_infobip, ok_other)))
+        call("POST", "/silence", {**setup, "webhook": None, "email": {},
+                                  "sms": {"provider": "twilio", "to": two, **services["twilio"], "api_key": "WRONG"}})
+        _, answer = call("POST", "/silence/test")
+        bad = [call("POST", "/silence", {**setup, "sms": {"provider": "other", "to": two, "url": local + "/send?to={to}"}}),
+               call("POST", "/silence", {**setup, "sms": {"provider": "infobip", "to": two, "api_key": "K"}}),
+               call("POST", "/silence", {**setup, "sms": {"provider": "twilio", "to": two, "username": "AC1", "api_key": "T"}}),
+               call("POST", "/silence", {**setup, "sms": {"provider": "pigeon", "to": two, "username": "x"}})]
+        results.append(check("...Twilio refusing the token told per number; refused: an address without {message}, Infobip "
+                             "without its base URL, Twilio without From, an unknown service",
+                             "Twilio refused the account details (401)" in str(answer.get("sms")) and "+255687000111" in str(answer.get("sms"))
+                             and all(c == 400 for c, _ in bad), (answer, [a.get("error") for _, a in bad])))
+        call("POST", "/silence", {**setup, "webhook": None})
 
         # listening to the stream
         code, _ = call("POST", "/stream", {"enabled": True, "kind": "icecast", "host": "127.0.0.1", "port": RELAY_PORT, "mount": "/live",
