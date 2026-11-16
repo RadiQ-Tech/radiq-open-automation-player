@@ -109,7 +109,9 @@ so a category's folders must be in the music folders: when one isn't, OK offers 
 stays empty, "0 songs ⚠ not in the music folders").</li>
 <li>A <b>clock</b> is the order of categories in an hour. <i>New…</i> asks its name (pick a common one, such as
 Morning or Drive time, or type your own) and when it runs: the <b>hours</b> (click them in a grid) and the
-<b>days</b> (every day, weekdays, the weekend or your own); the week grid is filled in. <i>Edit…</i> changes them.</li>
+<b>days</b> (every day, weekdays, the weekend or your own); the week grid is filled in. <i>Edit…</i> changes them.
+Then <i>Add</i> its categories in the order they play (after the selected one). A category can't go twice in a row
+(the clock goes round, so it adds nothing); with another between them, it plays more often.</li>
 <li>The <b>week</b> grid says which clock each hour uses.</li>
 <li><b>Rules</b> keep the same song and the same artist apart (a category can have its own). The tempo
 rules keep too many songs of one tempo from playing in a row, and can stop a slow song going straight to a

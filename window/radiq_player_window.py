@@ -4421,7 +4421,7 @@ class StudioWindow(QMainWindow):
         self.slot_list = HintList("Choose a category below and Add it; add several, in the order they play.")
         self.slot_list.setObjectName("bordered")
         self.slot_list.setMinimumHeight(80)
-        self.slot_list.currentRowChanged.connect(lambda _: self.update_slot_buttons())
+        self.slot_list.currentRowChanged.connect(lambda _: (self.update_slot_buttons(), self.update_add_slot()))
         inner.addWidget(self.slot_list)
         row = QHBoxLayout()   # the category to add, and Add (the box was squeezed to nothing beside four buttons)
         self.slot_category = QComboBox()
@@ -4429,9 +4429,14 @@ class StudioWindow(QMainWindow):
         self.slot_category.setPlaceholderText("(no categories yet)")
         row.addWidget(self.slot_category, 1)
         self.add_slot_button = make_button("Add", self.add_slot)
-        self.add_slot_button.setToolTip("Adds the chosen category to the clock, after the selected one (or at the end)")
         row.addWidget(self.add_slot_button)
         inner.addLayout(row)
+        self.slot_repeat = QLabel()   # why Add is off: the category would play twice in a row
+        self.slot_repeat.setObjectName("warning")
+        self.slot_repeat.setWordWrap(True)
+        self.slot_repeat.hide()
+        inner.addWidget(self.slot_repeat)
+        self.slot_category.currentIndexChanged.connect(lambda _: self.update_add_slot())
         row = QHBoxLayout()
         self.slot_buttons = []   # Remove, ↑, ↓: only with a category of the clock selected
         for text, slot in (("Remove", self.remove_slot), ("↑", lambda: self.move_slot(-1)), ("↓", lambda: self.move_slot(1))):
@@ -5672,8 +5677,40 @@ class StudioWindow(QMainWindow):
         for button in self.clock_buttons:
             button.setEnabled(clock is not None)
         self.slot_category.setEnabled(clock is not None and categories)
-        self.add_slot_button.setEnabled(clock is not None and categories)
         self.update_slot_buttons()
+        self.update_add_slot()
+
+    def slot_place(self):
+        """Where Add puts a category in the current clock: after the selected one, else at the end."""
+        clock = self.current_clock()
+        row = self.slot_list.currentRow()
+        return row + 1 if clock and 0 <= row < len(clock["slots"]) else len(clock["slots"]) if clock else 0
+
+    def slot_repeats(self, name):
+        """True when the category would sit next to itself in the current clock (twice in a row adds nothing:
+        the clock goes round and round). With another category between, a repeat is allowed: it plays more often."""
+        clock = self.current_clock()
+        if not clock or not name:
+            return False
+        slots = [s.lower() for s in clock["slots"]]
+        at = self.slot_place()
+        return name.lower() in slots[max(at - 1, 0):at + 1]
+
+    def update_add_slot(self):
+        if not hasattr(self, "slot_repeat"):
+            return
+        clock = self.current_clock()
+        name = self.slot_category.currentText()
+        repeat = self.slot_repeats(name)
+        self.add_slot_button.setEnabled(clock is not None and bool(self.music.get("categories")) and bool(name) and not repeat)
+        if repeat:
+            text = (f"⚠ {name} would play twice in a row here. Choose another category (with one between them, "
+                    f"{name} can come again).")
+        else:
+            text = ""
+        self.slot_repeat.setText(text)
+        self.slot_repeat.setVisible(bool(text))
+        self.add_slot_button.setToolTip(text or "Adds the chosen category to the clock, after the selected one (or at the end)")
 
     def update_category_buttons(self):
         chosen = 0 <= self.category_list.currentRow() < self.category_list.count()
@@ -5811,10 +5848,12 @@ class StudioWindow(QMainWindow):
 
     def add_slot(self):
         clock = self.current_clock()
-        if clock and self.slot_category.currentText():
-            clock["slots"].append(self.slot_category.currentText())
+        name = self.slot_category.currentText()
+        if clock and name and not self.slot_repeats(name):
+            at = self.slot_place()
+            clock["slots"].insert(at, name)
             self.show_slots()
-            self.slot_list.setCurrentRow(len(clock["slots"]) - 1)
+            self.slot_list.setCurrentRow(at)
 
     def remove_slot(self):
         clock, row = self.current_clock(), self.slot_list.currentRow()

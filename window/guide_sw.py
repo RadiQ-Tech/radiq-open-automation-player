@@ -99,7 +99,8 @@ ya muziki, kwa hiyo folda za kundi lazima ziwe ndani ya music folders: isipokuwa
 <li><b>Clock</b> (saa ya muziki) ni mpangilio wa makundi ndani ya saa moja. <i>New…</i> inauliza jina lake
 (chagua la kawaida, kama Morning au Drive time, au andika lako) na inapocheza: <b>saa</b> (zibofye kwenye
 jedwali) na <b>siku</b> (kila siku, siku za kazi, wikendi au zako); jedwali la wiki linajazwa. <i>Edit…</i>
-inazibadilisha.</li>
+inazibadilisha. Kisha <i>Add</i> makundi yake kwa mpangilio yanavyopigwa (baada ya lililochaguliwa). Kundi moja haliwezi
+kuwekwa mara mbili mfululizo (clock inazunguka, haiongezi kitu); likiwa na jingine katikati, linapigwa mara nyingi zaidi.</li>
 <li>Jedwali la <b>wiki</b> linasema kila saa inatumia clock ipi.</li>
 <li><b>Kanuni</b> zinatenganisha wimbo uleule na msanii yuleyule (kundi linaweza kuwa na zake). Kanuni za
 kasi zinazuia nyimbo nyingi za kasi moja kufuatana, na zinaweza kuzuia wimbo wa taratibu kufuatwa moja kwa
