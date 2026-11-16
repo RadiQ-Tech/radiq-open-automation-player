@@ -221,6 +221,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "carts", group, button, "stop"]) => engine.stop_cart(Some((id_of(group)? as u32, id_of(button)? as u32))),
         (Method::Get, ["api", "music"]) => Ok(engine.music()),
         (Method::Post, ["api", "music"]) => engine.set_music(parse(body)?),
+        (Method::Post, ["api", "music", "count"]) => Ok(engine.count_songs(&parse::<Folders>(body)?.folders)),
         (Method::Post, ["api", "music", "enabled"]) => engine.set_music_enabled(parse::<Toggle>(body)?.value),
         (Method::Get, ["api", "loudness"]) => {
             let file = query_value(query, "file").map(url_decode).ok_or((400, "file= is missing".to_string()))?;

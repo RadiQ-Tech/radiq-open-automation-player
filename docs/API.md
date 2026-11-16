@@ -64,6 +64,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/carts/{group}/{button}/stop` (`/api/carts/{button}/stop`: group 1) / `POST /api/carts/stop` | `{}` | stops it / all of them in every group (0.1 s fade) |
 | `GET /api/music` | | the music setup (below), each category with `tracks` (songs in it), and `clock_now` |
 | `POST /api/music` | the music setup | saves it in music.json (400 if a clock names an unknown category, etc.) |
+| `POST /api/music/count` | `{"folders": ["D:\\Music\\Bongo"]}` | `{"tracks": 25, "scanning": false}`: the library's songs in those folders (a category before it is saved); `scanning` while the library is still reading |
 | `POST /api/music/enabled` | `{"value": true}` | turns the automatic queue on or off |
 | `GET /api/cues?file=D:\a.mp3` | | `{file, cue_in, mix, cue_out, gain_db, plays_with_mix, auto_mix, fade_at, in_library, length}` (seconds in the file; null = not set): the points set by hand, the mix point it plays with (`auto_mix`: the automatic one), where its fade-out begins, and its length |
 | `GET /api/songs?file=D:\a.mp3` | | `{file, rotation, tempo, mood}`: its rules for music scheduling (`rotation`: rested, light, normal, heavy or power; `tempo`: slow, medium, fast or null; `mood`: a word or null) |

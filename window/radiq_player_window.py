@@ -5599,13 +5599,16 @@ class StudioWindow(QMainWindow):
         self.category_list.clear()
         for c in music.get("categories", []):
             count = c.get("tracks")
-            text = f"{c['name']}   ·  {count if count is not None else '?'} songs"
+            if c["name"] in self.counting:   # being counted (or the library still reading its folders)
+                text = f"{c['name']}   ·  " + ("counting songs…" if count is None else f"{count} songs so far, counting…")
+            else:
+                text = f"{c['name']}   ·  {count if count is not None else '?'} songs"
             own = [f"{label} {c[key]} min" for key, label in (("song_separation_minutes", "song"), ("artist_separation_minutes", "artist"))
                    if c.get(key) is not None]
             if own:
                 text += "  ·  own rule: " + ", ".join(own)
             outside = outside_music(c.get("folders", []), getattr(self, "music_folder_list", []))
-            if count == 0 and outside:   # why it is empty: its folder isn't in the library
+            if count == 0 and outside and c["name"] not in self.counting:   # why it is empty: its folder isn't in the library
                 text += "   ⚠ not in the music folders"
                 tip = ("Its songs aren't in the music library: Edit… it and OK to add its folders to the music folders, "
                        "or add them with Library › Music folders…\n\n" + "\n".join(c.get("folders", [])))
@@ -5758,8 +5761,13 @@ class StudioWindow(QMainWindow):
     def add_category(self):
         dialog = CategoryDialog(parent=self, music_folders=getattr(self, "music_folder_list", []))
         if dialog.exec():
-            self.music.setdefault("categories", []).append(dialog.category())
-            self.redraw_music()
+            category = dialog.category()
+            self.music.setdefault("categories", []).append(category)
+            if getattr(dialog, "add_to_music", []):   # counted once its folders are in the music folders
+                self.counting.add(category["name"])
+                self.redraw_music()
+            else:
+                self.count_category(category)   # its songs at once, not "?" until it is saved
             self.add_music_folders(getattr(dialog, "add_to_music", []))
 
     def add_music_folders(self, folders):
@@ -5769,13 +5777,12 @@ class StudioWindow(QMainWindow):
             return
 
         def done(_answer, error):
+            self.refresh_category_counts()   # counted now, and again every 2 s while the library reads
             if error:
                 QMessageBox.warning(self.music_window, "Music folders", error)
                 return
             self.footer.setText("Added to the music folders: the library is reading their songs")
             self.refresh_library()
-            for seconds in (2, 5, 10, 20, 40, 80):   # the counts as the scan goes on
-                QTimer.singleShot(seconds * 1000, self.refresh_category_counts)
 
         def got(current, error):
             # added to the engine's own list as it is now (the window's copy can be out of date: sending it
@@ -5783,6 +5790,7 @@ class StudioWindow(QMainWindow):
             if isinstance(current, dict):
                 current = current.get("folders")
             if error or not isinstance(current, list):
+                self.refresh_category_counts()
                 QMessageBox.warning(self.music_window, "Music folders",
                                     f"The music folders couldn't be read, so nothing was added: {error or 'no answer'}")
                 return
@@ -5791,19 +5799,51 @@ class StudioWindow(QMainWindow):
             self.music_folder_list = new
             if new != have:
                 self.api.call("POST", "/library/folders", {"folders": new}, done)
+            else:
+                self.refresh_category_counts()
         self.api.call("GET", "/library/folders", done=got)
 
-    def refresh_category_counts(self):
-        """The categories' song counts from the engine (what is being edited here stays as it is)."""
-        def got(music, error):
-            if error or not music or not self.music:
-                return
-            counts = {c["name"]: c.get("tracks") for c in music.get("categories", [])}
-            for category in self.music.get("categories", []):
-                if category["name"] in counts:
-                    category["tracks"] = counts[category["name"]]
+    @property
+    def counting(self):
+        """The names of the categories whose songs are being counted ("counting songs…" in the list)."""
+        if not hasattr(self, "_counting"):
+            self._counting = set()
+        return self._counting
+
+    @property
+    def recounts(self):
+        if not hasattr(self, "_recounts"):
+            self._recounts = set()
+        return self._recounts
+
+    def count_category(self, category, quiet=False):
+        """Counts a category's songs in the library now (POST /api/music/count), saved or not: its folders as
+        they are in the window."""
+        name = category["name"]
+        if not quiet:
+            self.counting.add(name)
             self.redraw_music()
-        self.api.call("GET", "/music", done=got)
+
+        def got(answer, error):
+            here = any(c is category for c in (self.music or {}).get("categories", []))
+            ok = not error and isinstance(answer, dict) and isinstance(answer.get("tracks"), int)
+            if ok and here:
+                category["tracks"] = answer["tracks"]
+            if ok and here and answer.get("scanning"):   # the library still reading: counted again in 2 s
+                self.counting.add(name)
+                if id(category) not in self.recounts:   # one round of counting per category
+                    self.recounts.add(id(category))
+                    QTimer.singleShot(2000, lambda: (self.recounts.discard(id(category)),
+                                                     self.count_category(category, quiet=True)))
+            else:
+                self.counting.discard(name)
+            self.redraw_music()
+        self.api.call("POST", "/music/count", {"folders": category.get("folders", [])}, got)
+
+    def refresh_category_counts(self):
+        """The categories' song counts as the library reads (each category's folders as edited here)."""
+        for category in self.music.get("categories", []) if self.music else []:
+            self.count_category(category, quiet=True)
 
     def edit_category(self):
         row = self.category_list.currentRow()
@@ -5817,8 +5857,16 @@ class StudioWindow(QMainWindow):
             new = dialog.name.text().strip()
             for clock in self.music.get("clocks", []):
                 clock["slots"] = [new if s == old["name"] else s for s in clock["slots"]]
-            categories[row] = {**dialog.category(), "tracks": old.get("tracks")}
-            self.redraw_music()
+            category = dialog.category()
+            same = category.get("folders") == old.get("folders")
+            categories[row] = {**category, "tracks": old.get("tracks") if same else None}
+            if getattr(dialog, "add_to_music", []):
+                self.counting.add(category["name"])
+                self.redraw_music()
+            elif same:
+                self.redraw_music()
+            else:
+                self.count_category(categories[row])   # other folders: counted again at once
             self.add_music_folders(getattr(dialog, "add_to_music", []))
 
     def remove_category(self):
