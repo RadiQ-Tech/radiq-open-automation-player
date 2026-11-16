@@ -2584,6 +2584,15 @@ def stream_error_text(server, short=False):
     return error
 
 
+def listeners_text(state):
+    """ "3 listeners (peak 7)", from the server's status page ("" when it hasn't told)."""
+    count = state.get("listeners")
+    if count is None:
+        return ""
+    peak = state.get("peak_listeners")
+    return f"{count} listener{'' if count == 1 else 's'}" + (f" (peak {peak})" if peak is not None else "")
+
+
 def server_colour(server):
     """Green when connected, red when it can't connect, None otherwise (off, not started, connecting)."""
     state = server.get("state") or {}
@@ -2611,6 +2620,8 @@ def server_text(server):
         since = (state.get("since") or "").partition("T")[2][:5]
         sent = state.get("bytes", 0) / 1e6
         how = "● connected" + (f" since {time_12(since)}" if since else "") + (f", {sent:.1f} MB sent" if sent >= 0.1 else "")
+        if state.get("listeners") is not None:
+            how += ", " + listeners_text(state)
     elif state.get("error"):
         how = "⚠ not connected: " + stream_error_text(server, short=True)
     else:
@@ -5063,14 +5074,18 @@ class StudioWindow(QMainWindow):
         if streams:
             up = sum(1 for s in streams if s.get("connected"))
             many = len(streams) > 1
+            counted = [s["listeners"] for s in streams if s.get("connected") and s.get("listeners") is not None]
+            heard = f" · {sum(counted)} listener{'' if sum(counted) == 1 else 's'}" if counted else ""
             if up == len(streams):
-                self.stream_label.setText(f"● Streaming ({up})" if many else "● Streaming")
+                self.stream_label.setText((f"● Streaming ({up})" if many else "● Streaming") + heard)
             else:
                 self.stream_label.setText(f"● Stream down ({len(streams) - up} of {len(streams)})" if many else "● Stream down")
             self.stream_label.setStyleSheet(f"color: {theme.GREEN};" if up == len(streams) else f"color: {theme.RED};")
             self.stream_label.setToolTip("\n".join(f"{s.get('server', '')}: " + (f"connected since {(s.get('since') or '').replace('T', ' ')}"
+                                                                             + (f", {listeners_text(s)}" if s.get("listeners") is not None else "")
                                                                              if s.get("connected") else (s.get("error") or "connecting…"))
-                                                   for s in streams))
+                                                   for s in streams)
+                                         + ("\n\nListeners are read from each server's status page every 30 s." if counted else ""))
         else:
             self.stream_label.setText("Not streaming")
             self.stream_label.setStyleSheet("")

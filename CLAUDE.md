@@ -97,7 +97,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
   login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password, two
   servers at once (each at its bitrate, one lost and the other going on), Ogg Vorbis (titles in
-  the stream), a Shoutcast 2 stream ID: 27 checks.
+  the stream), a Shoutcast 2 stream ID, listeners read from the status pages (Icecast's HTML status.xsl, Shoutcast
+  1's /7.html): 29 checks.
 - `python tools/cue_test.py` - cue and mix points (port 9384): refused points, cue in/out to the ms,
   a mix point by hand, the automatic one at a library song's fade-out, the waveform (peaks and RMS), listening on
   the headphones ("null"), parts cut out and a level drawn by hand: 30 checks.
@@ -242,7 +243,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   server (`Cmd::Taps`); a streamer thread per server encodes it (`stream::Encoder`: LAME, or
   libvorbis for Ogg, which re-titles by chaining a new Ogg stream) and sends it, reconnecting
   every 5 s and sending silence when nothing comes. Servers: config `stream` + `more_streams` (up to
-  4); `start_stream` restarts them all in a background thread.
+  4); `start_stream` restarts them all in a background thread. Listeners: a second thread per server
+  (`count_listeners`, ended by `stop` or a newer `StreamShared::run`) reads them while connected, 2 s after
+  connecting then every 30 s (`stream::listeners`: Icecast status-json.xsl, else status.xsl's HTML for the
+  mount; Shoutcast /stats?json=1, else /7.html) into `StreamShared::listeners`; shown in the status' streams.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.
