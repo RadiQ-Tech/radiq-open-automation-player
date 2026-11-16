@@ -110,6 +110,10 @@ kwenye orodha ya <i>Moods</i> ya clock (hadi 8: hisia za kawaida, kisha zile za 
 mood…</i> kuandika yako.</li>
 <li><b>Timing</b> (muda): karibu na tukio la muda lijalo (tangazo au kipindi, vya RadiQ pia), na ukitaka mwanzoni mwa saa,
 nyimbo zinachaguliwa ili muziki ufike kwa wakati (kwa vipande vifupi vya kujaza kama inahitajika).</li>
+<li><b>Start and stop the music on its own</b> (kwenye Rules, imezimwa mwanzoni): muziki unaanza wenyewe saa za
+clock zinapoanza kwenye jedwali la wiki, na unasimama baada yake (wimbo wa mwisho unachaguliwa uishe wakati huo);
+saa nyingine hazipigi kitu. Ukibonyeza Stop ndani ya saa za clock, unabaki umesimama hadi saa za clock inayofuata
+zianze. Matukio ya muda bado yanapigwa muziki ukiwa umesimama.</li>
 </ul>
 <p>Matukio ya muda (matangazo na vipindi vya RadiQ pia) yanaingia kama kawaida na muziki unaendelea baada yake.
 Ifungue kwa <i>Tools › Music scheduling</i>. Kuandaa saa kabla haijawa hewani, ona

@@ -4520,6 +4520,11 @@ class StudioWindow(QMainWindow):
                 grid.addWidget(label(text), row, side * 2)
                 grid.addWidget(field, row, side * 2 + 1)
         grid.addWidget(self.smooth_tempo, 3, 1, 1, 3)
+        self.start_stop = QCheckBox("Start and stop the music on its own, by the hour clocks")
+        self.start_stop.setToolTip("The music starts when a clock's hours begin (on the week grid) and stops after them, "
+                                   "the last song timed to end then. Other hours play nothing; timed events still play.")
+        self.start_stop.toggled.connect(self.show_start_stop)
+        grid.addWidget(self.start_stop, 4, 1, 1, 3)
         layout.addWidget(box)
 
         # timing: the songs before timed events (and the top of the hour) are picked to reach them on time
@@ -5578,6 +5583,9 @@ class StudioWindow(QMainWindow):
         self.song_gap.setValue(music.get("song_separation_minutes", 180))
         self.same_tempo.setValue(music.get("max_same_tempo", 0))
         self.smooth_tempo.setChecked(bool(music.get("smooth_tempo")))
+        self.start_stop.blockSignals(True)
+        self.start_stop.setChecked(bool(music.get("start_stop")))
+        self.start_stop.blockSignals(False)
         self.same_mood.setValue(music.get("max_same_mood", 0))
         self.artist_gap.setValue(music.get("artist_separation_minutes", 30))
         self.keep_queued.setValue(music.get("keep_queued", 2))
@@ -5588,8 +5596,7 @@ class StudioWindow(QMainWindow):
         self.filler_name = timing.get("filler")
         self.cells = {(d, h): clock_at(music, d, h) for d in range(1, 8) for h in range(24)}
         self.default_name = music.get("default_clock")
-        now = music.get("clock_now")
-        self.music_info.setText(f"Now: {now} clock" if now else "Now: no clock (any song of the library)")
+        self.music_info.setText(self.music_now_text(music.get("clock_now")))
         self.redraw_music()
         self.music_saved_body = self.music_body()   # what the engine has: edits are told against it
         self.tell_music()
@@ -5639,6 +5646,9 @@ class StudioWindow(QMainWindow):
             if chosen in clocks:
                 combo.setCurrentText(chosen)
         self.default_clock.setCurrentText(self.default_name if self.default_name in clocks else "Any song of the library")
+        self.other_hours = self.default_name if self.default_name in clocks else None
+        if self.start_stop.isChecked():
+            self.show_start_stop(True)
         filler = getattr(self, "filler_name", None)
         self.timing_filler.clear()
         self.timing_filler.addItems(["(none)"] + names)
@@ -5954,6 +5964,31 @@ class StudioWindow(QMainWindow):
             self.cells[(index.column() + 1, index.row())] = name
         self.redraw_music()
 
+    def music_now_text(self, now):
+        if now:
+            return f"Now: {now} clock"
+        return "Now: no clock (the music stops)" if self.start_stop.isChecked() else "Now: no clock (any song of the library)"
+
+    def show_start_stop(self, on=None):
+        """Start and stop by the clocks: Other hours then play nothing (what it was chosen as is kept)."""
+        on = self.start_stop.isChecked() if on is None else on
+        combo = self.default_clock
+        if on:
+            if combo.currentIndex() >= 0:
+                self.other_hours = combo.currentText() if combo.currentIndex() > 0 else None
+            combo.setPlaceholderText("Nothing (the music stops)")
+            combo.setCurrentIndex(-1)
+            combo.setToolTip("The music starts and stops by the hour clocks: other hours play nothing")
+        else:
+            if combo.currentIndex() < 0:
+                name = getattr(self, "other_hours", None)
+                combo.setCurrentIndex(combo.findText(name) if name and combo.findText(name) > 0 else 0)
+            combo.setToolTip("For the hours the week leaves empty")
+        combo.setEnabled(not on)
+        if self.music:
+            self.music_info.setText(self.music_now_text(None if on and not self.music.get("clock_now") else self.music.get("clock_now")))
+            self.tell_music()
+
     def set_music_on(self, on):
         """Fill the queue…: saved at once, by itself (what else is being edited stays as it is)."""
         def done(music, error):
@@ -5963,8 +5998,7 @@ class StudioWindow(QMainWindow):
                 return
             self.music["enabled"] = on
             if isinstance(music, dict) and "clock_now" in music:
-                now = music.get("clock_now")
-                self.music_info.setText(f"Now: {now} clock" if now else "Now: no clock (any song of the library)")
+                self.music_info.setText(self.music_now_text(music.get("clock_now")))
             self.footer.setText("Music scheduling on: the queue fills itself" if on else "Music scheduling off")
             self.tell_music(saved=None)
         self.api.call("POST", "/music/enabled", {"value": on}, done)
@@ -5973,7 +6007,10 @@ class StudioWindow(QMainWindow):
         """Everything in the window as POST /api/music takes it (None before it is loaded)."""
         if not self.music:
             return None
-        default = None if self.default_clock.currentIndex() <= 0 else self.default_clock.currentText()
+        if self.start_stop.isChecked():   # Other hours greyed ("Nothing"): what it was chosen as is kept
+            default = getattr(self, "other_hours", None)
+        else:
+            default = None if self.default_clock.currentIndex() <= 0 else self.default_clock.currentText()
         body = {
             "enabled": self.music_on.isChecked(),
             "categories": [{k: c[k] for k in ("name", "folders", "song_separation_minutes", "artist_separation_minutes") if c.get(k) is not None}
@@ -5987,6 +6024,7 @@ class StudioWindow(QMainWindow):
             "max_same_tempo": self.same_tempo.value(),
             "smooth_tempo": self.smooth_tempo.isChecked(),
             "max_same_mood": self.same_mood.value(),
+            "start_stop": self.start_stop.isChecked(),
             "timing": {"to_events": self.time_events.isChecked(), "to_hour": self.time_hour.isChecked(),
                        "filler": None if self.timing_filler.currentIndex() <= 0 else self.timing_filler.currentText(),
                        "max_overrun_seconds": self.timing_overrun.value()},
@@ -6044,6 +6082,9 @@ class StudioWindow(QMainWindow):
         if not self.music_on.isChecked():
             return "Music scheduling is off. <a href='on'>Turn it on</a> to let the queue fill itself from the clocks."
         now = music.get("clock_now")
+        if self.start_stop.isChecked():
+            return ("Music scheduling is on: the music starts and stops on its own with the clocks' hours"
+                    f"{f' (now {html.escape(now)})' if now else ' (none now: stopped)'}.")
         return f"Music scheduling is on: the queue fills itself{f' (now from {html.escape(now)})' if now else ''}."
 
     def tell_music(self, saved=None):

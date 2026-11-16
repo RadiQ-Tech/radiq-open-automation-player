@@ -143,6 +143,11 @@ pub struct Setup {
     /// At most this many songs of one mood in a row (0: no rule).
     #[serde(default)]
     pub max_same_mood: u32,
+    /// The music starts on its own when an hour clock's hours begin (on the week grid) and stops after
+    /// them: outside them nothing is picked (not the default clock) and the player stops once what was
+    /// queued has played. Timed events still play.
+    #[serde(default)]
+    pub start_stop: bool,
 }
 
 impl Default for Setup {
@@ -257,16 +262,34 @@ impl Setup {
         self.clocks.iter().find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
-    /// The clock that runs at `at`.
+    /// The clock that runs at `at` (with `start_stop`, only the week grid's: other hours have none).
     pub fn clock_at(&self, at: NaiveDateTime) -> Option<&HourClock> {
+        self.grid_clock(at)
+            .or(if self.start_stop { None } else { self.default_clock.as_deref() })
+            .and_then(|name| self.hour_clock(name))
+    }
+
+    /// The clock the week grid gives `at` (not the default).
+    fn grid_clock(&self, at: NaiveDateTime) -> Option<&str> {
         let day = at.weekday().number_from_monday();
         let hour = at.hour();
         self.grid
             .iter()
             .find(|r| (r.days.is_empty() || r.days.contains(&day)) && (r.hours.is_empty() || r.hours.contains(&hour)))
             .map(|r| r.clock.as_str())
-            .or(self.default_clock.as_deref())
-            .and_then(|name| self.hour_clock(name))
+            .filter(|name| self.hour_clock(name).is_some())
+    }
+
+    /// Music is due at `at`: always, or with `start_stop` only in the hours the week grid gives a clock.
+    pub fn music_due(&self, at: NaiveDateTime) -> bool {
+        !self.start_stop || self.grid_clock(at).is_some()
+    }
+
+    /// With `start_stop`, when the music due at `at` ends: the next hour, if it has no clock (a target the
+    /// last songs are timed to).
+    pub fn music_ends_after(&self, at: NaiveDateTime) -> Option<NaiveDateTime> {
+        let next = at.date().and_hms_opt(at.hour(), 0, 0)? + chrono::Duration::hours(1);
+        (self.start_stop && self.music_due(at) && !self.music_due(next)).then_some(next)
     }
 }
 
@@ -683,5 +706,16 @@ mod tests {
         wrong.categories[0].artist_separation_minutes = Some(MAX_SEPARATION + 1);
         assert!(wrong.validate().is_err());
         assert!(Setup::default().clock_at(at(1, 0)).is_none());
+        // starting and stopping by the clocks: other hours have no clock (not the default), and the music
+        // due in the grid's hours ends at the first hour without one
+        assert!(setup.music_due(at(12, 0)) && setup.music_ends_after(at(8, 30)).is_none());
+        let mut own = setup.clone();
+        own.start_stop = true;
+        assert!(own.clock_at(at(12, 0)).is_none());
+        assert_eq!(own.clock_at(at(7, 30)).map(|c| c.name.as_str()), Some("Day"));
+        assert!(own.music_due(at(6, 0)) && own.music_due(at(8, 59)) && !own.music_due(at(9, 0)) && !own.music_due(at(5, 59)));
+        assert_eq!(own.music_ends_after(at(8, 30)), Some(at(9, 0)));
+        assert_eq!(own.music_ends_after(at(7, 30)), None); // 8 o'clock has a clock too
+        assert_eq!(own.music_ends_after(at(12, 0)), None);
     }
 }

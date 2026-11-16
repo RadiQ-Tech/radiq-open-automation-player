@@ -363,6 +363,8 @@ struct State {
     muted: bool,
     /// Music scheduling: the hour being filled and the next slot of its clock.
     music_hour: Option<NaiveDateTime>,
+    /// With the music started and stopped by the clocks: whether it was due at the last tick (None: off).
+    music_due: Option<bool>,
     music_slot: usize,
     carts_playing: Vec<CartPlaying>,
     silence: SilenceWatch,
@@ -584,6 +586,7 @@ impl Engine {
                 repeated_deck: None,
                 muted: false,
                 music_hour: None,
+                music_due: None,
                 music_slot: 0,
                 carts_playing: Vec::new(),
                 silence: SilenceWatch::default(),
@@ -886,6 +889,7 @@ impl Engine {
             }
         }
         self.run_schedule(&mut st);
+        self.start_stop_music(&mut st);
         if st.play == PlayState::Playing {
             self.refit(&mut st);
             self.fill(&mut st);
@@ -1349,6 +1353,9 @@ impl Engine {
         // made when something has to be picked (not while a plan is being queued)
         let mut picker: Option<Picker> = None;
         while st.queue.len() < setup.keep_queued {
+            if !setup.music_due(at) {
+                break; // started and stopped by the clocks: nothing after their hours
+            }
             let hour = at.date().and_hms_opt(at.hour(), 0, 0).unwrap_or(at);
             if st.music_hour != Some(hour) {
                 st.music_hour = Some(hour);
@@ -1382,6 +1389,37 @@ impl Engine {
     /// What the music rules remember when picking from `at`: what played, what's on air and queued
     /// (as now), songs taken out by hand, and the songs of the plans (but `skip`'s) at their planned
     /// times; and the tempo run.
+    /// Music started and stopped by the hour clocks (`Setup::start_stop`): playing when a clock's hours
+    /// begin (if stopped: pressing Stop in them isn't undone), and stopped once what was queued has played
+    /// after them (the last songs are timed to their end).
+    fn start_stop_music(&self, st: &mut State) {
+        let now = Local::now().naive_local();
+        let (due, clock) = match self.music.lock() {
+            Ok(setup) if setup.enabled && setup.start_stop => (setup.music_due(now), setup.clock_at(now).map(|c| c.name.clone())),
+            _ => {
+                st.music_due = None;
+                return;
+            }
+        };
+        let was = st.music_due.replace(due);
+        if due && was != Some(true) && st.play == PlayState::Stopped {
+            st.play = PlayState::Playing;
+            self.send(st, Cmd::Pause(false));
+            self.log(&format!("music starts on its own: the {} clock's hours", clock.unwrap_or_default()));
+        }
+        if !due && st.queue.iter().any(|q| q.auto) {
+            // what the clocks picked and is still waiting (after Stop, or held up past their end) isn't played
+            let before = st.queue.len();
+            st.queue.retain(|q| !q.auto);
+            self.log(&format!("no hour clock now: {} song(s) it picked taken out of the queue", before - st.queue.len()));
+            self.save_queue(st);
+        }
+        if !due && st.play == PlayState::Playing && st.active.is_empty() && st.queue.is_empty() {
+            st.play = PlayState::Stopped;
+            self.log("music stops on its own: no hour clock now");
+        }
+    }
+
     fn picker(&self, st: &mut State, setup: &Setup, events: Vec<(NaiveDateTime, bool, f64)>, at: NaiveDateTime, now: NaiveDateTime, skip: Option<NaiveDateTime>) -> Picker {
         // what played and what's waiting, for the separation rules (the longest of any category)
         let longest = setup
@@ -1461,7 +1499,7 @@ impl Engine {
             }
             _ => Vec::new(),
         };
-        let target = self.target_after(at, &setup.timing, &p.events);
+        let target = self.target_after(at, &setup.timing, &p.events, setup.music_ends_after(at));
         let mut chosen = None;
         for (k, category) in slots.iter().enumerate() {
             let Some(category) = category else { continue };
@@ -1593,10 +1631,11 @@ impl Engine {
         if !std::mem::take(&mut st.edited) {
             return;
         }
-        let timing = match self.music.lock() {
-            Ok(setup) if setup.enabled && (setup.timing.to_events || setup.timing.to_hour) => setup.timing.clone(),
+        let setup = match self.music.lock() {
+            Ok(setup) if setup.enabled && (setup.timing.to_events || setup.timing.to_hour || setup.start_stop) => setup.clone(),
             _ => return,
         };
+        let timing = setup.timing.clone();
         let picked = st.queue.iter().rev().take_while(|q| q.auto).count();
         if picked == 0 {
             return;
@@ -1605,7 +1644,7 @@ impl Engine {
         let events = self.upcoming_events(st, now, now + Duration::hours(3));
         let (starts, _) = self.timeline(st, now, &events);
         let first = starts[st.queue.len() - picked];
-        let Some(target) = self.target_after(first, &timing, &events) else { return };
+        let Some(target) = self.target_after(first, &timing, &events, setup.music_ends_after(first)) else { return };
         if seconds_between(first, target) > 2.0 * FIT_REACH_SECONDS {
             return;
         }
@@ -1622,11 +1661,11 @@ impl Engine {
     }
 
     /// The next moment the music must reach on time after `at` (seconds away): RadiQ's next event
-    /// and/or the top of the hour, as `timing` asks.
-    fn target_after(&self, at: NaiveDateTime, timing: &music::Timing, events: &[(NaiveDateTime, bool, f64)]) -> Option<NaiveDateTime> {
+    /// and/or the top of the hour, as `timing` asks, and `end` (where the clocks' hours end).
+    fn target_after(&self, at: NaiveDateTime, timing: &music::Timing, events: &[(NaiveDateTime, bool, f64)], end: Option<NaiveDateTime>) -> Option<NaiveDateTime> {
         let event = events.iter().map(|e| e.0).filter(|t| *t > at).filter(|_| timing.to_events).min();
         let hour = timing.to_hour.then(|| at.date().and_hms_opt(at.hour(), 0, 0).map(|h| h + Duration::hours(1))).flatten();
-        event.into_iter().chain(hour).min()
+        event.into_iter().chain(hour).chain(end).min()
     }
 
     /// Near `target`: what to queue so the music gets there on time (Ok a song, Err a filler);

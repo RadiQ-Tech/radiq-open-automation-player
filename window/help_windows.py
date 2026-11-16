@@ -120,6 +120,10 @@ Love songs, for example): in its hours those come first. Tick them in the clock'
 the common moods, then those your songs have), or <i>Other mood…</i> to type one.</li>
 <li><b>Timing</b>: near the next timed event (an ad break or program, RadiQ's too), and if you ask at the top of the hour, the songs
 are chosen so the music gets there on time (with short fillers if needed).</li>
+<li><b>Start and stop the music on its own</b> (Rules, off at first): the music starts by itself when a clock's
+hours begin on the week grid, and stops after them (the last song is chosen to end then); other hours play
+nothing. Pressing Stop in a clock's hours keeps it stopped until the next clock's hours begin. Timed events
+still play when the music is stopped.</li>
 </ul>
 <p>Timed events (RadiQ's ads and programs too) cut in as before and the music goes on after them.
 Open it with <i>Tools › Music scheduling</i>. To prepare an hour before it is on air, see

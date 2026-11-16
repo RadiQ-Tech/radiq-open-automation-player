@@ -1,6 +1,7 @@
 """Music scheduling against the engine (--device null, port 9394, a temp data folder): the queue fills
 itself from the hour clock, categories in order, an empty category passed, songs and artists kept
-apart, no gaps, an event cutting in, and nothing more once it is turned off.
+apart, no gaps, an event cutting in, and nothing more once it is turned off; started and stopped by the
+clocks (start_stop).
 
     python tools/music_test.py [--log]
 """
@@ -119,6 +120,45 @@ def main():
         saved = json.loads((data / "music.json").read_text(encoding="utf-8"))
         results.append(check("music.json kept", saved.get("enabled") is False and len(saved.get("categories", [])) == 3))
         results.append(check("no underruns", after.get("underruns") == 0, after.get("underruns")))
+
+        # started and stopped by the clocks (start_stop): the music starts on its own in a clock's hours
+        call("POST", "/stop")
+        time.sleep(0.5)
+        now = datetime.now()
+        hours = [now.hour, (now.hour + 1) % 24]   # this hour and the next (not over during the test)
+        own = {**setup, "enabled": True, "start_stop": True, "grid": [{"hours": hours, "clock": "Day"}]}
+        code, answer = call("POST", "/music", own)
+        started = None
+        for _ in range(40):
+            time.sleep(0.1)
+            if call("GET", "/status")[1].get("state") == "playing":
+                started = True
+                break
+        log = (data / "engine.log").read_text(encoding="utf-8")
+        results.append(check("start and stop by the clocks: in a clock's hours the music starts on its own",
+                             code == 200 and answer.get("start_stop") is True and started and "music starts on its own" in log
+                             and answer.get("clock_now") == "Day", (code, answer.get("start_stop"), started)))
+        # pressing Stop in the clock's hours isn't undone
+        call("POST", "/stop")
+        time.sleep(2.0)
+        stays = call("GET", "/status")[1].get("state")
+        # outside the clocks' hours: nothing picked (not the default clock), and once what was queued has
+        # played the player stops on its own
+        away = [h for h in range(24) if h not in (now.hour, (now.hour + 1) % 24, (now.hour - 1) % 24)][:2]
+        code, answer = call("POST", "/music", {**own, "grid": [{"hours": away, "clock": "Day"}]})
+        tone(work / "by_hand.wav", 1.0, rate=48000, freq=600)
+        before = len(call("GET", "/played?limit=500")[1])
+        call("POST", "/queue", {"files": [str(work / "by_hand.wav")]})
+        call("POST", "/play")
+        time.sleep(3.0)
+        status = call("GET", "/status")[1]
+        new = list(reversed(call("GET", "/played?limit=500")[1]))[before:]
+        log = (data / "engine.log").read_text(encoding="utf-8")
+        results.append(check("...Stop in the hours stays stopped; outside them only what was queued plays, then it stops on its own "
+                             "(no clock now, not the default)",
+                             stays == "stopped" and [p["title"] for p in new] == ["by_hand"] and status.get("state") == "stopped"
+                             and "music stops on its own" in log and answer.get("clock_now") is None,
+                             (stays, [p["title"] for p in new], status.get("state"), answer.get("clock_now"))))
     finally:
         engine.terminate()
         engine.wait(5)
