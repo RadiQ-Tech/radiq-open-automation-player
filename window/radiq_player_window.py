@@ -269,32 +269,49 @@ class Api:
 class FoldersDialog(QDialog):
     """The music library's folders."""
 
+    HINT = "No music folders yet. Add folder… to choose where the station's songs are."
+
     def __init__(self, folders, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Music folders")
         self.resize(560, 320)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("The library holds the audio files in these folders and their subfolders."))
-        self.list = QListWidget()
+        self.list = HintList(self.HINT)
+        self.list.setObjectName("bordered")
         self.list.addItems(folders)
+        self.list.itemSelectionChanged.connect(self.update_remove)
         layout.addWidget(self.list)
         row = QHBoxLayout()
-        add = QPushButton("Add folder…")
-        add.clicked.connect(self.add)
-        remove = QPushButton("Remove")
-        remove.clicked.connect(lambda: [self.list.takeItem(self.list.row(i)) for i in self.list.selectedItems()])
+        add = make_button("Add folder…", self.add)
+        self.remove_button = make_button("Remove", self.remove)
+        self.remove_button.setToolTip("Takes the selected folder off the list (its files stay where they are)")
         row.addWidget(add)
-        row.addWidget(remove)
+        row.addWidget(self.remove_button)
         row.addStretch()
         layout.addLayout(row)
+        self.update_remove()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def update_remove(self):
+        self.remove_button.setEnabled(bool(self.list.selectedItems()))
+
+    def remove(self):
+        for item in self.list.selectedItems():
+            self.list.takeItem(self.list.row(item))
+        self.update_remove()
+
+    def start_folder(self):
+        """Where Add folder… opens: beside the last folder chosen."""
+        folders = self.folders()
+        return str(Path(folders[-1]).parent) if folders else ""
+
     def add(self):
-        folder = QFileDialog.getExistingDirectory(self, "Add a music folder")
-        if folder:
+        folder = QFileDialog.getExistingDirectory(self, "Add a music folder", self.start_folder())
+        if folder and os.path.normpath(folder) not in self.folders():
             self.list.addItem(os.path.normpath(folder))
 
     def folders(self):
@@ -304,7 +321,10 @@ class FoldersDialog(QDialog):
 class CategoryDialog(FoldersDialog):
     """A music category: a name and its folders (inside the music folders)."""
 
-    def __init__(self, name="", folders=(), parent=None, song_gap=None, artist_gap=None):
+    HINT = "No folders yet. Add folder… to choose the folders of its songs (inside the music folders)."
+
+    def __init__(self, name="", folders=(), parent=None, song_gap=None, artist_gap=None, music_folders=()):
+        self.music_folders = list(music_folders)
         super().__init__(list(folders), parent)
         self.setWindowTitle("Music category")
         self.name = QLineEdit(name)
@@ -328,9 +348,16 @@ class CategoryDialog(FoldersDialog):
                 out[key] = box.value()
         return out
 
+    def start_folder(self):
+        """Add folder… opens in the music folders (a category's folders are inside them)."""
+        return super().start_folder() or (self.music_folders[0] if self.music_folders else "")
+
     def accept(self):
-        if self.name.text().strip():
-            super().accept()
+        if not self.name.text().strip():
+            QMessageBox.information(self, "Music category", "Give the category a name (e.g. Bongo, Gospel, Jingles).")
+            self.name.setFocus()
+            return
+        super().accept()
 
 
 def separation_box(minutes):
@@ -4690,6 +4717,7 @@ class StudioWindow(QMainWindow):
         self.apply_library_columns(any(t.get("artist") for t in tracks))
         shown = f"{library['total']} of {library['count']}" if library["total"] != library["count"] else f"{library['count']}"
         text = f"{shown} tracks" + (f"  ·  scanning… {library.get('scanned', 0)} files" if self.library_scanning else "")
+        self.music_folder_list = list(library.get("folders") or [])   # where a category's Add folder… opens
         if not library.get("folders"):
             text = "No music folders yet: add them with Music folders…"
         missing = (library.get("last_scan") or {}).get("missing_folders") or []
@@ -5226,7 +5254,7 @@ class StudioWindow(QMainWindow):
         self.clock_moods.setText(", ".join(moods[:8]))
 
     def add_category(self):
-        dialog = CategoryDialog(parent=self)
+        dialog = CategoryDialog(parent=self, music_folders=getattr(self, "music_folder_list", []))
         if dialog.exec():
             self.music.setdefault("categories", []).append(dialog.category())
             self.redraw_music()
@@ -5237,7 +5265,8 @@ class StudioWindow(QMainWindow):
         if not 0 <= row < len(categories):
             return
         old = categories[row]
-        dialog = CategoryDialog(old["name"], old.get("folders", []), self, old.get("song_separation_minutes"), old.get("artist_separation_minutes"))
+        dialog = CategoryDialog(old["name"], old.get("folders", []), self, old.get("song_separation_minutes"), old.get("artist_separation_minutes"),
+                                music_folders=getattr(self, "music_folder_list", []))
         if dialog.exec():
             new = dialog.name.text().strip()
             for clock in self.music.get("clocks", []):

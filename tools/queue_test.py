@@ -278,7 +278,7 @@ def window_checks(media, appdata, engine, results):
     folders = w.FoldersDialog(["a"])
     folders.show()
     app.processEvents()
-    add = next(b for b in folders.findChildren(w.QPushButton) if b.text().startswith("Add"))
+    add = next(b for b in folders.findChildren(w.QPushButton) if b.text().strip().startswith("Add"))
     add.setFocus()
     app.processEvents()
     entered = []
@@ -289,6 +289,25 @@ def window_checks(media, appdata, engine, results):
     folders.close()
     results.append(check("Music folders: after Add folder… is clicked, OK stays the default and Enter is OK",
                          entered == [True] and ok_default == ["OK"], (entered, ok_default)))
+    # a music category: no folders yet says what to do; Remove only with a folder selected; Add folder… opens in
+    # the music folders; OK without a name says so (it doesn't close)
+    told = []
+    real_info = w.QMessageBox.information
+    w.QMessageBox.information = lambda *a, **k: told.append(a[2] if len(a) > 2 else "")
+    category = w.CategoryDialog(music_folders=["D:/Music"])
+    category.show()
+    app.processEvents()
+    first = (category.list.count() == 0 and category.list.hint.startswith("No folders yet"), category.remove_button.isEnabled(),
+             category.start_folder())
+    category.list.addItem("D:/Music/Bongo")
+    category.list.setCurrentRow(0)
+    selected_remove = category.remove_button.isEnabled()
+    category.accept()
+    still_open = category.isVisible() and bool(told) and "name" in told[0]
+    w.QMessageBox.information = real_info
+    category.close()
+    results.append(check("Music category: no folders said, Remove only when one is selected, Add folder… in the music folders, a name asked",
+                         first == (True, False, "D:/Music") and selected_remove and still_open, (first, selected_remove, told)))
     # Song rules: the song's name on one line (not a big title), and the editable Mood box's text lined up with
     # the other boxes (its typing part without the text boxes' padding)
     rules = w.SongRulesDialog([str(Path("D:/x") / ("a long song name " * 6 + ".mp3"))], {}, None, ["Love"])
