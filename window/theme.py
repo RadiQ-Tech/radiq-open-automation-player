@@ -367,6 +367,12 @@ QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:hover {{ background: {LINE}; }}
 QTableWidget#log::item {{ padding: 4px 8px; }}
 QPushButton::menu-indicator {{ image: none; width: 0px; }}
+QPushButton#picker {{ background: {FIELD}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 30px 5px 2px;
+    text-align: left; font-weight: 400; min-height: 18px; }}
+QPushButton#picker:hover {{ border-color: {BORDER_STRONG}; }}
+QPushButton#picker:disabled {{ color: {TEXT_FAINT}; border-color: {LINE}; }}
+QPushButton#picker::menu-indicator {{ image: url("{a}/down.png"); width: 11px; height: 11px;
+    subcontrol-origin: padding; subcontrol-position: center right; right: 10px; }}
 QScrollArea#music_scroll, QWidget#music_page {{ background: transparent; }}
 QScrollArea#cart_scroll, QWidget#cart_wall {{ background: transparent; }}
 QTabWidget#side QTabBar::tab {{ padding: 9px 10px 9px 8px; margin-right: 2px; }}

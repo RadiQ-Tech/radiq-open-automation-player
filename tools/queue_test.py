@@ -377,6 +377,39 @@ def window_checks(media, appdata, engine, results):
                    [window.week.verticalHeaderItem(h).text() for h in (0, 6, 13)],
                    isinstance(window.week.itemDelegate(), w.WeekCell) and not window.week.showGrid(),
                    window.week.item(6, 0).toolTip(), window.time_events.text())
+    # an hour clock's moods: picked from the common ones and the songs' own, Other mood… typed, at most 8, Any mood
+    picker = window.clock_moods
+    picker.used = ["Taarab", "love"]
+    window.clock_list.setCurrentRow(0)
+    app.processEvents()
+    picker.fill()
+    offered = [a.text() for a in picker.menu.actions() if a.isCheckable()]
+    ticks = {a.text(): a for a in picker.menu.actions() if a.isCheckable()}
+    for mood in ("Love", "Worship"):
+        ticks[mood].trigger()
+    real_ask = w.QInputDialog.getText
+    w.QInputDialog.getText = staticmethod(lambda *a, **k: ("Taarab nights", True))
+    picker.ask_other()
+    w.QInputDialog.getText = real_ask
+    stored = list(window.current_clock().get("moods", []))
+    for mood in ("Happy", "Party", "Dance", "Energetic", "Calm", "Chill"):
+        ticks[mood].trigger()
+    limited = (len(picker.moods), ticks["Sad"].isEnabled(), ticks["Love"].isEnabled())
+    any_mood = next(a for a in picker.menu.actions() if a.text().startswith("Any mood"))
+    any_mood.trigger()
+    cleared = (picker.text(), "moods" not in window.current_clock())
+    rules = w.SongRulesDialog(["D:/x/a.mp3"], {"mood": "Taarab"}, None, ["Taarab"])
+    choices = [rules.mood.itemText(i) for i in range(rules.mood.count())]
+    rules.mood.setCurrentIndex(choices.index(w.OTHER_MOOD))
+    rules.mood_chosen(choices.index(w.OTHER_MOOD))
+    other_typed = rules.mood.currentText() == "" and rules.body().get("mood") is None
+    rules.close()
+    mood_shown = (offered[:2], offered[-1], stored, limited, cleared, "Worship" in choices and "Taarab" in choices
+                  and choices[-1] == w.OTHER_MOOD, other_typed)
+    results.append(check("Moods: an hour clock's picked from a list (common, then the songs' own), Other mood… typed, at most 8, "
+                         "Any mood; Song rules offers them and Other mood…",
+                         mood_shown == (["Love", "Romantic"], "Taarab", ["Love", "Worship", "Taarab nights"], (8, False, True),
+                                        ("", True), True, True), mood_shown))
     window.music_window.close()
     results.append(check("Music scheduling: empty lists say what to do, a category chosen to add, 12-hour week of boxes, timed events",
                          music_shown == (True, "Bongo", ["12 AM", "6 AM", "1 PM"], True, "Mon 6:00 AM: Morning",

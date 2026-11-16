@@ -88,7 +88,7 @@ muziki. Za mAirList hazihitaji kuletwa: faili lake la .mmd lililo kando ya kila 
 zilizowekwa kwenye RadiQ Player zinatangulia.</p>
 <p><b>Song rules…</b> inaweka kwa nyimbo zilizochaguliwa <b>mzunguko</b> wake (rested: hauchaguliwi kamwe;
 light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium, fast) na <b>hisia</b>
-(mood: neno lako mwenyewe, kama Injili, Mapenzi au Sherehe) kwa ajili ya
+(mood: chagua kwenye orodha, kama Love, Worship au Party, au <i>Other mood…</i> kuandika yako) kwa ajili ya
 <a href="page:music">ratiba ya muziki</a>.</p>"""),
     ("music", "Ratiba ya muziki", """
 <p>Ratiba ya muziki ikiwashwa, engine inajaza foleni yenyewe, kwa hiyo hakuna ukimya hewani.</p>
@@ -99,7 +99,9 @@ light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium
 <li><b>Kanuni</b> zinatenganisha wimbo uleule na msanii yuleyule (kundi linaweza kuwa na zake). Kanuni za
 kasi zinazuia nyimbo nyingi za kasi moja kufuatana, na zinaweza kuzuia wimbo wa taratibu kufuatwa moja kwa
 moja na wa kasi; kanuni ya hisia (mood) inafanya hivyo kwa hisia. Clock inaweza kupendelea <b>hisia</b>
-fulani (clock ya usiku yenye nyimbo za mapenzi, kwa mfano): katika saa zake hizo zinakuja kwanza.</li>
+fulani (clock ya usiku yenye nyimbo za mapenzi, kwa mfano): katika saa zake hizo zinakuja kwanza. Ziweke alama
+kwenye orodha ya <i>Moods</i> ya clock (hadi 8: hisia za kawaida, kisha zile za nyimbo zako), au <i>Other
+mood…</i> kuandika yako.</li>
 <li><b>Timing</b> (muda): karibu na tukio la muda lijalo (tangazo au kipindi, vya RadiQ pia), na ukitaka mwanzoni mwa saa,
 nyimbo zinachaguliwa ili muziki ufike kwa wakati (kwa vipande vifupi vya kujaza kama inahitajika).</li>
 </ul>

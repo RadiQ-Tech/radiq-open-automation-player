@@ -372,6 +372,117 @@ def separation_box(minutes):
     return box
 
 
+# moods offered to pick (Song rules, an hour clock's); any other can be typed ("Other mood…")
+MOODS = ["Love", "Romantic", "Happy", "Party", "Dance", "Energetic", "Uplifting", "Worship", "Calm", "Chill", "Relaxed",
+         "Sad", "Nostalgic", "Inspirational", "Motivational", "Traditional"]
+OTHER_MOOD = "Other mood…"
+
+
+def mood_choices(used=()):
+    """The common moods, then those the songs already have (once each, whatever their case)."""
+    out, seen = [], set()
+    for mood in list(MOODS) + sorted(used or [], key=str.lower):
+        mood = (mood or "").strip()
+        if mood and mood.lower() not in seen:
+            seen.add(mood.lower())
+            out.append(mood)
+    return out
+
+
+class StayOpenMenu(QMenu):
+    """A menu whose ticks don't close it (several moods are ticked in one go)."""
+
+    def mouseReleaseEvent(self, event):
+        action = self.activeAction()
+        if action is not None and action.isCheckable() and action.isEnabled():
+            action.trigger()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class MoodPicker(QPushButton):
+    """An hour clock's moods: picked from a list (the common ones and those the songs have) or typed with
+    Other mood…; at most `LIMIT`. It shows them ("Love, Worship") or "Any mood"; `changed` when they change."""
+
+    LIMIT = 8
+    changed = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("picker")
+        self.moods = []
+        self.used = []
+        self.menu = StayOpenMenu(self)
+        self.menu.aboutToShow.connect(self.fill)
+        self.setMenu(self.menu)
+        self.setToolTip("In this clock's hours, songs of these moods are picked first; others only when none is "
+                        f"left (at most {self.LIMIT}). A song's mood is set with Song rules… in the Library.")
+        self.show_moods()
+
+    def text_of(self):
+        return ", ".join(self.moods)
+
+    # the QLineEdit-like part the music window uses
+    def text(self):
+        return self.text_of()
+
+    def setText(self, text):
+        moods = []
+        for mood in (text or "").split(","):
+            mood = mood.strip()[:30]
+            if mood and mood.lower() not in (m.lower() for m in moods):
+                moods.append(mood)
+        self.moods = moods[:self.LIMIT]
+        self.show_moods()
+
+    def show_moods(self):
+        super().setText(f"  {self.text_of()}" if self.moods else "  Any mood")
+
+    def fill(self):
+        self.menu.clear()
+        chosen = {m.lower() for m in self.moods}
+        for mood in mood_choices(self.used + self.moods):
+            action = self.menu.addAction(mood)
+            action.setCheckable(True)
+            action.setChecked(mood.lower() in chosen)
+            action.setEnabled(mood.lower() in chosen or len(self.moods) < self.LIMIT)
+            action.toggled.connect(lambda on, mood=mood: self.toggle(mood, on))
+        self.menu.addSeparator()
+        other = self.menu.addAction(OTHER_MOOD, self.ask_other)
+        other.setEnabled(len(self.moods) < self.LIMIT)
+        self.menu.addAction("Any mood (none preferred)", lambda: self.set_moods([]))
+
+    def toggle(self, mood, on):
+        moods = [m for m in self.moods if m.lower() != mood.lower()]
+        if on and len(moods) < self.LIMIT:
+            moods.append(mood)
+        self.set_moods(moods)
+        # the ticks and the limit, in place (the menu isn't rebuilt from inside its own action's signal)
+        chosen = {m.lower() for m in self.moods}
+        full = len(self.moods) >= self.LIMIT
+        for action in self.menu.actions():
+            if action.isCheckable():
+                ticked = action.text().lower() in chosen
+                if action.isChecked() != ticked:
+                    action.blockSignals(True)
+                    action.setChecked(ticked)
+                    action.blockSignals(False)
+                action.setEnabled(ticked or not full)
+            elif action.text() == OTHER_MOOD:
+                action.setEnabled(not full)
+
+    def ask_other(self):
+        mood, ok = QInputDialog.getText(self, "Other mood", "A mood of your own (e.g. Taarab nights):")
+        mood = mood.strip()[:30]
+        if ok and mood and mood.lower() not in (m.lower() for m in self.moods):
+            self.set_moods(self.moods + [mood])
+
+    def set_moods(self, moods):
+        self.moods = list(moods)[:self.LIMIT]
+        self.show_moods()
+        self.changed.emit()
+
+
 ROTATIONS = [("rested", "Rested (never picked)"), ("light", "Light (about half as often)"), ("normal", "Normal"),
              ("heavy", "Heavy (about twice as often)"), ("power", "Power (about four times as often)")]
 TEMPOS = [(None, "(none)"), ("slow", "Slow"), ("medium", "Medium"), ("fast", "Fast")]
@@ -404,6 +515,7 @@ class SongRulesDialog(QDialog):
         self.rotation = QComboBox()
         self.tempo = QComboBox()
         many = len(files) > 1
+        self.many = many
         if many:
             self.rotation.addItem("(leave as they are)", "keep")
             self.tempo.addItem("(leave as they are)", "keep")
@@ -433,20 +545,28 @@ class SongRulesDialog(QDialog):
         if many:
             self.mood.addItem(self.KEEP)
         self.mood.addItem(self.NONE)
-        self.mood.addItems(list(moods))
+        self.mood.addItems(mood_choices(list(moods) + ([current.get("mood")] if current.get("mood") else [])))
+        self.mood.addItem(OTHER_MOOD)
         if not many:
             self.mood.setCurrentText(current.get("mood") or self.NONE)
         self.mood.lineEdit().setMaxLength(30)
+        self.mood.lineEdit().setPlaceholderText("Type a mood of your own")
+        self.mood.activated.connect(self.mood_chosen)
         self.mood.setToolTip("A word of your own (Worship, Love, Party…): pick one or type a new one. For the mood "
                              "rules in Music scheduling and the moods an hour clock prefers.")
         form.addRow("Mood", self.mood)
-        form.addRow("", note("A word of your own (Worship, Love, Party…): pick one or type a new one; hour clocks "
-                             "can prefer moods."))
+        form.addRow("", note("Pick one, or Other mood… to type your own; hour clocks can prefer moods."))
         layout.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def mood_chosen(self, _index):
+        """Other mood…: the box empties for typing one's own."""
+        if self.mood.currentText() == OTHER_MOOD:
+            self.mood.setEditText("")
+            self.mood.lineEdit().setFocus()
 
     def body(self):
         """What to send to POST /api/songs (None: nothing changes)."""
@@ -456,6 +576,8 @@ class SongRulesDialog(QDialog):
         if self.tempo.currentData() != "keep":
             body["tempo"] = self.tempo.currentData()
         mood = self.mood.currentText().strip()
+        if mood == OTHER_MOOD:
+            mood = self.NONE if not self.many else self.KEEP   # chosen but nothing typed
         if mood != self.KEEP:
             body["mood"] = None if mood in ("", self.NONE) else mood
         return body if len(body) > 1 else None
@@ -4010,11 +4132,8 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
-        self.clock_moods = QLineEdit()
-        self.clock_moods.setPlaceholderText("Moods it prefers, e.g. Love, Worship (empty: any)")
-        self.clock_moods.setToolTip("In this clock's hours, songs of these moods are picked first; others only when "
-                                    "none is left. Separate them with commas (at most 8).")
-        self.clock_moods.editingFinished.connect(self.set_clock_moods)
+        self.clock_moods = MoodPicker()   # picked from a list, or Other mood… typed
+        self.clock_moods.changed.connect(self.set_clock_moods)
         moods_row = QHBoxLayout()
         moods_row.addWidget(QLabel("Moods"))
         moods_row.addWidget(self.clock_moods, 1)
@@ -5153,6 +5272,11 @@ class StudioWindow(QMainWindow):
 
     def load_music(self):
         self.api.call("GET", "/music", done=self.show_music)
+
+        def got_moods(answer, error):   # the songs' moods, to pick for a clock (an older engine has none)
+            if not error:
+                self.clock_moods.used = list((answer or {}).get("moods", []))
+        self.api.call("GET", "/moods", done=got_moods)
 
     def show_music(self, music, error):
         if error or not music:
