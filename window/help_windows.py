@@ -209,9 +209,9 @@ skip the silent song, play a fallback file, playlist or folder when nothing is l
 <p><b>Listen to the stream</b>: put the station's public stream address there (<i>Use my stream</i> fills in the one
 this player sends) and the player listens to it like a listener does. If listeners hear silence, or the stream is down, while it plays, the window shows
 <b>STREAM SILENT</b> and the alerts are sent.</p>
-<p>The <b>E-mail</b> tab sends the alerts by e-mail (for Gmail: smtp.gmail.com, port 587, and an app password
-from Google Account › Security › App passwords). The <b>SMS</b> tab sends them by SMS through Africa's Talking
-(an account with credit; its username and API key). <b>Send a test alert</b> saves and tries them all.</p>"""),
+<p>The <b>E-mail</b> tab sends the alerts by e-mail: choose the <b>Provider</b> (Gmail, Outlook, Microsoft 365, Yahoo)
+and the server is filled in; for Gmail the password is an app password from Google Account › Security › App passwords. The <b>SMS</b> tab sends them by SMS through Africa's Talking
+(an account with credit; its username and API key). The line beside <b>Send a test alert</b> says who is told (it can be clicked once someone is); it saves and tries them all.</p>"""),
     ("options", "Options", """
 <p><i>Settings › Options…</i> (Ctrl+,) has:</p>
 <ul>

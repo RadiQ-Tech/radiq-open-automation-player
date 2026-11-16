@@ -206,10 +206,10 @@ kingine, na kuita webhook (kwa mfano kutuma ujumbe wa Telegram) ukimya unapoanza
 inaituma) na player itaisikiliza kama msikilizaji. Kama
 wasikilizaji wanasikia ukimya, au stream imezimika, wakati inapiga, dirisha linaonyesha <b>STREAM SILENT</b> na
 taarifa zinatumwa.</p>
-<p>Kichupo cha <b>E-mail</b> kinatuma taarifa kwa barua pepe (kwa Gmail: smtp.gmail.com, port 587, na app password
-kutoka Google Account › Security › App passwords). Kichupo cha <b>SMS</b> kinazituma kwa SMS kupitia Africa's
-Talking (akaunti yenye salio; username na API key yake). <b>Send a test alert</b> inahifadhi na kuzijaribu
-zote.</p>"""),
+<p>Kichupo cha <b>E-mail</b> kinatuma taarifa kwa barua pepe: chagua <b>Provider</b> (Gmail, Outlook, Microsoft 365,
+Yahoo) na server inajazwa; kwa Gmail nenosiri ni app password kutoka Google Account › Security › App passwords. Kichupo cha <b>SMS</b> kinazituma kwa SMS kupitia Africa's
+Talking (akaunti yenye salio; username na API key yake). Mstari ulio kando ya <b>Send a test alert</b> unasema nani
+anaambiwa (kitufe kinabonyezeka akiwepo mtu); kinahifadhi na kuzijaribu zote.</p>"""),
     ("options", "Mipangilio", """
 <p><i>Settings › Options…</i> (Ctrl+,) ina:</p>
 <ul>

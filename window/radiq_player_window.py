@@ -2851,6 +2851,15 @@ class StreamServersDialog(QDialog):
         return {"servers": [{k: s[k] for k in keep if k in s} for s in servers]}
 
 
+# common e-mail services: (name, (SMTP server, port, security))
+EMAIL_PROVIDERS = [
+    ("Gmail", ("smtp.gmail.com", 587, "starttls")),
+    ("Outlook / Hotmail", ("smtp-mail.outlook.com", 587, "starttls")),
+    ("Microsoft 365 (work)", ("smtp.office365.com", 587, "starttls")),
+    ("Yahoo Mail", ("smtp.mail.yahoo.com", 465, "ssl")),
+]
+
+
 def listen_address(server):
     """Where listeners hear a streaming server: Icecast http://host:port/mount; Shoutcast 1 http://host:port/,
     Shoutcast 2's stream ID n http://host:port/stream/n/ (None without an address)."""
@@ -2969,8 +2978,19 @@ class SilenceDialog(QDialog):
         tabs.addTab(page, "Dead air")
 
         email = alert.get("email") or {}
+        self.has_password = bool(email.get("has_password"))
+        self.has_api_key = bool((alert.get("sms") or {}).get("has_api_key"))
         page = QWidget()
         form = QFormLayout(page)
+        self.provider = QComboBox()   # fills in the server, port and security of common e-mail services
+        for name, _setup in EMAIL_PROVIDERS:
+            self.provider.addItem(name)
+        self.provider.addItem("Other (type the server)")
+        known = [i for i, (_n, setup) in enumerate(EMAIL_PROVIDERS) if setup[0] == (email.get("server") or "").strip().lower()]
+        self.provider.setPlaceholderText("Choose your e-mail service (fills in the server)")
+        self.provider.setCurrentIndex(known[0] if known else -1 if not email.get("server") else len(EMAIL_PROVIDERS))
+        self.provider.activated.connect(self.provider_chosen)
+        form.addRow("Provider", self.provider)
         self.smtp_server = QLineEdit(email.get("server") or "")
         self.smtp_server.setPlaceholderText("smtp.gmail.com")
         form.addRow("SMTP server", self.smtp_server)
@@ -3030,13 +3050,16 @@ class SilenceDialog(QDialog):
         self.test = make_button("Send a test alert")
         self.test.setToolTip("Saves this setup, then sends a test to the webhook, the e-mail addresses and the phones")
         self.test.clicked.connect(self.send_test)
-        self.test.setEnabled(api is not None)
         bottom.addWidget(self.test)
         self.test_result = QLabel("")
         self.test_result.setObjectName("muted")
         self.test_result.setWordWrap(True)
         bottom.addWidget(self.test_result, 1)
         layout.addLayout(bottom)
+        for field in (self.webhook, self.smtp_server, self.smtp_password, self.smtp_to, self.sms_user, self.sms_key, self.sms_to):
+            field.textChanged.connect(lambda _: self.show_who())
+        self.smtp_server.textEdited.connect(lambda _: self.provider.setCurrentIndex(len(EMAIL_PROVIDERS)))
+        self.show_who()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -3048,6 +3071,37 @@ class SilenceDialog(QDialog):
         label.setObjectName("muted")
         label.setWordWrap(True)
         return label
+
+    def provider_chosen(self, index):
+        if 0 <= index < len(EMAIL_PROVIDERS):
+            server, port, security = EMAIL_PROVIDERS[index][1]
+            self.smtp_server.setText(server)
+            self.smtp_security.setCurrentIndex(max(0, self.smtp_security.findData(security)))
+            self.smtp_port.setValue(port)
+        else:
+            self.smtp_server.setFocus()
+
+    def who(self):
+        """Who is told of an alarm as the window is filled in: the webhook, e-mail and SMS that are complete."""
+        told = []
+        if self.webhook.text().strip():
+            told.append("the webhook")
+        mails = self.split(self.smtp_to.text())
+        if mails and self.smtp_server.text().strip() and (self.smtp_password.text() or self.has_password or not self.smtp_user.text().strip()):
+            told.append(f"e-mail to {len(mails)} address{'' if len(mails) == 1 else 'es'}")
+        phones = self.split(self.sms_to.text())
+        if phones and self.sms_user.text().strip() and (self.sms_key.text().strip() or self.has_api_key):
+            told.append(f"SMS to {len(phones)} phone{'' if len(phones) == 1 else 's'}")
+        return told
+
+    def show_who(self):
+        """The line beside Send a test alert: who is told (the button only when someone is)."""
+        told = self.who()
+        if told:
+            self.test_result.setText("Alerts go to: " + ", ".join(told) + ".")
+        else:
+            self.test_result.setText("No one is told yet: fill in a webhook (Dead air), or the E-mail or SMS tab.")
+        self.test.setEnabled(self.api is not None and bool(told))
 
     def security_changed(self):
         port = {"starttls": 587, "ssl": 465}.get(self.smtp_security.currentData())
@@ -3084,7 +3138,7 @@ class SilenceDialog(QDialog):
         self.test_result.setText("Saving and sending…")
 
         def tested(answer, error):
-            self.test.setEnabled(True)
+            self.test.setEnabled(bool(self.who()))
             if error:
                 self.test_result.setText(f"⚠ {error}")
                 return
@@ -3095,7 +3149,7 @@ class SilenceDialog(QDialog):
 
         def saved(_answer, error):
             if error:
-                self.test.setEnabled(True)
+                self.test.setEnabled(bool(self.who()))
                 self.test_result.setText(f"⚠ {error}")
                 return
             self.api.call("POST", "/silence/test", None, tested, timeout=45000)
