@@ -393,17 +393,17 @@ def window_checks(media, appdata, engine, results):
     window.clock_list.setCurrentRow(0)
     app.processEvents()
     picker.fill()
-    offered = [a.text() for a in picker.menu.actions() if a.isCheckable()]
-    ticks = {a.text(): a for a in picker.menu.actions() if a.isCheckable()}
+    offered = list(picker.buttons)
+    ticks = picker.buttons   # a grid of toggle buttons
     for mood in ("Love", "Worship"):
-        ticks[mood].trigger()
+        ticks[mood].click()
     real_ask = w.QInputDialog.getText
     w.QInputDialog.getText = staticmethod(lambda *a, **k: ("Taarab nights", True))
     picker.ask_other()
     w.QInputDialog.getText = real_ask
     stored = list(window.current_clock().get("moods", []))
     for mood in ("Happy", "Party", "Dance", "Energetic", "Calm", "Chill"):
-        ticks[mood].trigger()
+        ticks[mood].click()
     limited = (len(picker.moods), ticks["Sad"].isEnabled(), ticks["Love"].isEnabled())
     any_mood = next(a for a in picker.menu.actions() if a.text().startswith("Any mood"))
     any_mood.trigger()
