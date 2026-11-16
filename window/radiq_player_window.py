@@ -4427,15 +4427,11 @@ class StudioWindow(QMainWindow):
         self.slot_category = QComboBox()
         self.slot_category.setMinimumWidth(160)
         self.slot_category.setPlaceholderText("(no categories yet)")
+        self.slot_category.setItemDelegate(theme.TextColours(self.slot_category))   # greyed categories drawn grey
         row.addWidget(self.slot_category, 1)
         self.add_slot_button = make_button("Add", self.add_slot)
         row.addWidget(self.add_slot_button)
         inner.addLayout(row)
-        self.slot_repeat = QLabel()   # why Add is off: the category would play twice in a row
-        self.slot_repeat.setObjectName("warning")
-        self.slot_repeat.setWordWrap(True)
-        self.slot_repeat.hide()
-        inner.addWidget(self.slot_repeat)
         self.slot_category.currentIndexChanged.connect(lambda _: self.update_add_slot())
         row = QHBoxLayout()
         self.slot_buttons = []   # Remove, ↑, ↓: only with a category of the clock selected
@@ -5696,21 +5692,41 @@ class StudioWindow(QMainWindow):
         at = self.slot_place()
         return name.lower() in slots[max(at - 1, 0):at + 1]
 
+    TWICE = "Would play twice in a row here (with another category between them, it can come again)"
+
     def update_add_slot(self):
-        if not hasattr(self, "slot_repeat"):
+        """The categories that would play twice in a row where Add puts them are greyed in the list (not an alert
+        that grows the window); the box moves to one that can be added, or says another category is needed."""
+        if not hasattr(self, "add_slot_button"):
             return
+        combo = self.slot_category
+        model = combo.model()
         clock = self.current_clock()
-        name = self.slot_category.currentText()
-        repeat = self.slot_repeats(name)
-        self.add_slot_button.setEnabled(clock is not None and bool(self.music.get("categories")) and bool(name) and not repeat)
-        if repeat:
-            text = (f"⚠ {name} would play twice in a row here. Choose another category (with one between them, "
-                    f"{name} can come again).")
+        allowed = []
+        for i in range(combo.count()):
+            ok = not self.slot_repeats(combo.itemText(i))
+            item = model.item(i)
+            item.setEnabled(ok)
+            item.setToolTip("" if ok else self.TWICE)
+            item.setData(None if ok else QColor(theme.TEXT_FAINT), Qt.ItemDataRole.ForegroundRole)   # greyed in the list
+            if ok:
+                allowed.append(i)
+        combo.blockSignals(True)
+        if combo.currentIndex() not in allowed:
+            combo.setCurrentIndex(allowed[0] if allowed else -1)
+        combo.blockSignals(False)
+        if combo.count() == 0:
+            combo.setPlaceholderText("(no categories yet)")
+            combo.setToolTip("")
+        elif not allowed:
+            combo.setPlaceholderText("(another category needed)")
+            combo.setToolTip(f"{combo.itemText(0)} would play twice in a row here. Make another category "
+                             "(Categories › Add…) to put between them, or select another place in the list.")
         else:
-            text = ""
-        self.slot_repeat.setText(text)
-        self.slot_repeat.setVisible(bool(text))
-        self.add_slot_button.setToolTip(text or "Adds the chosen category to the clock, after the selected one (or at the end)")
+            combo.setToolTip("")
+        self.add_slot_button.setEnabled(clock is not None and bool(allowed))
+        self.add_slot_button.setToolTip("Adds the chosen category to the clock, after the selected one (or at the end)"
+                                        if allowed else combo.toolTip())
 
     def update_category_buttons(self):
         chosen = 0 <= self.category_list.currentRow() < self.category_list.count()
