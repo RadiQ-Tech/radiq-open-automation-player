@@ -160,7 +160,7 @@ def run_quietly(args):
 # what each button's text gets as its icon
 BUTTON_ICONS = {
     "Add…": "plus", "Add": "plus", "Add files…": "plus", "Edit…": "edit", "Remove": "trash", "New…": "plus",
-    "Rename…": "edit", "Change": "edit", "Delete": "trash", "Delete…": "trash", "↑": "up", "↓": "down", "Set for the selected hours": "check",
+    "Rename…": "edit", "Change": "edit", "Delete": "trash", "Delete…": "trash", "Up": "up", "Down": "down", "↑": "up", "↓": "down", "Set for the selected hours": "check",
     "Save": "save", "Add to queue": "plus", "Play next": "play-next", "Music folders…": "folder", "Rescan": "refresh",
     "New event…": "plus", "Run now": "play", "Put after": "play-next", "Close": "clear", "Remove folder": "trash",
     "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop", "Cue points…": "sliders", "Song rules…": "music",
@@ -1111,10 +1111,11 @@ class PlanDialog(RecordsLinks, QDialog):
         self.day = QDateEdit(QDate(coming.year, coming.month, coming.day))
         self.day.setCalendarPopup(True)
         self.day.setDisplayFormat("ddd d MMM yyyy")
+        fit_to_text(self.day, "Wed 30 Sep 2026")   # (the year was cut off)
         self.day.dateChanged.connect(self.load)
         row.addWidget(self.day)
         self.hour = QComboBox()
-        self.hour.addItems([f"{h:02d}:00" for h in range(24)])
+        self.hour.addItems([time_12(f"{h:02d}:00") for h in range(24)])   # 12 AM … 11 PM (the index is the hour)
         self.hour.setCurrentIndex(coming.hour)
         self.hour.currentIndexChanged.connect(self.load)
         row.addWidget(self.hour)
@@ -1125,8 +1126,9 @@ class PlanDialog(RecordsLinks, QDialog):
         self.hours = QSpinBox()
         self.hours.setRange(1, 24)
         self.hours.setPrefix("for ")
-        self.hours.setSuffix(" hour(s)")
-        self.hours.setMinimumWidth(120)
+        self.hours.setSuffix(" hour")
+        self.hours.valueChanged.connect(lambda n: self.hours.setSuffix(" hour" if n == 1 else " hours"))
+        fit_to_text(self.hours, "for 24 hours")   # ("for 1 hour(s)" was cut off)
         self.hours.setToolTip("Plan this many hours from the one chosen (an hour that has a plan keeps it)")
         row.addWidget(self.hours)
         self.delete = make_button("Delete plan", self.delete_plan)
@@ -1143,7 +1145,7 @@ class PlanDialog(RecordsLinks, QDialog):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.table.setColumnWidth(0, 80)
+        self.table.setColumnWidth(0, 110)   # "10:03:25 AM"
         self.table.setColumnWidth(2, 70)
         self.table.setColumnWidth(3, 150)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -1201,6 +1203,7 @@ class PlanDialog(RecordsLinks, QDialog):
         row.addWidget(QLabel("Or a recording"))
         self.recordings = QComboBox()
         self.recordings.setMinimumWidth(260)
+        self.recordings.setPlaceholderText("No recordings yet: record one above")
         row.addWidget(self.recordings, 1)
         self.put = make_button("Put after", self.put_recording)
         row.addWidget(self.put)
@@ -1270,6 +1273,7 @@ class PlanDialog(RecordsLinks, QDialog):
         self.table.setRowCount(len(self.items))
         for r, item in enumerate(self.items):
             starts = item.get("starts_at", "")[11:19]
+            starts = time_12(starts) if starts else ""
             voice = item.get("voice")
             title = QTableWidgetItem(item.get("title") or item.get("file"))
             title.setToolTip(item.get("file"))
@@ -1295,14 +1299,20 @@ class PlanDialog(RecordsLinks, QDialog):
             links = len(self.items) - songs
             over = plan.get("over_by") or 0
             ends = plan.get("ends_at", "")[11:19]
+            ends = time_12(ends) if ends else "?"
             fit = f"{over:+.0f} s past the hour" if over > 0 else f"{-over:.0f} s before the hour" if over < 0 else "on the hour"
-            made = plan.get("made", "")[:16].replace("T", " ")
+            try:
+                when = datetime.fromisoformat(plan.get("made", "")[:19])
+                made = f"{when.day} {when.strftime('%b')}, {time_12(when.strftime('%H:%M'))}"
+            except ValueError:
+                made = plan.get("made", "")[:16].replace("T", " ")
             state = "On air: it can't be changed now. " if self.on_air else ""
             self.summary.setText(f"{state}{songs} songs, {links} voice track{'s' if links != 1 else ''}; ends {ends} "
                                  f"({fit}). Made {made}.")
         editable = bool(plan) and not self.on_air
-        for widget in (self.remove_button, self.up, self.down, self.record, self.put, self.repick_button):
+        for widget in (self.remove_button, self.up, self.down, self.record, self.repick_button):
             widget.setEnabled(editable or (widget is self.record and self.record.isChecked()))
+        self.update_put()
         self.delete.setEnabled(bool(plan))
         self.make.setText("Make again" if plan else "Make plan")
         self.make.setEnabled(not self.on_air)
@@ -1408,7 +1418,12 @@ class PlanDialog(RecordsLinks, QDialog):
                 self.recordings.addItem(voice_track_text(track), track["file"])
             if select:
                 self.recordings.setCurrentIndex(max(0, self.recordings.findData(select)))
+            self.update_put()
         self.api.call("GET", "/voicetracks", done=got)
+
+    def update_put(self):
+        """Put after: only with a recording to put, in a plan that can be changed."""
+        self.put.setEnabled(bool(self.items) and not self.on_air and self.recordings.count() > 0)
 
     def insert_after(self, file):
         row = self.selected()

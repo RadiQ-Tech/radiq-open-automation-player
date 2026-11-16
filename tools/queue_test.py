@@ -346,6 +346,27 @@ def window_checks(media, appdata, engine, results):
     voice.close()
     results.append(check("...recording and no sound from the mic (muted in Windows): a warning after 2 s, gone when sound comes",
                          not early and warned and cleared, (early, warned, cleared)))
+    # Voice tracking ahead: the day and "for 3 hours" shown whole, hours as 12 AM … 11 PM, a plan's times too;
+    # with no recordings, "Or a recording" says so and Put after is off
+    planner = w.PlanDialog(window)
+    planner.show()
+    for _ in range(200):
+        app.processEvents()
+        if planner.summary.text():
+            break
+        time.sleep(0.02)
+    planner.hours.setValue(3)
+    planner.show_plan({"items": [{"file": "D:/m/a.mp3", "title": "A", "length": 200, "starts_at": "2026-11-16T14:05:09"}],
+                       "ends_at": "2026-11-16T15:00:12", "over_by": 12, "made": "2026-11-16T09:27:41"})
+    app.processEvents()
+    wide = all(box.width() >= box.fontMetrics().horizontalAdvance(box.text()) + 30 for box in (planner.day, planner.hours))
+    plan_shown = (planner.hours.text(), [planner.hour.itemText(i) for i in (0, 12, 22)], planner.table.item(0, 0).text(),
+                  "ends 3:00:12 PM" in planner.summary.text() and "Made 16 Nov, 9:27 AM" in planner.summary.text(),
+                  planner.recordings.count() == 0 and planner.recordings.placeholderText().startswith("No recordings")
+                  and not planner.put.isEnabled(), wide)
+    planner.close()
+    results.append(check("Voice tracking ahead: \"for 3 hours\", 12-hour times (hours, starts, ends, made), no recordings said, boxes not cut",
+                         plan_shown == ("for 3 hours", ["12:00 AM", "12:00 PM", "10:00 PM"], "2:05:09 PM", True, True, True), plan_shown))
     voice_names = (w.voice_track_text({"name": "2026-11-15 202641", "seconds": 4.2}),
              w.voice_track_text({"name": "2026-11-15 090502 Link into the news", "seconds": 31}))
     results.append(check("...a recording's name as words: \"Voice track · 15 Nov 2026, 8:26 PM · 0:04\" (the file has 202641)",
