@@ -2652,6 +2652,8 @@ impl Engine {
                     "since": state.and_then(|s| s.since.lock().unwrap().clone()),
                     "bytes": state.map(|s| s.bytes.load(Ordering::Relaxed)).unwrap_or(0),
                     "error": state.and_then(|s| s.error.lock().unwrap().clone()),
+                    "listeners": state.and_then(|s| *s.listeners.lock().unwrap()).map(|l| l.0),
+                    "peak_listeners": state.and_then(|s| *s.listeners.lock().unwrap()).and_then(|l| l.1),
                 })
             })
             .collect()

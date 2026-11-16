@@ -9,6 +9,24 @@
 //! is tried again every 5 s.
 
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(test)]
+mod listener_pages {
+    #[test]
+    fn status_pages() {
+        let html = "<h3>Mount Point /other</h3><td>Current Listeners:</td><td>9</td>\
+                    <h3>Mount Point /stream</h3><table><tr><td>Bitrate:</td><td>128</td></tr>\
+                    <tr><td>Current Listeners:</td><td class=\"streamdata\">3</td></tr>\
+                    <tr><td>Peak Listeners:</td><td class=\"streamdata\">7</td></tr></table>";
+        assert_eq!(super::parse_icecast_html(html, "/stream"), Some((3, Some(7))));
+        assert_eq!(super::parse_icecast_html(html, "/other"), Some((9, None)));
+        assert_eq!(super::parse_icecast_html(html, "/live"), None);
+        let one = r#"{"icestats":{"source":{"listenurl":"http://x:8000/stream","listeners":4,"listener_peak":6}}}"#;
+        assert_eq!(super::parse_icecast_json(one, "/stream"), Some((4, Some(6))));
+        let many = r#"{"icestats":{"source":[{"listenurl":"http://x/a","listeners":1},{"listenurl":"http://x/live","listeners":"2"}]}}"#;
+        assert_eq!(super::parse_icecast_json(many, "/live"), Some((2, None)));
+        assert_eq!(super::parse_seven("<html><body>5,1,12,100,4,128,Song</body></html>"), Some((5, Some(12))));
+    }
+}
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -161,6 +179,11 @@ pub struct StreamShared {
     /// The title to send to the server, when it changed.
     title: Mutex<Option<String>>,
     stop: AtomicBool,
+    /// Listeners on the server now and its peak (read from its status page every 30 s while connected;
+    /// None when it hasn't told).
+    pub listeners: Mutex<Option<(u32, Option<u32>)>>,
+    /// Which start the listener counter belongs to (a restart ends the old one).
+    run: AtomicU64,
 }
 
 impl StreamShared {
@@ -178,6 +201,7 @@ impl StreamShared {
 pub struct Streamer {
     shared: Arc<StreamShared>,
     thread: Option<std::thread::JoinHandle<()>>,
+    counter: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Streamer {
@@ -190,7 +214,11 @@ impl Streamer {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        if let Some(thread) = self.counter.take() {
+            let _ = thread.join();
+        }
         self.shared.connected.store(false, Ordering::Release);
+        *self.shared.listeners.lock().unwrap() = None;
     }
 }
 
@@ -203,9 +231,127 @@ impl Drop for Streamer {
 pub fn start(config: StreamConfig, rate: u32, ring: rtrb::Consumer<f32>, shared: Arc<StreamShared>, log: impl Fn(&str) + Send + 'static) -> Streamer {
     shared.stop.store(false, Ordering::Release);
     *shared.error.lock().unwrap() = None;
+    *shared.listeners.lock().unwrap() = None;
+    let this_run = shared.run.fetch_add(1, Ordering::AcqRel) + 1;
+    let (counted, counting) = (shared.clone(), config.clone());
+    let counter = std::thread::Builder::new().name("radiq-listeners".into()).spawn(move || count_listeners(&counting, &counted, this_run)).ok();
     let worker = shared.clone();
     let thread = std::thread::Builder::new().name("radiq-stream".into()).spawn(move || run(config, rate, ring, worker, log)).ok();
-    Streamer { shared, thread }
+    Streamer { shared, thread, counter }
+}
+
+/// How often the listeners are read from the server's status page.
+const LISTENERS_EVERY: Duration = Duration::from_secs(30);
+
+/// Reads the server's listeners while connected (soon after connecting, then every 30 s).
+fn count_listeners(config: &StreamConfig, shared: &StreamShared, this_run: u64) {
+    let alive = || !shared.stop.load(Ordering::Acquire) && shared.run.load(Ordering::Acquire) == this_run;
+    let mut next = Instant::now();
+    let mut was_connected = false;
+    while alive() {
+        let connected = shared.connected.load(Ordering::Acquire);
+        if connected && !was_connected {
+            next = Instant::now() + Duration::from_secs(2); // the mount is listed a moment after connecting
+        }
+        was_connected = connected;
+        if connected && Instant::now() >= next {
+            next = Instant::now() + LISTENERS_EVERY;
+            let counted = listeners(config).ok();
+            if alive() {
+                *shared.listeners.lock().unwrap() = counted;
+            }
+        } else if !connected {
+            *shared.listeners.lock().unwrap() = None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// A page of the server (its status pages): the body when it answers 200.
+fn http_get(host: &str, port: u16, path: &str) -> Result<String, String> {
+    let mut socket = open(host, port)?;
+    let request = format!("GET {path} HTTP/1.0\r\nHost: {host}:{port}\r\nUser-Agent: Mozilla/5.0 (RadiQ Player)\r\nConnection: close\r\n\r\n");
+    socket.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    let _ = socket.take(2_000_000).read_to_end(&mut data);
+    let text = String::from_utf8_lossy(&data).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
+    let status = head.lines().next().unwrap_or("");
+    if status.contains(" 200") {
+        Ok(body.to_string())
+    } else {
+        Err(format!("{path}: {}", status.trim()))
+    }
+}
+
+/// The listeners on the stream's mount (Icecast) or stream ID (Shoutcast) now, and the peak if told.
+pub fn listeners(config: &StreamConfig) -> Result<(u32, Option<u32>), String> {
+    let (host, port) = (config.host.trim(), config.port);
+    if config.kind == "shoutcast" {
+        let sid = config.stream_id.max(1);
+        // Shoutcast 2: /stats as JSON; Shoutcast 1: /7.html "current,status,peak,max,unique,bitrate,title"
+        if let Ok(body) = http_get(host, port, &format!("/stats?sid={sid}&json=1")) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some(now) = value["currentlisteners"].as_u64() {
+                    return Ok((now as u32, value["peaklisteners"].as_u64().map(|p| p as u32)));
+                }
+            }
+        }
+        let body = http_get(host, port, &format!("/7.html?sid={sid}"))?;
+        return parse_seven(&body).ok_or_else(|| "no listeners in /7.html".into());
+    }
+    // Icecast 2.4: status-json.xsl; older or without it: the status page's HTML
+    if let Ok(body) = http_get(host, port, "/status-json.xsl") {
+        if let Some(found) = parse_icecast_json(&body, &config.mount) {
+            return Ok(found);
+        }
+    }
+    let body = http_get(host, port, "/status.xsl")?;
+    parse_icecast_html(&body, &config.mount).ok_or_else(|| format!("{} isn't on the server's status page", config.mount))
+}
+
+fn parse_seven(body: &str) -> Option<(u32, Option<u32>)> {
+    let text = body.split("<body>").nth(1).unwrap_or(body).split("</body>").next().unwrap_or("");
+    let fields: Vec<&str> = text.trim().split(',').collect();
+    Some((fields.first()?.trim().parse().ok()?, fields.get(2).and_then(|p| p.trim().parse().ok())))
+}
+
+fn parse_icecast_json(body: &str, mount: &str) -> Option<(u32, Option<u32>)> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let sources = &value["icestats"]["source"];
+    let list: Vec<&serde_json::Value> = match sources {
+        serde_json::Value::Array(items) => items.iter().collect(),
+        serde_json::Value::Object(_) => vec![sources],
+        _ => Vec::new(),
+    };
+    let source = list.into_iter().find(|s| s["listenurl"].as_str().is_some_and(|u| u.ends_with(mount)))?;
+    let number = |v: &serde_json::Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).map(|n| n as u32);
+    Some((number(&source["listeners"])?, number(&source["listener_peak"])))
+}
+
+/// Icecast's status.xsl: the mount's block ("Mount Point /stream" up to the next one) has "Current
+/// Listeners:" and "Peak Listeners:" with their numbers.
+fn parse_icecast_html(body: &str, mount: &str) -> Option<(u32, Option<u32>)> {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in body.chars() {
+        match c {
+            '<' => {
+                in_tag = true;
+                text.push(' ');
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let start = words.windows(3).position(|w| w[0] == "Mount" && w[1] == "Point" && w[2] == mount)?;
+    let block = &words[start + 3..];
+    let end = block.windows(2).position(|w| w[0] == "Mount" && w[1] == "Point").unwrap_or(block.len());
+    let block = &block[..end];
+    let after = |label: &str| block.windows(3).find(|w| w[0] == label && w[1] == "Listeners:").and_then(|w| w[2].parse::<u32>().ok());
+    Some((after("Current")?, after("Peak")))
 }
 
 fn run(config: StreamConfig, rate: u32, mut ring: rtrb::Consumer<f32>, shared: Arc<StreamShared>, log: impl Fn(&str)) {

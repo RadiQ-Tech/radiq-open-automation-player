@@ -95,8 +95,28 @@ class FakeServer:
                 return
             self.data += chunk
 
+    # the listeners its status pages tell (Icecast's HTML status.xsl, no status-json.xsl, like an older
+    # server; Shoutcast 1's /7.html)
+    LISTENERS, PEAK = 3, 7
+
     def serve_icecast(self, conn):
         head = self.head(conn)
+        if head.startswith("GET /status.xsl"):
+            page = ("<html><body><h3>Mount Point /other</h3><table><tr><td>Current Listeners:</td><td>9</td></tr></table>"
+                    "<h3>Mount Point /radiq</h3><table><tr><td>Bitrate:</td><td>128</td></tr>"
+                    f"<tr><td>Current Listeners:</td><td class=\"streamdata\">{self.LISTENERS}</td></tr>"
+                    f"<tr><td>Peak Listeners:</td><td class=\"streamdata\">{self.PEAK}</td></tr></table></body></html>")
+            conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n" + page.encode())
+            conn.close()
+            return
+        if head.startswith("GET /7.html"):
+            conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>5,1,12,100,4,128,Song</body></html>")
+            conn.close()
+            return
+        if head.startswith("GET /status-json.xsl") or head.startswith("GET /stats"):
+            conn.sendall(b"HTTP/1.0 404 Not Found\r\n\r\n")
+            conn.close()
+            return
         if head.startswith("GET /admin"):
             self.titles.append(head.split("\r\n")[0])
             conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: text/xml\r\n\r\n<iceresponse><return>1</return></iceresponse>")
@@ -235,6 +255,16 @@ def main():
         head = ice.sources[0] if ice.sources else ""
         results.append(check("...as a source on the mount, with the station's name", head.startswith("SOURCE /radiq HTTP/1.0") and "Content-Type: audio/mpeg" in head
                              and "Ice-Name: RadiQ Test FM" in head and "ice-samplerate=48000" in head, head.split("\r\n")[:1]))
+        counted = None
+        for _ in range(50):   # read 2 s after connecting
+            counted = call("GET", "/streams")[1]["servers"][0]["state"]
+            if counted.get("listeners") is not None:
+                break
+            time.sleep(0.1)
+        in_status = call("GET", "/status")[1]["streams"][0]
+        results.append(check("listeners read from Icecast's status page (its HTML, the mount's own block): 3, peak 7, in the status too",
+                             (counted.get("listeners"), counted.get("peak_listeners")) == (3, 7)
+                             and (in_status.get("listeners"), in_status.get("peak_listeners")) == (3, 7), counted))
 
         call("POST", "/queue", {"files": [str(work / "music.wav")]})
         call("POST", "/play")
@@ -283,6 +313,13 @@ def main():
         frames, kbps = mp3_frames(bytes(cast.data))
         results.append(check("Shoutcast v1: the password on port + 1, then MP3", state["connected"] is True and "icy-name:RadiQ Test FM" in head and frames > 20,
                              f"{frames} frames"))
+        for _ in range(50):
+            cast_listeners = call("GET", "/streams")[1]["servers"][0]["state"]
+            if cast_listeners.get("listeners") is not None:
+                break
+            time.sleep(0.1)
+        results.append(check("...listeners from Shoutcast 1's /7.html: 5, peak 12",
+                             (cast_listeners.get("listeners"), cast_listeners.get("peak_listeners")) == (5, 12), cast_listeners))
         # two servers at once: the Shoutcast one and a second Icecast at 64 kbps
         second = FakeServer(SECOND_PORT)
         try:

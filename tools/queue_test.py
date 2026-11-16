@@ -484,11 +484,15 @@ def window_checks(media, appdata, engine, results):
     toggled.toggle_button.click()
     started = (stream_api.posted[-1]["servers"][0]["enabled"], "● connected" in toggled.list.item(0).text(),
                toggled.toggle_button.text().strip())
+    heard = w.server_text({"kind": "icecast", "host": "h", "port": 8000, "mount": "/s", "enabled": True,
+                           "state": {"connected": True, "listeners": 3, "peak_listeners": 7}})
+    one_heard = w.listeners_text({"listeners": 1})
     toggled.close()
     results.append(check("Streaming: Stop stops the selected server at once (kept in the list, \"stopped\", its password kept), "
-                         "Start sends it again; OK needn't send it again",
+                         "Start sends it again; OK needn't send it again; its listeners shown",
                          before == ("Stop", True) and stopped == (1, False, 1, True, "Start", True, True)
-                         and started == (True, True, "Stop"), (before, stopped, started)))
+                         and started == (True, True, "Stop") and heard.endswith("● connected, 3 listeners (peak 7)")
+                         and one_heard == "1 listener", (before, stopped, started, heard, one_heard)))
     results.append(check("Streaming: no server shows an empty list with how to add one (not \"(no address)\"), Edit…/Remove only "
                          "with one selected, the last removed sends a blank turned off",
                          empty == (0, True, False, False, True, [{"enabled": False, "host": "", "name": "Radio Test"}])
