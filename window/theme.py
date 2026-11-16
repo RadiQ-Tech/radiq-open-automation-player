@@ -290,6 +290,7 @@ QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox::down-arrow {{ image: url("{a}/down.png"); width: 11px; height: 11px; }}
 QComboBox QAbstractItemView {{ background: {CARD}; border: 1px solid {BORDER}; selection-background-color: {MENU_SELECT};
     outline: 0; padding: 4px; }}
+QComboBox QAbstractItemView::item:disabled {{ color: {TEXT_FAINT}; }}
 
 QCheckBox {{ spacing: 8px; background: transparent; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {BORDER_STRONG}; border-radius: 4px; background: {FIELD}; }}

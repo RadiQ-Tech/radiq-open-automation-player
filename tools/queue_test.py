@@ -382,28 +382,34 @@ def window_checks(media, appdata, engine, results):
                        "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)
     window.slot_list.setCurrentRow(0)
     slot_buttons = [b.isEnabled() for b in window.slot_buttons]   # Remove, ↑ (first: off), ↓
-    # the same category twice in a row is refused (Add off, told why); with another between it is allowed
+    # the same category twice in a row: greyed in the box (no alert growing the window), the box on one that can go;
+    # with another between it is allowed; with one category only, the box says another is needed
     clock = window.current_clock()
-    window.slot_category.setCurrentText("Bongo")
-    twice = (window.add_slot_button.isEnabled(), window.slot_repeat.isHidden(), "twice in a row" in window.slot_repeat.text())
-    window.add_slot()
-    after_refused = list(clock["slots"])
-    window.slot_category.setCurrentText("Gospel")
-    gospel_on = window.add_slot_button.isEnabled() and window.slot_repeat.isHidden()
-    window.add_slot()
-    window.slot_category.setCurrentText("Bongo")
+    model = window.slot_category.model()
+    def greyed():
+        return [window.slot_category.itemText(i) for i in range(window.slot_category.count()) if not model.item(i).isEnabled()]
+    first = (greyed(), window.slot_category.currentText(), window.add_slot_button.isEnabled())   # [Bongo], Gospel, on
+    window.add_slot()                      # Bongo, Gospel
+    second = (greyed(), window.slot_category.currentText())   # after Gospel: Gospel greyed, the box on Bongo
     window.add_slot()                      # Bongo, Gospel, Bongo: more Bongo, not in a row
-    window.slot_list.setCurrentRow(0)      # after the first Bongo: Bongo would follow Bongo
-    window.slot_category.setCurrentText("Gospel")
-    between = window.add_slot_button.isEnabled()   # Gospel after the first Bongo: next to Gospel, refused
-    results.append(check("Hour clock: a category can't be added twice in a row (Add off, told why); with another between, it can",
-                         twice == (False, False, True) and after_refused == ["Bongo"] and gospel_on
-                         and clock["slots"] == ["Bongo", "Gospel", "Bongo"] and not between,
-                         (twice, after_refused, gospel_on, clock["slots"], between)))
-    clock["slots"] = ["Bongo"]
-    window.show_slots()
+    window.slot_list.setCurrentRow(0)      # between the first Bongo and Gospel: both greyed
+    between = (greyed(), window.add_slot_button.isEnabled(), "another category" in window.slot_category.placeholderText(),
+               window.slot_category.currentIndex())
+    window.add_slot()
+    refused = list(clock["slots"])
+    window.show_music({"categories": [{"name": "Bongo", "folders": []}], "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
+                       "grid": []}, None)
+    only_one = (window.add_slot_button.isEnabled(), window.slot_category.currentIndex(), bool(window.slot_category.toolTip()))
+    results.append(check("Hour clock: a category can't go twice in a row (greyed in the box, which moves to one that can; "
+                         "with another between, it can); one category only: another needed",
+                         first == (["Bongo"], "Gospel", True) and second == (["Gospel"], "Bongo")
+                         and between == (["Bongo", "Gospel"], False, True, -1)
+                         and refused == ["Bongo", "Gospel", "Bongo"] and only_one == (False, -1, True),
+                         (first, second, between, refused, only_one)))
+    window.show_music({"categories": [{"name": "Bongo", "folders": []}, {"name": "Gospel", "folders": []}],
+                       "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
+                       "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)
     window.slot_list.setCurrentRow(0)
-    window.slot_category.setCurrentText("Bongo")
     music_shown = (empty_hints and no_clock == (False, True, True, False) and no_category == (True, False, True, True)
                    and slot_buttons == [True, False, False], window.slot_category.currentText(),
                    [window.week.verticalHeaderItem(h).text() for h in (0, 6, 13)],
@@ -577,7 +583,7 @@ def window_checks(media, appdata, engine, results):
                                          [(6, 20), (6, 21), (7, 20), (7, 21)]), clock_shown))
     window.music_window.close()
     results.append(check("Music scheduling: empty lists say what to do (Moods: make a clock first; what can't act greyed), a category chosen to add, 12-hour week of boxes, timed events",
-                         music_shown == (True, "Bongo", ["12 AM", "6 AM", "1 PM"], True, "Mon 6:00 AM: Morning",
+                         music_shown == (True, "Gospel", ["12 AM", "6 AM", "1 PM"], True, "Mon 6:00 AM: Morning",
                                          "Time the music to timed events"), music_shown))
     # Voice tracking ahead: the day and "for 3 hours" shown whole, hours as 12 AM … 11 PM, a plan's times too;
     # with no recordings, "Or a recording" says so and Put after is off
