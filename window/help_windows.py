@@ -168,6 +168,9 @@ softens sharp "s" sounds, a <b>noise gate</b> that turns the room down between w
 <p>Up to four inputs can be set up there (<b>Add…</b>): a guest's mic or a phone line, each with its own name,
 gain and processing. Each gets its own button next to <b>Mic</b>; the music dips by the most of those open.
 Voice tracks are recorded from the first.</p>
+<p><b>No sound from the mic</b> (its meter stays empty, a recording is silent): Windows may have it muted, in
+<i>Settings › System › Sound › Input</i> or with the laptop's mic key. Windows then gives silence, not an
+error; the Voice tracks window says so when it records nothing.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) records a link from the input and puts it after a song: it starts
 over the song's end and the next song starts as it finishes. <b>Edit…</b> trims a recording and sets its
 level; there you can also cut out a part in the middle (a stumble) and draw fades by hand on the waveform. With <i>Hear the songs on the headphones</i>, the end of the song before plays in your headphones

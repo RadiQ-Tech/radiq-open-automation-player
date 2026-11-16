@@ -664,7 +664,18 @@ class RecordsLinks:
     """Recording a link, hearing the songs around it on the headphones (both voice-track windows use it:
     they have record, timer_label, before, after and window, and say which songs are around it)."""
 
+    SILENT_AFTER = 2.0   # seconds of no sound at all from the input while recording before saying so
+
     def build_hearing(self, layout):
+        # recording and nothing comes from the input (a mic muted in Windows or with the laptop's mic key
+        # gives silence, not an error): said here, not found out later from a silent recording
+        self.silent = QLabel("⚠ No sound from the mic: it may be muted in Windows (Settings › System › Sound › "
+                             "Input) or with the laptop's mic key. The recording is silent.")
+        self.silent.setObjectName("warning")
+        self.silent.setWordWrap(True)
+        self.silent.hide()
+        layout.addWidget(self.silent)
+        self.quiet_since = None
         row = QHBoxLayout()
         self.hear = QCheckBox("Hear the songs on the headphones, from")
         self.hear.setToolTip("The end of the song before plays on the headphones (Options › Sound › Output › Headphones), and "
@@ -735,6 +746,19 @@ class RecordsLinks:
                 self.timer_label.setText(f"talk in {talk_in:.0f}" if talk_in is not None else "…")
         if self.started is not None:
             self.timer_label.setText(clock_text((datetime.now() - self.started).total_seconds()))
+        self.watch_input()
+
+    def watch_input(self):
+        """Shows the warning while recording when the input has given no sound at all for a while."""
+        mic = (self.window.status or {}).get("mic") or {}
+        silent = self.started is not None and (mic.get("level_db") is None or mic.get("level_db") <= -99)
+        if not silent:
+            self.quiet_since = None
+        elif self.quiet_since is None:
+            self.quiet_since = datetime.now()
+        show = silent and (datetime.now() - self.quiet_since).total_seconds() >= self.SILENT_AFTER
+        if show != self.silent.isVisible():
+            self.silent.setVisible(show)
 
     def play_next(self):
         def done(_answer, error):
