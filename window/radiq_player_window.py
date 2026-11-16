@@ -5767,8 +5767,6 @@ class StudioWindow(QMainWindow):
         categories' song counts follow as it does."""
         if not folders:
             return
-        new = list(getattr(self, "music_folder_list", [])) + [f for f in folders if f not in getattr(self, "music_folder_list", [])]
-        self.music_folder_list = new
 
         def done(_answer, error):
             if error:
@@ -5778,7 +5776,22 @@ class StudioWindow(QMainWindow):
             self.refresh_library()
             for seconds in (2, 5, 10, 20, 40, 80):   # the counts as the scan goes on
                 QTimer.singleShot(seconds * 1000, self.refresh_category_counts)
-        self.api.call("POST", "/library/folders", {"folders": new}, done)
+
+        def got(current, error):
+            # added to the engine's own list as it is now (the window's copy can be out of date: sending it
+            # replaced the music folders, and another category's folder was dropped from the library)
+            if isinstance(current, dict):
+                current = current.get("folders")
+            if error or not isinstance(current, list):
+                QMessageBox.warning(self.music_window, "Music folders",
+                                    f"The music folders couldn't be read, so nothing was added: {error or 'no answer'}")
+                return
+            have = list(current)
+            new = have + [f for f in folders if outside_music([f], have)]
+            self.music_folder_list = new
+            if new != have:
+                self.api.call("POST", "/library/folders", {"folders": new}, done)
+        self.api.call("GET", "/library/folders", done=got)
 
     def refresh_category_counts(self):
         """The categories' song counts from the engine (what is being edited here stays as it is)."""

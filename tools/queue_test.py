@@ -505,17 +505,26 @@ def window_checks(media, appdata, engine, results):
     real_folders = call("GET", "/library/folders")[1]
     extra = media / "reggae"
     extra.mkdir(exist_ok=True)
-    window.music_folder_list = list(real_folders)
+    kept = media / "bongo"   # a folder the engine has and the window's copy doesn't: it must be kept
+    kept.mkdir(exist_ok=True)
+    call("POST", "/library/folders", {"folders": [str(kept)]})
+    window.music_folder_list = []
+    folder_warnings = []
+    real_warning = w.QMessageBox.warning
+    w.QMessageBox.warning = lambda *a, **k: folder_warnings.append(a[2])
     window.add_music_folders([str(extra)])
     for _ in range(200):   # the engine's answer (wait() comes later)
         app.processEvents()
         if str(extra) in call("GET", "/library/folders")[1]:
             break
         time.sleep(0.02)
-    added = str(extra) in call("GET", "/library/folders")[1] and str(extra) in window.music_folder_list
+    added = (call("GET", "/library/folders")[1] == [str(kept), str(extra)] and not folder_warnings
+             and str(extra) in window.music_folder_list)
+    w.QMessageBox.warning = real_warning
     call("POST", "/library/folders", {"folders": real_folders})   # as it was, for the checks after
     window.music_folder_list = list(real_folders)
-    results.append(check("Category outside the music folders: \"not in the music folders\" in the list, OK offers to add it (added), "
+    results.append(check("Category outside the music folders: \"not in the music folders\" in the list, OK offers to add it (added to the "
+                         "engine's folders, the others kept even when the window's copy is out of date), "
                          "one inside asks nothing",
                          inside_and_out == [r"D:\Musical", r"E:\Reggae"] and "not in the music folders" in marks[0]
                          and "⚠ empty" in marks[1] and offered == ([r"E:\Reggae"], 1, True, []) and added,
