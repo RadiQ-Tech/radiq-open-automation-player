@@ -489,6 +489,22 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.18.0", "2026-11-16", [
+        "Music scheduling is easier: hour clocks get a name, hours and days in one window (common names such as "
+        "Morning or Drive time fill their usual hours); hours, days and moods are picked from lists with a Done "
+        "button; Save says whether it saved and what to do next, and Close asks before losing changes.",
+        "Music categories: their songs are counted at once; a category whose folder isn't in the music folders "
+        "says so and offers to add it (the other folders are kept); a category can't go twice in a row in a clock.",
+        "Moods picked from a list of common moods (or your own), in hour clocks and in Song rules.",
+        "Voice tracks: recordings shown by name and time, Delete for old ones, and a warning when the mic gives "
+        "no sound (muted in Windows).",
+        "Options › RadiQ connection: what to enter in RadiQ Desktop, and whether it is connected.",
+        "The cue points window shows each song's loudness inside its waveform; Import cue points works "
+        "without RadioBOSS and no longer closes the window.",
+        "Events menu, the reminder before an event as a calm line, the window opens where it was left, and "
+        "Start with Windows opens the whole player.",
+        "Clearer boxes and grids in the timed event and voice tracking windows; 12-hour times.",
+    ]),
     ("0.17.0", "2026-11-15", [
         "A new studio layout: a top bar with the clock and the next event, the song on air with its waveform, "
         "Queue and Log tabs, a Files tab, drag and drop; music scheduling in its own window.",
