@@ -521,6 +521,32 @@ def window_checks(media, appdata, engine, results):
     added = (call("GET", "/library/folders")[1] == [str(kept), str(extra)] and not folder_warnings
              and str(extra) in window.music_folder_list)
     w.QMessageBox.warning = real_warning
+    # a new category's songs counted at once (not "?" until it is saved): "counting songs…", then the number
+    album_folder = str(media / "album")
+    call("POST", "/library/folders", {"folders": [str(kept), album_folder]})
+    window.music_folder_list = [str(kept), album_folder]
+    for _ in range(250):
+        if not call("POST", "/music/count", {"folders": [album_folder]})[1].get("scanning"):
+            break
+        time.sleep(0.02)
+    fresh = {"name": "Fresh", "folders": [album_folder]}
+    window.music["categories"].append(fresh)
+    window.count_category(fresh)
+    def fresh_row():
+        return next((window.category_list.item(i).text() for i in range(window.category_list.count())
+                     if window.category_list.item(i).text().startswith("Fresh")), "")
+    counting_text = fresh_row()
+    for _ in range(250):
+        app.processEvents()
+        if fresh.get("tracks") is not None and "Fresh" not in window.counting:
+            break
+        time.sleep(0.02)
+    counted = (counting_text, fresh.get("tracks"), fresh_row(), "tracks" in json.dumps(window.music_body()["categories"]))
+    window.music["categories"].remove(fresh)
+    window.redraw_music()
+    results.append(check("A new category's songs are counted at once (not \"?\" until saved): counting songs…, then 3 songs",
+                         counted[0].endswith("counting songs…") and counted[1] == 3 and "3 songs" in counted[2]
+                         and not counted[3], counted))
     call("POST", "/library/folders", {"folders": real_folders})   # as it was, for the checks after
     window.music_folder_list = list(real_folders)
     results.append(check("Category outside the music folders: \"not in the music folders\" in the list, OK offers to add it (added to the "

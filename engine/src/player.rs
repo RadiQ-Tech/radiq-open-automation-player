@@ -3518,6 +3518,12 @@ impl Engine {
         answer
     }
 
+    /// The songs of the library in these folders (a category not saved yet: counted as it is added).
+    pub fn count_songs(&self, folders: &[String]) -> Value {
+        json!({"tracks": if folders.is_empty() { 0 } else { self.library.tracks_under(folders).len() },
+               "scanning": self.library.scanning.load(std::sync::atomic::Ordering::Acquire)})
+    }
+
     pub fn set_music(&self, setup: Setup) -> ApiResult {
         setup.validate().map_err(bad)?;
         let text = serde_json::to_string_pretty(&setup).map_err(|e| (500, e.to_string()))?;
