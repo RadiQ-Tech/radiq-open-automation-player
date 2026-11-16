@@ -95,7 +95,7 @@ def window_command():
     return f'"{quiet if quiet.exists() else python}" "{Path(__file__).resolve()}"'
 
 
-def configured_api(config=None):
+def configured_apican(config=None):
     """The engine's address from its config.json ("0.0.0.0", every network, is reached at 127.0.0.1 here)."""
     config = engine_config() if config is None else config
     listen = (config.get("listen") or "").replace("0.0.0.0", "127.0.0.1")
@@ -2571,6 +2571,16 @@ class StreamDialog(QDialog):
         return config
 
 
+def stream_error_text(server):
+    """Why a server isn't connected, in plain words: a refused login says whether a password is saved."""
+    error = (server.get("state") or {}).get("error") or ""
+    if " 401" in error or "Authentication" in error or "Unauthorized" in error:
+        if not server.get("password_set") and not server.get("password"):
+            return "no password saved: Edit… and type the server's password"
+        return "the server refused the user name or password (check them with Edit…)"
+    return error
+
+
 def server_colour(server):
     """Green when connected, red when it can't connect, None otherwise (off, not started, connecting)."""
     state = server.get("state") or {}
@@ -2599,8 +2609,8 @@ def server_text(server):
         sent = state.get("bytes", 0) / 1e6
         how = "● connected" + (f" since {time_12(since)}" if since else "") + (f", {sent:.1f} MB sent" if sent >= 0.1 else "")
     elif state.get("error"):
-        error = state["error"]
-        how = "⚠ not connected: " + (error if len(error) <= 50 else error[:48] + "…")
+        error = stream_error_text(server)
+        how = "⚠ not connected: " + (error if len(error) <= 60 else error[:58] + "…")
     else:
         how = "connecting…"
     form = "Ogg" if server.get("format") == "ogg" else "MP3"
@@ -2686,7 +2696,7 @@ class StreamServersDialog(QDialog):
                 item.setForeground(QColor(colour))
             error = (server.get("state") or {}).get("error")
             if error:
-                item.setToolTip(error)
+                item.setToolTip(f"{stream_error_text(server)}\n\nThe server said: {error}")
         if self.servers:
             self.list.setCurrentRow(min(current, len(self.servers) - 1))
         self.add_button.setEnabled(len(self.servers) < self.MAX)

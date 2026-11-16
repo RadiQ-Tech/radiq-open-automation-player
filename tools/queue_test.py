@@ -453,10 +453,13 @@ def window_checks(media, appdata, engine, results):
     live.servers[0].pop("unsaved")
     live.refresh()
     connected = (live.list.item(0).text(), live.list.item(0).foreground().color().name() == w.QColor(w.theme.GREEN).name())
-    fake.state = {"connected": False, "error": "wrong password (HTTP 401)", "bytes": 0}
+    fake.state = {"connected": False, "error": "the server refused: HTTP/1.0 401 Authentication Required", "bytes": 0}
     live.refresh()
     down = (live.list.item(0).text(), live.list.item(0).foreground().color().name() == w.QColor(w.theme.RED).name(),
             live.list.item(0).toolTip())
+    live.servers[0]["password_set"] = True   # a password saved, and still refused
+    live.redraw(0)
+    refused = live.list.item(0).text()
     watching = live.watch.isActive() and live.watch.interval() == 2000 and "unsaved" not in str(live.body())
     live.close()
     results.append(check("Streaming: no server shows an empty list with how to add one (not \"(no address)\"), Edit…/Remove only "
@@ -465,11 +468,13 @@ def window_checks(media, appdata, engine, results):
                          and listed == (1, True, True, True) and removed == (0, False, [{"enabled": False, "host": ""}]),
                          (empty, listed, removed)))
     results.append(check("Streaming: connected or not shown live (every 2 s): a new server \"not started yet\", then connected in green "
-                         "(since 4:31 PM, MB sent), not connected in red with why",
+                         "(since 4:31 PM, MB sent), not connected in red with why (a refused login: no password saved, or a wrong one)",
                          "not started yet" in not_started and "connecting" not in not_started
                          and connected == ("stream.example.com:8000/live   ·  Icecast, MP3 128 kbps   ·  ● connected since 4:31 PM, 3.4 MB sent", True)
-                         and down[0].endswith("⚠ not connected: wrong password (HTTP 401)") and down[1] and "401" in down[2] and watching,
-                         (not_started, connected, down, watching)))
+                         and down[0].endswith("⚠ not connected: no password saved: Edit… and type the server's password")
+                         and down[1] and "401 Authentication Required" in down[2] and "refused the user name or password" in refused
+                         and watching,
+                         (not_started, connected, down, refused, watching)))
     window.show_music({"categories": [{"name": "Bongo", "folders": []}, {"name": "Gospel", "folders": []}],
                        "clocks": [{"name": "Morning", "slots": ["Bongo"]}],
                        "grid": [{"days": [1], "hours": [6], "clock": "Morning"}]}, None)
