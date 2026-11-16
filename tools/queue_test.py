@@ -463,6 +463,32 @@ def window_checks(media, appdata, engine, results):
     refused = (live.list.item(0).text(), live.detail.text())
     watching = live.watch.isActive() and live.watch.interval() == 2000 and "unsaved" not in str(live.body())
     live.close()
+    # Stop / Start: the selected server stopped at once (saved to the engine then, not at OK), kept in the list
+    class StreamApi:
+        def __init__(self):
+            self.posted = []
+        def call(self, method, path, body=None, done=None):
+            if method == "POST":
+                self.posted.append(body)
+            on = bool(self.posted) and self.posted[-1]["servers"][0].get("enabled")
+            done({"servers": [{"kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live", "enabled": on,
+                               "state": {"connected": on, "since": "2026-11-16T18:44:00", "bytes": 0}}]}, None)
+    stream_api = StreamApi()
+    toggled = w.StreamServersDialog([{"kind": "icecast", "host": "stream.example.com", "port": 8000, "mount": "/live", "enabled": True,
+                                      "password_set": True, "state": {"connected": True, "since": "2026-11-16T18:44:00"}}], api=stream_api)
+    before = (toggled.toggle_button.text().strip(), toggled.toggle_button.isEnabled())
+    toggled.toggle_button.click()
+    stopped = (len(stream_api.posted), stream_api.posted[-1]["servers"][0]["enabled"], toggled.list.count(),
+               "stopped" in toggled.list.item(0).text(), toggled.toggle_button.text().strip(), toggled.body() == toggled.applied,
+               "password" not in stream_api.posted[-1]["servers"][0])
+    toggled.toggle_button.click()
+    started = (stream_api.posted[-1]["servers"][0]["enabled"], "● connected" in toggled.list.item(0).text(),
+               toggled.toggle_button.text().strip())
+    toggled.close()
+    results.append(check("Streaming: Stop stops the selected server at once (kept in the list, \"stopped\", its password kept), "
+                         "Start sends it again; OK needn't send it again",
+                         before == ("Stop", True) and stopped == (1, False, 1, True, "Start", True, True)
+                         and started == (True, True, "Stop"), (before, stopped, started)))
     results.append(check("Streaming: no server shows an empty list with how to add one (not \"(no address)\"), Edit…/Remove only "
                          "with one selected, the last removed sends a blank turned off",
                          empty == (0, True, False, False, True, [{"enabled": False, "host": "", "name": "Radio Test"}])
