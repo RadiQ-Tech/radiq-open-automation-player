@@ -413,7 +413,32 @@ def mood_choices(used=()):
 
 
 class StayOpenMenu(QMenu):
-    """A menu whose ticks don't close it (several moods are ticked in one go)."""
+    """A menu whose ticks don't close it (several moods are ticked in one go); Done at its foot (add_done) or
+    Enter closes it."""
+
+    def add_done(self):
+        """A Done button at the foot of the list: it stays open while ticking, this closes it."""
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(8, 6, 8, 8)
+        row.addStretch()
+        done = QPushButton("Done")
+        done.setObjectName("primary")
+        done.setMinimumWidth(90)
+        done.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        done.clicked.connect(self.close)
+        row.addWidget(done)
+        action = QWidgetAction(self)
+        action.setDefaultWidget(holder)
+        self.addSeparator()
+        self.addAction(action)
+        return done
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (self.activeAction() is None or self.activeAction().isCheckable()):
+            self.close()
+            return
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event):
         action = self.activeAction()
@@ -480,6 +505,7 @@ class MoodPicker(QPushButton):
         other = self.menu.addAction(OTHER_MOOD, self.ask_other)
         other.setEnabled(len(self.moods) < self.LIMIT)
         self.menu.addAction("Any mood (none preferred)", lambda: self.set_moods([]))
+        self.menu.add_done()
 
     def toggle(self, mood, on):
         moods = [m for m in self.moods if m.lower() != mood.lower()]
@@ -595,6 +621,7 @@ class TicksPicker(QPushButton):
             holder = QWidgetAction(self.menu)
             holder.setDefaultWidget(grid_widget)
             self.menu.addAction(holder)
+            self.menu.add_done()
             return
         for value, label in self.items:
             action = self.menu.addAction(label)
@@ -603,6 +630,7 @@ class TicksPicker(QPushButton):
             action.setChecked(value in self.values)
             action.toggled.connect(lambda on, value=value: self.set_values(
                 [v for v in self.values if v != value] + ([value] if on else [])))
+        self.menu.add_done()
 
 
 def hours_text(hours):

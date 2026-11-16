@@ -498,6 +498,26 @@ def window_checks(media, appdata, engine, results):
     clock_dialog.name.setCurrentText("Drive time")
     clock_dialog.name_picked("Drive time")
     picked = (clock_dialog.hours.values, clock_dialog.days.values, clock_dialog.hours.text().strip(), clock_dialog.days.text().strip())
+    clock_dialog.show()
+    closes = []
+    lone_moods = w.MoodPicker()
+    lone_moods.show()
+    for picker in (clock_dialog.hours, clock_dialog.days, lone_moods):
+        picker.menu.popup(picker.mapToGlobal(picker.rect().bottomLeft()))
+        app.processEvents()
+        done_button = next((b for b in picker.menu.findChildren(w.QPushButton) if b.text() == "Done"), None)
+        if done_button is not None:
+            done_button.click()
+        app.processEvents()
+        closes.append(done_button is not None and not picker.menu.isVisible())
+    picker = clock_dialog.hours
+    picker.menu.popup(picker.mapToGlobal(picker.rect().bottomLeft()))
+    app.processEvents()
+    QTest.keyClick(picker.menu, Qt.Key.Key_Return)
+    app.processEvents()
+    closes.append(not picker.menu.isVisible())
+    results.append(check("Hours, days and moods lists: Done at the foot closes them (they stay open while ticking), Enter too",
+                         closes == [True, True, True, True], closes))
     clock_dialog.hours.fill()
     clock_dialog.hours.buttons[19].click()   # 7 PM too
     grid_ticked = clock_dialog.hours.values == [16, 17, 18, 19] and clock_dialog.touched
