@@ -547,6 +547,7 @@ class SongRulesDialog(QDialog):
         self.mood.addItem(self.NONE)
         self.mood.addItems(mood_choices(list(moods) + ([current.get("mood")] if current.get("mood") else [])))
         self.mood.addItem(OTHER_MOOD)
+        self.mood.setMaxVisibleItems(min(self.mood.count(), 24))   # the whole list, Other mood… without scrolling
         if not many:
             self.mood.setCurrentText(current.get("mood") or self.NONE)
         self.mood.lineEdit().setMaxLength(30)
