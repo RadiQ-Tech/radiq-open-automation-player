@@ -2604,7 +2604,7 @@ def server_text(server):
         where += f" #{server['stream_id']}"
     state = server.get("state") or {}
     if not server.get("enabled"):
-        how = "off"
+        how = "■ stopped (Start sends it again)"
     elif server.get("unsaved"):   # added or changed here: the engine has it once OK is pressed
         how = "not started yet: OK starts it"
     elif state.get("connected"):
@@ -2661,6 +2661,10 @@ class StreamServersDialog(QDialog):
         row.addWidget(self.edit_button)
         self.remove_button = make_button("Remove", self.remove)
         row.addWidget(self.remove_button)
+        self.toggle_button = QPushButton()   # Stop / Start the selected server, at once (kept in the list)
+        self.toggle_button.setIconSize(QSize(15, 15))
+        self.toggle_button.clicked.connect(self.toggle)
+        row.addWidget(self.toggle_button)
         row.addStretch()
         layout.addLayout(row)
         where = QLabel("Whether each server is connected shows here (checked every 2 s) and, all the time, at the "
@@ -2714,10 +2718,52 @@ class StreamServersDialog(QDialog):
 
     def update_buttons(self):
         """Edit… and Remove act on the selected server."""
-        chosen = 0 <= self.list.currentRow() < len(self.servers)
+        row = self.list.currentRow()
+        chosen = 0 <= row < len(self.servers)
         self.edit_button.setEnabled(chosen)
         self.remove_button.setEnabled(chosen)
+        on = chosen and self.servers[row].get("enabled")
+        self.toggle_button.setText(" Stop" if on or not chosen else " Start")
+        self.toggle_button.setObjectName("stop" if on else "")
+        self.toggle_button.setIcon(theme.icon("stop" if on or not chosen else "play", theme.STOP_TEXT if on else theme.TEXT_SOFT))
+        self.toggle_button.setToolTip("Stops sending the station to this server now (it stays in the list: Start sends it again)" if on or not chosen
+                                      else "Sends the station to this server again, now")
+        self.toggle_button.style().unpolish(self.toggle_button)
+        self.toggle_button.style().polish(self.toggle_button)
+        self.toggle_button.setEnabled(chosen)
         self.show_detail()
+
+    def toggle(self):
+        """Stop (or Start) the selected server at once: the list is saved to the engine now, not at OK."""
+        row = self.list.currentRow()
+        if not 0 <= row < len(self.servers):
+            return
+        server = self.servers[row]
+        server["enabled"] = not server.get("enabled")
+        server["state"] = {}
+        if self.api is None:
+            server["unsaved"] = True
+            self.redraw(row)
+            return
+        body = self.body()
+        self.toggle_button.setEnabled(False)
+
+        def done(answer, error):
+            if error:
+                server["enabled"] = not server["enabled"]
+                QMessageBox.warning(self, "Streaming", error)
+                self.redraw(row)
+                return
+            self.applied = body   # what the engine has now: OK needn't send it again
+            live = (answer or {}).get("servers") or []
+            for s in self.servers:
+                s.pop("unsaved", None)
+                if s.get("password"):
+                    s["password_set"] = True
+                match = next((x for x in live if same_server(x, s)), None)
+                s["state"] = (match or {}).get("state") or {}
+            self.redraw(row)
+        self.api.call("POST", "/streams", body, done)
 
     def show_detail(self):
         """Under the list: why the selected server isn't connected, whole, with what to do."""
@@ -5368,7 +5414,7 @@ class StudioWindow(QMainWindow):
                 QMessageBox.warning(self, "Streaming", error)
                 return
             dialog = StreamServersDialog((info or {}).get("servers", []), self, self.api)
-            if dialog.exec():
+            if dialog.exec() and dialog.body() != getattr(dialog, "applied", None):   # Stop/Start already saved it
                 self.footer.setText("Connecting the streams…")
                 self.api.call("POST", "/streams", dialog.body(), self.stream_saved)
         self.api.call("GET", "/streams", done=got)
