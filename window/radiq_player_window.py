@@ -2571,13 +2571,16 @@ class StreamDialog(QDialog):
         return config
 
 
-def stream_error_text(server):
-    """Why a server isn't connected, in plain words: a refused login says whether a password is saved."""
+def stream_error_text(server, short=False):
+    """Why a server isn't connected, in plain words: a refused login says whether a password is saved
+    (`short`: a few words for the list; the whole of it goes under the list)."""
     error = (server.get("state") or {}).get("error") or ""
     if " 401" in error or "Authentication" in error or "Unauthorized" in error:
         if not server.get("password_set") and not server.get("password"):
-            return "no password saved: Edit… and type the server's password"
-        return "the server refused the user name or password (check them with Edit…)"
+            return "no password saved" if short else "No password is saved for this server: Edit… it and type the server's password."
+        return "login refused" if short else "The server refused the user name or password: check them with Edit… (your streaming provider has them)."
+    if short:
+        return error if len(error) <= 40 else error[:38] + "…"
     return error
 
 
@@ -2609,8 +2612,7 @@ def server_text(server):
         sent = state.get("bytes", 0) / 1e6
         how = "● connected" + (f" since {time_12(since)}" if since else "") + (f", {sent:.1f} MB sent" if sent >= 0.1 else "")
     elif state.get("error"):
-        error = stream_error_text(server)
-        how = "⚠ not connected: " + (error if len(error) <= 60 else error[:58] + "…")
+        how = "⚠ not connected: " + stream_error_text(server, short=True)
     else:
         how = "connecting…"
     form = "Ogg" if server.get("format") == "ogg" else "MP3"
@@ -2644,7 +2646,14 @@ class StreamServersDialog(QDialog):
         self.list.setItemDelegate(theme.TextColours(self.list))   # connected green, not connected red
         self.list.doubleClicked.connect(lambda _: self.edit())
         self.list.currentRowChanged.connect(lambda _: self.update_buttons())
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
         layout.addWidget(self.list)
+        self.detail = QLabel()   # the selected server's state in full (the list's line is short)
+        self.detail.setWordWrap(True)
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.detail.hide()
+        layout.addWidget(self.detail)
         row = QHBoxLayout()
         self.add_button = make_button("Add…", self.add)
         row.addWidget(self.add_button)
@@ -2708,6 +2717,21 @@ class StreamServersDialog(QDialog):
         chosen = 0 <= self.list.currentRow() < len(self.servers)
         self.edit_button.setEnabled(chosen)
         self.remove_button.setEnabled(chosen)
+        self.show_detail()
+
+    def show_detail(self):
+        """Under the list: why the selected server isn't connected, whole, with what to do."""
+        row = self.list.currentRow()
+        server = self.servers[row] if 0 <= row < len(self.servers) else {}
+        state = server.get("state") or {}
+        text = ""
+        if server.get("enabled") and not server.get("unsaved") and state.get("error") and not state.get("connected"):
+            text = f"⚠ {stream_error_text(server)}"
+            if stream_error_text(server) != state["error"]:
+                text += f"  (The server said: {state['error']})"
+        self.detail.setText(text)
+        self.detail.setStyleSheet(f"color: {theme.RED};")
+        self.detail.setVisible(bool(text))
 
     def add(self):
         if len(self.servers) >= self.MAX:
