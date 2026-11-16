@@ -400,12 +400,13 @@ def window_checks(media, appdata, engine, results):
     cleared = (picker.text(), "moods" not in window.current_clock())
     rules = w.SongRulesDialog(["D:/x/a.mp3"], {"mood": "Taarab"}, None, ["Taarab"])
     choices = [rules.mood.itemText(i) for i in range(rules.mood.count())]
+    whole_list = rules.mood.maxVisibleItems() >= rules.mood.count()
     rules.mood.setCurrentIndex(choices.index(w.OTHER_MOOD))
     rules.mood_chosen(choices.index(w.OTHER_MOOD))
     other_typed = rules.mood.currentText() == "" and rules.body().get("mood") is None
     rules.close()
     mood_shown = (offered[:2], offered[-1], stored, limited, cleared, "Worship" in choices and "Taarab" in choices
-                  and choices[-1] == w.OTHER_MOOD, other_typed)
+                  and choices[-1] == w.OTHER_MOOD and whole_list, other_typed)
     results.append(check("Moods: an hour clock's picked from a list (common, then the songs' own), Other mood… typed, at most 8, "
                          "Any mood; Song rules offers them and Other mood…",
                          mood_shown == (["Love", "Romantic"], "Taarab", ["Love", "Worship", "Taarab nights"], (8, False, True),
