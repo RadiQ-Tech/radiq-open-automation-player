@@ -2492,6 +2492,54 @@ class TwoDigits(QSpinBox):
         return f"{value:02d}"
 
 
+class HintList(QListWidget):
+    """A list that shows a hint (what to do first) while it is empty."""
+
+    def __init__(self, hint, parent=None):
+        super().__init__(parent)
+        self.hint = hint
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.count() == 0 and self.hint:
+            painter = QPainter(self.viewport())
+            painter.setPen(QColor(theme.TEXT_DIM))
+            painter.drawText(self.viewport().rect().adjusted(12, 8, -12, -8),
+                             int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.hint)
+            painter.end()
+
+
+class WeekCell(QStyledItemDelegate):
+    """An hour of the music week, drawn as a box of its own (the table's grid lines came out uneven at 125 %
+    scaling): its clock's colour and name; selected (to Set a clock), outlined in the accent."""
+
+    def paint(self, painter, option, index):
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(option.rect).adjusted(1.5, 1.5, -1.5, -1.5)
+        brush = index.data(Qt.ItemDataRole.BackgroundRole)
+        fill = brush.color() if brush is not None else QColor(theme.FIELD)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        if selected:
+            painter.setPen(QPen(QColor(theme.CYAN), 1.5))
+        elif option.state & QStyle.StateFlag.State_MouseOver:
+            painter.setPen(QPen(QColor(theme.BORDER_STRONG), 1))
+        else:
+            painter.setPen(QPen(QColor(theme.BORDER if brush is None else fill), 1))
+        painter.setBrush(fill.lighter(125) if selected else fill)
+        painter.drawRoundedRect(rect, 3, 3)
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        if text:
+            font = QFont(option.font)
+            font.setPointSizeF(max(7.0, font.pointSizeF() - 1.5))
+            painter.setFont(font)
+            painter.setPen(QColor(theme.TEXT))
+            inner = rect.adjusted(3, 0, -3, 0)
+            painter.drawText(inner, int(Qt.AlignmentFlag.AlignCenter),
+                             QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, int(inner.width())))
+        painter.restore()
+
+
 class TickCell(QStyledItemDelegate):
     """A box of the event grid, drawn here as a box of its own (not by the style: Windows 11's could leave a
     ticked box looking empty; nor with the table's grid lines, which came out uneven at 125 % scaling): empty,
@@ -3759,7 +3807,7 @@ class StudioWindow(QMainWindow):
         self.queue_list.setObjectName("log")
         self.queue_list.setHorizontalHeaderLabels(["", "", "Starts", "Title", "Type", "Length", "File"])
         self.queue_list.horizontalHeaderItem(2).setToolTip("When it is expected on air (while playing), allowing for "
-                                                           "mix points, crossfades and RadiQ's events")
+                                                           "mix points, crossfades and timed events")
         self.queue_list.setToolTip("▶ plays a song now, ■ stops · drop songs or folders here from Files, the Library "
                                    "or Windows Explorer")
         header = self.queue_list.horizontalHeader()
@@ -3891,7 +3939,7 @@ class StudioWindow(QMainWindow):
         layout.setSpacing(10)
         top = QHBoxLayout()
         self.music_on = QCheckBox("Fill the queue automatically from the hour clocks")
-        self.music_on.setToolTip("While playing, the queue is kept topped up with songs; RadiQ's events still cut in")
+        self.music_on.setToolTip("While playing, the queue is kept topped up with songs; timed events still cut in")
         self.music_on.clicked.connect(lambda on: self.api.call("POST", "/music/enabled", {"value": on}, self.music_saved))
         top.addWidget(self.music_on)
         top.addStretch()
@@ -3907,7 +3955,8 @@ class StudioWindow(QMainWindow):
         # categories
         box = QGroupBox("Categories")
         inner = QVBoxLayout(box)
-        self.category_list = QListWidget()
+        self.category_list = HintList("No categories yet. Add… one: a name and the folders of its songs "
+                                      "(e.g. Bongo, Gospel, Oldies).")
         self.category_list.setObjectName("bordered")
         self.category_list.doubleClicked.connect(lambda _: self.edit_category())
         inner.addWidget(self.category_list)
@@ -3917,12 +3966,12 @@ class StudioWindow(QMainWindow):
             button.clicked.connect(slot)
             row.addWidget(button)
         inner.addLayout(row)
-        box.setMinimumWidth(290)
+        box.setMinimumWidth(340)   # its three buttons whole ("Remove" was cut off)
         columns.addWidget(box, 3)
         # clocks and their slots
         box = QGroupBox("Hour clocks")
         inner = QVBoxLayout(box)
-        self.clock_list = QListWidget()
+        self.clock_list = HintList("No hour clocks yet. New… makes one: the order of categories an hour plays.")
         self.clock_list.setObjectName("bordered")
         self.clock_list.currentRowChanged.connect(lambda _: self.show_slots())
         self.clock_list.setMinimumHeight(70)
@@ -3944,18 +3993,25 @@ class StudioWindow(QMainWindow):
         moods_row.addWidget(self.clock_moods, 1)
         inner.addLayout(moods_row)
         inner.addWidget(QLabel("Plays in turn, round and round through the hour:"))
-        self.slot_list = QListWidget()
+        self.slot_list = HintList("Choose a category below and Add it; add several, in the order they play.")
         self.slot_list.setObjectName("bordered")
         self.slot_list.setMinimumHeight(80)
         inner.addWidget(self.slot_list)
-        row = QHBoxLayout()
+        row = QHBoxLayout()   # the category to add, and Add (the box was squeezed to nothing beside four buttons)
         self.slot_category = QComboBox()
-        self.slot_category.setMinimumWidth(110)
+        self.slot_category.setMinimumWidth(160)
+        self.slot_category.setPlaceholderText("(no categories yet)")
         row.addWidget(self.slot_category, 1)
-        for text, slot in (("Add", self.add_slot), ("Remove", self.remove_slot), ("↑", lambda: self.move_slot(-1)), ("↓", lambda: self.move_slot(1))):
+        button = make_button("Add", self.add_slot)
+        button.setToolTip("Adds the chosen category to the clock, after the selected one (or at the end)")
+        row.addWidget(button)
+        inner.addLayout(row)
+        row = QHBoxLayout()
+        for text, slot in (("Remove", self.remove_slot), ("↑", lambda: self.move_slot(-1)), ("↓", lambda: self.move_slot(1))):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
+        row.addStretch()
         inner.addLayout(row)
         box.setMinimumWidth(380)
         columns.addWidget(box, 4)
@@ -3964,10 +4020,13 @@ class StudioWindow(QMainWindow):
         inner = QVBoxLayout(box)
         self.week = QTableWidget(24, 7)
         self.week.setHorizontalHeaderLabels(DAYS)
-        self.week.setVerticalHeaderLabels([f"{h:02d}" for h in range(24)])
+        self.week.setVerticalHeaderLabels([time_12(f"{h:02d}:00").replace(":00", "") for h in range(24)])   # 12 AM … 11 PM
         self.week.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.week.setItemDelegate(WeekCell(self.week))
+        self.week.setShowGrid(False)   # each hour draws its own box (WeekCell)
+        self.week.setMouseTracking(True)
         self.week.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.week.verticalHeader().setDefaultSectionSize(18)
+        self.week.verticalHeader().setDefaultSectionSize(20)
         self.week.setObjectName("bordered")
         self.week.setStyleSheet("QHeaderView::section { padding: 3px 2px; } QHeaderView::section:vertical { padding: 0 4px; }")
         self.week.horizontalHeader().setMinimumSectionSize(30)
@@ -4034,10 +4093,10 @@ class StudioWindow(QMainWindow):
         grid.addWidget(self.smooth_tempo, 3, 1, 1, 3)
         layout.addWidget(box)
 
-        # timing: the songs before RadiQ's events (and the top of the hour) are picked to reach them on time
+        # timing: the songs before timed events (and the top of the hour) are picked to reach them on time
         box, grid = grid_box("Timing")
-        self.time_events = QCheckBox("Time the music to RadiQ's events")
-        self.time_events.setToolTip("Near an event, the songs are picked so the music reaches it on time "
+        self.time_events = QCheckBox("Time the music to timed events")
+        self.time_events.setToolTip("Near a timed event (RadiQ Desktop's ads and programs too), the songs are picked so the music reaches it on time "
                                     "(a hard event doesn't cut a song in the middle; a soft one doesn't wait).")
         self.time_hour = QCheckBox("and to the top of every hour")
         self.time_hour.setToolTip("The hour's clock then starts at :00")
@@ -5105,8 +5164,11 @@ class StudioWindow(QMainWindow):
             item.setToolTip("\n".join(c.get("folders", [])))
             self.category_list.addItem(item)
         names = [c["name"] for c in music.get("categories", [])]
+        chosen_category = self.slot_category.currentText()
         self.slot_category.clear()
         self.slot_category.addItems(names)
+        if names:   # (with a placeholder, a filled box chooses nothing by itself)
+            self.slot_category.setCurrentIndex(names.index(chosen_category) if chosen_category in names else 0)
         current = keep_clock if keep_clock is not None else max(self.clock_list.currentRow(), 0)
         self.clock_list.clear()
         clocks = [c["name"] for c in music.get("clocks", [])]
@@ -5130,6 +5192,8 @@ class StudioWindow(QMainWindow):
         for (day, hour), name in self.cells.items():
             name = name if name in clocks else None
             item = QTableWidgetItem(name or "")
+            when = f"{DAYS[day - 1]} {time_12(f'{hour:02d}:00')}"
+            item.setToolTip(f"{when}: {name}" if name else f"{when}: other hours' clock")
             if name:
                 item.setBackground(QColor(colors[clocks.index(name) % len(colors)]))
             self.week.setItem(hour, day - 1, item)

@@ -40,7 +40,7 @@ ukimya</a> inapolia, na ENGINE OFFLINE dirisha lisipoifikia engine.</p>
 Options › General › Ask first). Play inawaka wakati inapiga, Pause (rangi ya machungwa) ikiwa imesimamishwa
 kwa muda; wimbo uliosimamishwa unaendelea pale ulipoishia. Kando yake, <b>Repeat playlist</b> (kila
 kilichopigwa kinarudi mwisho wa foleni) na <b>Repeat track</b> (wimbo ulio hewani unarudiwa tena na tena;
-Next inaenda wimbo unaofuata). Matukio ya RadiQ na voice tracks hayarudiwi. Kisanduku cha crossfade
+Next inaenda wimbo unaofuata). Matukio ya muda na voice tracks hayarudiwi. Kisanduku cha crossfade
 kinaweka nyimbo zipishane kwa sekunde ngapi (0 = bila pengo). Sauti (volume) ni ya kompyuta hii tu, si ya
 stream; bofya spika kuzima sauti na tena kuirudisha (stream inaendelea).</p>
 <p>Kando ya mita ya sauti, <b>LIM</b> inaonyesha limiter inapunguza redio kiasi gani ili chochote kisizidi
@@ -100,10 +100,10 @@ light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium
 kasi zinazuia nyimbo nyingi za kasi moja kufuatana, na zinaweza kuzuia wimbo wa taratibu kufuatwa moja kwa
 moja na wa kasi; kanuni ya hisia (mood) inafanya hivyo kwa hisia. Clock inaweza kupendelea <b>hisia</b>
 fulani (clock ya usiku yenye nyimbo za mapenzi, kwa mfano): katika saa zake hizo zinakuja kwanza.</li>
-<li><b>Timing</b> (muda): karibu na tangazo au kipindi kijacho cha RadiQ, na ukitaka mwanzoni mwa saa,
+<li><b>Timing</b> (muda): karibu na tukio la muda lijalo (tangazo au kipindi, vya RadiQ pia), na ukitaka mwanzoni mwa saa,
 nyimbo zinachaguliwa ili muziki ufike kwa wakati (kwa vipande vifupi vya kujaza kama inahitajika).</li>
 </ul>
-<p>Matangazo na vipindi vya RadiQ (matukio ya muda) vinaingia kama kawaida na muziki unaendelea baada yake.
+<p>Matukio ya muda (matangazo na vipindi vya RadiQ pia) yanaingia kama kawaida na muziki unaendelea baada yake.
 Ifungue kwa <i>Tools › Music scheduling</i>. Kuandaa saa kabla haijawa hewani, ona
 <a href="page:plans">Kurekodi viunganishi mapema</a>.</p>"""),
     ("jingles", "Vitufe vya jingle", """
