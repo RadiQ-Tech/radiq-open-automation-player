@@ -421,6 +421,47 @@ def window_checks(media, appdata, engine, results):
                          "Any mood; Song rules offers them and Other mood…",
                          mood_shown == (["Love", "Romantic"], "Taarab", ["Love", "Worship", "Taarab nights"], (8, False, True),
                                         ("", True), True, True), mood_shown))
+    # a new hour clock: a common name picked fills its hours and days, the hours ticked in a grid; OK puts it on the
+    # week; a name already used is refused; Edit… changes its hours (the week follows)
+    clock_dialog = w.ClockDialog(taken=["Morning"])
+    clock_dialog.name.setCurrentText("Drive time")
+    clock_dialog.name_picked("Drive time")
+    picked = (clock_dialog.hours.values, clock_dialog.days.values, clock_dialog.hours.text().strip(), clock_dialog.days.text().strip())
+    clock_dialog.hours.fill()
+    clock_dialog.hours.buttons[19].click()   # 7 PM too
+    grid_ticked = clock_dialog.hours.values == [16, 17, 18, 19] and clock_dialog.touched
+    told = []
+    real_info = w.QMessageBox.information
+    w.QMessageBox.information = lambda *a, **k: told.append(a[2] if len(a) > 2 else "")
+    clock_dialog.name.setCurrentText("morning")
+    clock_dialog.accept()
+    w.QMessageBox.information = real_info
+    refused = bool(told) and "already" in told[0] and clock_dialog.result() == 0
+    clock_dialog.close()
+    real_exec = w.ClockDialog.exec
+
+    def made(self):
+        self.name.setCurrentText("Evening")
+        self.name_picked("Evening")
+        return True
+    w.ClockDialog.exec = made
+    window.new_clock()
+    on_week = sorted(h for (d, h), name in window.cells.items() if name == "Evening" and d == 3)
+
+    def changed(self):
+        self.hours.set_values([20, 21])
+        self.days.set_values([6, 7])
+        return True
+    window.clock_list.setCurrentRow(window.clock_list.count() - 1)
+    w.ClockDialog.exec = changed
+    window.rename_clock()
+    w.ClockDialog.exec = real_exec
+    moved = sorted(window_cell for window_cell, name in window.cells.items() if name == "Evening")
+    clock_shown = (picked, grid_ticked, refused, on_week, moved)
+    results.append(check("Hour clock: a common name fills its hours (a grid of hours) and days, a used name refused, OK puts it "
+                         "on the week, Edit… moves it",
+                         clock_shown == (([16, 17, 18], [1, 2, 3, 4, 5], "4 PM – 7 PM", "Weekdays"), True, True, [19, 20, 21],
+                                         [(6, 20), (6, 21), (7, 20), (7, 21)]), clock_shown))
     window.music_window.close()
     results.append(check("Music scheduling: empty lists say what to do (Moods: make a clock first; what can't act greyed), a category chosen to add, 12-hour week of boxes, timed events",
                          music_shown == (True, "Bongo", ["12 AM", "6 AM", "1 PM"], True, "Mon 6:00 AM: Morning",

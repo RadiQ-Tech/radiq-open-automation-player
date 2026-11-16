@@ -94,7 +94,10 @@ light, normal, heavy, power: unarudi mara ngapi), <b>kasi</b> yake (slow, medium
 <p>Ratiba ya muziki ikiwashwa, engine inajaza foleni yenyewe, kwa hiyo hakuna ukimya hewani.</p>
 <ul>
 <li><b>Categories</b> (makundi) ni folda za nyimbo (Bongo, Injili, Jingles…).</li>
-<li><b>Clock</b> (saa ya muziki) ni mpangilio wa makundi ndani ya saa moja.</li>
+<li><b>Clock</b> (saa ya muziki) ni mpangilio wa makundi ndani ya saa moja. <i>New…</i> inauliza jina lake
+(chagua la kawaida, kama Morning au Drive time, au andika lako) na inapocheza: <b>saa</b> (zibofye kwenye
+jedwali) na <b>siku</b> (kila siku, siku za kazi, wikendi au zako); jedwali la wiki linajazwa. <i>Edit…</i>
+inazibadilisha.</li>
 <li>Jedwali la <b>wiki</b> linasema kila saa inatumia clock ipi.</li>
 <li><b>Kanuni</b> zinatenganisha wimbo uleule na msanii yuleyule (kundi linaweza kuwa na zake). Kanuni za
 kasi zinazuia nyimbo nyingi za kasi moja kufuatana, na zinaweza kuzuia wimbo wa taratibu kufuatwa moja kwa

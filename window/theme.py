@@ -370,6 +370,8 @@ QPushButton::menu-indicator {{ image: none; width: 0px; }}
 QPushButton#picker {{ background: {FIELD}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 30px 5px 2px;
     text-align: left; font-weight: 400; min-height: 18px; }}
 QPushButton#picker:hover {{ border-color: {BORDER_STRONG}; }}
+QPushButton#tick {{ padding: 6px 4px; min-width: 52px; font-weight: 500; }}
+QPushButton#tick:checked {{ background: {BLUE}; border-color: {BLUE}; color: #FFFFFF; font-weight: 600; }}
 QPushButton#picker:disabled {{ color: {TEXT_FAINT}; border-color: {LINE}; }}
 QPushButton#picker::menu-indicator {{ image: url("{a}/down.png"); width: 11px; height: 11px;
     subcontrol-origin: padding; subcontrol-position: center right; right: 10px; }}
