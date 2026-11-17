@@ -327,6 +327,13 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
 - A soft event due less than 1 s after the next item would start plays instead of it (RadiQ takes a
   play up to 120 s early), so a song doesn't start a moment before it and keep it waiting.
 
+## Scripts (read on air)
+
+An event whose files aren't sound (a .pdf, .txt...) is a screen event: at its time the engine adds a script and
+what is playing goes on. `GET /api/scripts`: the last 20, `[{id, event_id, name, files, titles, at, category,
+source}]`, newest last; the status' `script` is the newest's `{id, at}`. The window shows each when its `at` comes
+(Options › Events › Scripts: on by default; optionally mic 1 opened while shown).
+
 ## RadiQ Online (linked directly)
 
 A station on RadiQ Player needs no RadiQ Desktop: the engine talks to RadiQ Online itself (`online.rs`, a thread),
@@ -345,8 +352,8 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
 Each sync: `GET ads/desktop_api?recordings=1`, `GET event/desktop_api/blocks?scope=week&recordings=1&version=V`
 ("unchanged" keeps the week held), the files downloaded into `online/ads/` and checked (decodes, or a PDF), then
 today's and tomorrow's breaks made events with `source: "radiq-online"` and `key` (date, break): one hard event
-per break (its jingles in order), a program at its `start_time` from its `studio_path`; mentions are left for
-later. They can't be changed or deleted through `/api/events` (409). While linked, events with `source: "radiq"`
+per break (its jingles in order), a program at its `start_time` from its `studio_path`, and the mentions of
+one `start_time` as one screen event (their PDFs, `titles` the ads'), reported `status: "aired"` at their time. They can't be changed or deleted through `/api/events` (409). While linked, events with `source: "radiq"`
 (RadiQ Desktop's adapter) are turned off and new ones refused (409): every ad would air twice. The week is kept in
 `online/state.json`; after midnight the next day's breaks come from it, offline too.
 

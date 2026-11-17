@@ -253,7 +253,9 @@ kinapigwa kutoka kwenye rekodi yake kwenye PC hii kwa muda wake.</li>
 kupigwa (kila tangazo, lilipoanza hasa) unasubiri hapa hadi RadiQ Online irudi.</li>
 <li>Taa iliyo chini ya dirisha: <b>● RadiQ Online</b> kijani imeunganishwa, <b>⚠</b> njano kuna tatizo (matangazo
 yaliyopo tayari bado yanapigwa). Bonyeza ili kufungua ukurasa.</li>
-<li>Mentions (maandishi yanayosomwa na mtangazaji) bado hayaji: RadiQ Desktop bado inayaonyesha.</li>
+<li><b>Mention</b> (maandishi yanayosomwa na mtangazaji) inafunguka kwenye skrini nzima kwa muda wake, kila moja
+kwenye tab yake, na inaripotiwa kuwa imesomwa hewani wakati huo. <b>Done reading</b> inaifunga.
+Katika <i>Options › Events › Scripts</i> inaweza pia kufungua mic 1 wakati inaonyeshwa.</li>
 <li>Ikiwa imeunganishwa, matukio ya RadiQ Desktop ndani ya player hii yanazimwa, la sivyo kila tangazo
 lingepigwa mara mbili; zima uunganisho wa RadiQ Desktop na player hii.</li>
 </ul>"""),

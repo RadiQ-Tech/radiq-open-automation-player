@@ -8,7 +8,7 @@
 //! A thread (`run`) syncs every `sync_minutes`, downloads and checks the ad files, keeps the week on this PC
 //! (online/state.json) and makes today's and tomorrow's breaks the engine's own events (`source` "radiq-online",
 //! `key` the date and break): they air with or without internet, and roll on after midnight from the copy here.
-//! What they play is reported from the play log (`Engine::online_played`), held in online/plays.json until RadiQ
+//! What they play is reported from the play log (`Online::played`; a mention's script `Online::aired`), held in online/plays.json until RadiQ
 //! Online answers for it.
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -177,9 +177,17 @@ fn read<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
 fn write(path: &Path, value: &impl Serialize) {
     if let Ok(text) = serde_json::to_string(value) {
         let temp = path.with_extension("tmp");
-        if std::fs::write(&temp, text).is_ok() {
-            let _ = std::fs::rename(&temp, path);
+        if std::fs::write(&temp, &text).is_ok() {
+            // Windows refuses the rename while another program has the file open: tried again, else written in place
+            for _ in 0..10 {
+                if std::fs::rename(&temp, path).is_ok() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = std::fs::remove_file(&temp);
         }
+        let _ = std::fs::write(path, text);
     }
 }
 
@@ -230,7 +238,7 @@ impl Online {
         let status = self.status.lock().unwrap();
         let stored = self.stored.lock().unwrap();
         let wanted = wanted_ads(&stored.blocks, Local::now().date_naive());
-        let missing: Vec<&str> = stored.ads.values().filter(|a| wanted.contains(&a.id) && a.file.is_none() && a.category != "mention")
+        let missing: Vec<&str> = stored.ads.values().filter(|a| wanted.contains(&a.id) && a.file.is_none())
             .map(|a| a.title.as_str()).collect();
         json!({
             "enabled": config.enabled,
@@ -251,6 +259,45 @@ impl Online {
         })
     }
 
+    /// Mentions read on air (a script shown at `at`): each reported as aired then, as RadiQ Desktop does.
+    pub fn aired(&self, key: &str, at: NaiveDateTime) {
+        let rows: Vec<Value> = {
+            let mut links = self.links.lock().unwrap();
+            let Some(link) = links.get_mut(key) else { return };
+            let when = Local.from_local_datetime(&at).single().map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, false)).unwrap_or_else(iso_now);
+            let break_time = link.break_time.clone();
+            link.entries.iter_mut().filter(|e| !e.claimed).map(|entry| {
+                entry.claimed = true;
+                self.row(entry, &break_time, &when, "aired")
+            }).collect()
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let mut outbox = self.outbox.lock().unwrap();
+        outbox.extend(rows);
+        self.save_outbox(&outbox);
+        drop(outbox);
+        self.send_soon();
+    }
+
+    fn row(&self, entry: &Entry, break_time: &str, played_at: &str, status: &str) -> Value {
+        let n = self.counter.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        json!({
+            "uuid": format!("rp-{:x}-{:x}-{n}", hash(&device()), nanos),
+            "ad_id": entry.ad_id,
+            "title": entry.title,
+            "category": entry.category,
+            "played_at": played_at,
+            "status": status,
+            "device": device(),
+            "transaction_detail_id": entry.detail,
+            "break_time": break_time,
+            "player": "radiqplayer",
+        })
+    }
+
     /// A play of an event made from a break: queued for RadiQ Online (proof of play).
     pub fn played(&self, key: &str, file: &str, start: &str) {
         let row = {
@@ -266,20 +313,8 @@ impl Online {
                 .and_then(|t| Local.from_local_datetime(&t).single())
                 .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
                 .unwrap_or_else(iso_now);
-            let n = self.counter.fetch_add(1, Ordering::Relaxed);
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-            json!({
-                "uuid": format!("rp-{:x}-{:x}-{n}", hash(&device()), nanos),
-                "ad_id": entry.ad_id,
-                "title": entry.title,
-                "category": entry.category,
-                "played_at": played_at,
-                "status": "played",
-                "device": device(),
-                "transaction_detail_id": entry.detail,
-                "break_time": link.break_time,
-                "player": "radiqplayer",
-            })
+            let entry = entry.clone();
+            self.row(&entry, &link.break_time, &played_at, "played")
         };
         let mut outbox = self.outbox.lock().unwrap();
         outbox.push(row);
@@ -472,6 +507,8 @@ fn desired(stored: &Stored, today: NaiveDate, hard: bool) -> (Vec<Event>, HashMa
             let Some(time) = clock_time(&text(&block["time"])) else { continue };
             let block_id = text(&block["id"]);
             let mut jingles = Vec::new();
+            // mentions read at the same time go on one screen (a tab each)
+            let mut mentions: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
             for e in block["events"].as_array().cloned().unwrap_or_default() {
                 let Some(ad) = number(&e["ad_id"]).and_then(|id| stored.ads.get(&id)) else { continue };
                 let entry = Entry {
@@ -491,14 +528,28 @@ fn desired(stored: &Stored, today: NaiveDate, hard: bool) -> (Vec<Event>, HashMa
                         links.insert(key.clone(), Link { break_time: time[..5].to_string(), entries: vec![entry] });
                         events.push(event(&key, &ad.title, &at, weekday, &day, vec![file], true, "program"));
                     }
-                    // a mention is read by the presenter (its script): later (phase 2)
-                    "mention" => {}
+                    // a mention is read by the presenter: its script shown on screen at its time
+                    "mention" => {
+                        if ad.file.is_some() {
+                            let at = clock_time(&text(&e["start_time"])).unwrap_or_else(|| time.clone());
+                            mentions.entry(at).or_default().push(entry);
+                        }
+                    }
                     _ => {
                         if ad.file.is_some() {
                             jingles.push(entry);
                         }
                     }
                 }
+            }
+            for (at, entries) in mentions {
+                let key = format!("{day} {block_id} mention {at}");
+                let files = entries.iter().map(|e| e.file.clone()).collect();
+                let name = if entries.len() == 1 { format!("Mention: {}", entries[0].title) } else { format!("Mentions {}", &at[..5]) };
+                let mut made = event(&key, &name, &at, weekday, &day, files, true, "mention");
+                made.titles = Some(entries.iter().map(|e| e.title.clone()).collect());
+                events.push(made);
+                links.insert(key, Link { break_time: time[..5].to_string(), entries });
             }
             if !jingles.is_empty() {
                 let key = format!("{day} {block_id} break {time}");
@@ -528,6 +579,7 @@ fn event(key: &str, name: &str, time: &str, weekday: u32, day: &str, files: Vec<
         category: Some(category.to_string()),
         source: Some(SOURCE.to_string()),
         key: Some(key.to_string()),
+        titles: None,
     }
 }
 
@@ -801,7 +853,9 @@ mod tests {
         ];
         let (events, links, breaks) = desired(&stored, today, true);
         assert_eq!(breaks, [1, 1]);
-        assert_eq!(events.len(), 3, "{events:?}");
+        assert_eq!(events.len(), 4, "{events:?}");
+        let mention = events.iter().find(|e| e.category.as_deref() == Some("mention")).unwrap();
+        assert_eq!((mention.name.as_str(), mention.time.as_str(), mention.titles.clone()), ("Mention: Read me", "09:30:00", Some(vec!["Read me".to_string()])));
         let first = events.iter().find(|e| e.category.as_deref() == Some("jingle")).unwrap();
         assert_eq!((first.name.as_str(), first.time.as_str(), first.days.clone()), ("Ad break 09:30", "09:30:00", vec![2]));
         assert_eq!(first.files, vec!["C:/ads/bank.mp3".to_string(), "C:/ads/soda.mp3".to_string()], "in the break's order; one not downloaded left out");
@@ -810,7 +864,7 @@ mod tests {
         assert_eq!((program.time.as_str(), program.files.clone()), ("09:31:00", vec!["C:/ads/show.mp3".to_string()]));
         let link = &links[first.key.as_ref().unwrap()];
         assert_eq!((link.break_time.as_str(), link.entries[0].detail, link.entries[1].ad_id), ("09:30", Some(21), 1));
-        assert_eq!(events[2].days, vec![3]);
+        assert_eq!(events.last().unwrap().days, vec![3]);
     }
 
     #[test]

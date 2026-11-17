@@ -53,6 +53,9 @@ pub struct Event {
     /// Its maker's own name for it (RadiQ Online: the date and the break), to find it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// A title per file (RadiQ Online: the ads'), shown on a script's tabs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub titles: Option<Vec<String>>,
 }
 
 pub fn parse_time(text: &str) -> Option<NaiveTime> {
@@ -205,6 +208,7 @@ mod tests {
             category: None,
             source: None,
             key: None,
+            titles: None,
         }
     }
 
