@@ -50,6 +50,9 @@ pub struct Event {
     /// Who made it, e.g. "radiq"; events made in the player's own window have none.
     #[serde(default)]
     pub source: Option<String>,
+    /// Its maker's own name for it (RadiQ Online: the date and the break), to find it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 pub fn parse_time(text: &str) -> Option<NaiveTime> {
@@ -201,6 +204,7 @@ mod tests {
             enabled: true,
             category: None,
             source: None,
+            key: None,
         }
     }
 

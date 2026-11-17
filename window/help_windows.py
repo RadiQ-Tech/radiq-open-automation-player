@@ -237,6 +237,24 @@ hearing songs while you prepare (it never goes on air). A new card or delay is u
 again (<i>File › Restart the engine</i>).</li>
 <li><b>Files</b>: silence trimming, loudness, the limiter, the on-air processor and the automatic mix points.</li>
 </ul>"""),
+    ("online", "RadiQ Online", """
+<p>A station that runs RadiQ Player needs no RadiQ Desktop: the player links to the station's RadiQ Online account
+itself. In <i>Settings › Options › RadiQ Online</i> tick <b>Link this player to RadiQ Online</b>, enter the
+station's <b>account id</b> and <b>API key</b> (the ones RadiQ Desktop uses), press <b>Test the connection</b>,
+then <b>Save</b>.</p>
+<ul>
+<li>Every few minutes (<i>Sync every</i>) it fetches the ads and the week of ad breaks, downloads the ad files and
+checks that each plays. A file that doesn't is left out of its break and named on the page.</li>
+<li>Today's and tomorrow's breaks become <a href="page:events">timed events</a> (made by RadiQ Online: change them
+in RadiQ Online, the next sync brings it). A program plays from its recording on this PC at its own time.</li>
+<li>Everything is kept on this PC: the breaks air when the internet is down, and the proof of play (each ad, when
+it really started) waits here until RadiQ Online is back.</li>
+<li>The light at the bottom of the window: <b>● RadiQ Online</b> green linked, <b>⚠</b> amber a problem (the
+breaks already here still air). Click it to open the page.</li>
+<li>Mentions (scripts read by the presenter) don't come yet: RadiQ Desktop still shows those.</li>
+<li>While linked, RadiQ Desktop's own events in this player are turned off, or every ad would air twice; turn off
+RadiQ Desktop's link to this player.</li>
+</ul>"""),
     ("radiq", "With RadiQ Desktop", """
 <p>RadiQ Desktop drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
 RadiQ Player in RadiQ's <i>Settings › Options › Radio player</i>. RadiQ adds each ad break and program as a

@@ -146,6 +146,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   again, reopened for a theme, closed on purpose it ends, reopening off (`restart_window`, the default) a crash ends
   it; the start-at-logon Run entry: 10 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
+- `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
+  test, the key kept, ads downloaded and checked (a broken one left out), the week made events (today and tomorrow),
+  a program from its recording, a break on air and its proof of play (ad, booking line, break time, start to the ms),
+  the status report, "unchanged", a changed schedule (ids kept), RadiQ Desktop's events off, plays kept while it's
+  down, unlinking; Options › RadiQ Online and the bottom bar's light (offscreen): 19 checks.
 - `python tools/connection_test.py` - Options › RadiQ connection (port 9347, then 9346): the port, other PCs, the
   password (at once, never given back), RadiQ's last contact (`X-RadiQ-Client`) and a refused one, wrong values,
   the new port after a restart; the window's page (hidden; start-up entries faked): status, password, port: 16 checks.
@@ -256,6 +261,12 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.
+- RadiQ Online direct link (`online.rs`, config `online`, the user's direction 2026-11-17: a RadiQ Player station
+  needs no RadiQ Desktop): a thread (`online::run`) syncs with the endpoints RadiQ Desktop uses, keeps the week in
+  `online/state.json`, files in `online/ads/` (checked before use), and makes today's and tomorrow's breaks
+  events (`source` "radiq-online", `Event::key`) through `Engine::set_online_events` (ids kept, RadiQ Desktop's
+  "radiq" events turned off). `drain_notes` hands their plays to `Online::played` (outbox `online/plays.json`,
+  POST played/ads). Mentions, messages, OnAir Phone, programs timetable: phase 2.
 - The API (tiny_http, 4 threads) only calls `Engine` methods; all state is behind one mutex.
 - The output owns the mixer through a `Slot` that sends it back when the output ends. `main.rs` watches
   the output: when it is lost it holds the mixer (nothing plays or is logged) and retries every second;

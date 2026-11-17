@@ -4,7 +4,8 @@ sections, the page's title and description, and Save / Apply / Cancel for every 
 The window's own settings (theme, splash, asking before closing) are kept in window.json in the engine's
 data folder; the engine's (output, delay, playing on after a restart, trimming, loudness) go through
 GET/POST /api/settings; RadiQ connection (port, password, other PCs, RadiQ's last contact) through
-GET/POST /api/connection. "Start with Windows" is the window's Run entry on Windows (the engine's elsewhere).
+GET/POST /api/connection; RadiQ Online (the direct link: address, account id, key, sync) through GET/POST
+/api/online. "Start with Windows" is the window's Run entry on Windows (the engine's elsewhere).
 """
 import json
 import sys
@@ -118,8 +119,11 @@ class OptionsDialog(QDialog):
         self.window.api.call("GET", "/settings", done=self.engine_loaded)
         self.window.api.call("GET", "/devices", done=self.devices_loaded)
         self.window.api.call("GET", "/connection", done=self.connection_loaded)
-        self.contact_timer = QTimer(self)   # RadiQ's last contact, kept up to date while Options is open
+        self.online = None        # RadiQ Online's settings (GET /api/online)
+        self.window.api.call("GET", "/online", done=self.online_loaded)
+        self.contact_timer = QTimer(self)   # RadiQ's last contact and the link's state, kept up to date while Options is open
         self.contact_timer.timeout.connect(lambda: self.window.api.call("GET", "/connection", done=self.contact_loaded))
+        self.contact_timer.timeout.connect(lambda: self.window.api.call("GET", "/online", done=self.online_state_loaded))
         self.contact_timer.start(2000)
         self.set_page(start_page or self.pages[0])
 
@@ -196,6 +200,9 @@ class OptionsDialog(QDialog):
                 ("Events", "Timed events: the reminder before one starts.", "calendar", self.build_events()),
             ]),
             ("Connections", [
+                ("RadiQ Online", "The station's RadiQ Online account, linked directly: the ads and the week of breaks come "
+                 "to this player and air as timed events, and what aired goes back as proof of play. No RadiQ Desktop "
+                 "needed.", "cloud", self.build_online()),
                 ("RadiQ connection", "How RadiQ Desktop reaches this player: it puts its ad breaks and programs here as "
                  "timed events and reads the play log to confirm them.", "link", self.build_connection()),
             ]),
@@ -351,6 +358,125 @@ class OptionsDialog(QDialog):
                   hint("Off (the default): only programs on this PC can connect. On: RadiQ Desktop on another PC "
                        "of the station's network can connect, at this PC's address; set a password then. Changing "
                        "the port or this restarts the engine (a few seconds of silence).")))
+
+    def build_online(self):
+        self.online_status = QLabel("Checking…")
+        self.online_status.setWordWrap(True)
+        self.online_status.setTextFormat(Qt.TextFormat.RichText)
+        self.online_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.online_enabled = QCheckBox("Link this player to RadiQ Online")
+        self.online_api = QLineEdit()
+        self.online_api.setPlaceholderText("https://api.radiq.io/api")
+        self.online_station = QLineEdit()
+        self.online_station.setPlaceholderText("The station's account id, as in RadiQ Online")
+        self.online_key = QLineEdit()
+        self.online_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.online_key.setPlaceholderText("Not set")
+        show = QPushButton("Show")
+        show.setCheckable(True)
+        show.toggled.connect(lambda on: self.online_key.setEchoMode(
+            QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+        key_row = QWidget()
+        row = QHBoxLayout(key_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.online_key, 1)
+        row.addWidget(show)
+        self.online_sync = QSpinBox()
+        self.online_sync.setRange(1, 60)
+        self.online_sync.setValue(5)
+        self.online_sync.setSuffix(" min")
+        self.online_sync.setMaximumWidth(140)
+        self.online_hard = QCheckBox("Breaks start on the dot (the song fades out)")
+        self.online_hard.setToolTip("Off: a break waits for the song on air to end")
+        self.online_test = QPushButton("Test the connection")
+        self.online_test.clicked.connect(self.test_online)
+        self.online_sync_now = QPushButton("Sync now")
+        self.online_sync_now.clicked.connect(self.sync_online)
+        buttons = QWidget()
+        row = QHBoxLayout(buttons)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.online_test)
+        row.addWidget(self.online_sync_now)
+        row.addStretch()
+        self.online_test_result = hint("")
+        self.online_widgets = (self.online_enabled, self.online_api, self.online_station, self.online_key, self.online_sync,
+                               self.online_hard, self.online_test, self.online_sync_now)
+        for widget in self.online_widgets:
+            widget.setEnabled(False)   # until the engine answers
+        return page(
+            group("Status", self.online_status),
+            group("Account", self.online_enabled, ("Address", self.online_api), ("Account id", self.online_station),
+                  ("API key", key_row), buttons, self.online_test_result,
+                  hint("The account id and the API key are the ones RadiQ Desktop's Settings › RadiQ Online uses (RadiQ "
+                       "Online › Settings › API keys). The key is kept on this PC and never shown again.")),
+            group("Ad breaks", ("Sync every", self.online_sync), self.online_hard,
+                  hint("Today's and tomorrow's breaks are kept on this PC: they air even when the internet is down, and "
+                       "the proof of play waits here until RadiQ Online is back. They show in Events (made by RadiQ "
+                       "Online: change them there). While linked, RadiQ Desktop's own events in this player are turned "
+                       "off, or every ad would air twice.")))
+
+    def online_body(self):
+        return {"enabled": self.online_enabled.isChecked(), "api_url": self.online_api.text().strip() or "https://api.radiq.io/api",
+                "station": self.online_station.text().strip(), "api_key": self.online_key.text().strip(),
+                "sync_minutes": self.online_sync.value(), "hard_breaks": self.online_hard.isChecked()}
+
+    def online_loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.online_status.setText(f"⚠ The engine didn't answer: {error or 'no answer'}")
+            return
+        self.online = answer
+        for widget in self.online_widgets:
+            widget.setEnabled(True)
+        self.online_enabled.setChecked(bool(answer.get("enabled")))
+        self.online_api.setText(answer.get("api_url") or "")
+        self.online_station.setText(answer.get("station") or "")
+        self.online_key.clear()
+        self.online_key.setPlaceholderText("Set (hidden): type a new one to change it" if answer.get("has_key") else "Not set")
+        self.online_sync.setValue(int(answer.get("sync_minutes") or 5))
+        self.online_hard.setChecked(answer.get("hard_breaks", True) is not False)
+        self.online_state_loaded(answer, None)
+
+    def online_state_loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            return
+        self.online_status.setText(online_status_text(answer.get("state") or {}))
+
+    def test_online(self):
+        self.online_test_result.setText("Testing…")
+
+        def done(answer, error):
+            if error or not isinstance(answer, dict):
+                self.online_test_result.setText(f"⚠ {error or 'no answer'}")
+            elif answer.get("connected"):
+                self.online_test_result.setText(f"<span style='color:{theme.GREEN}'>● {answer.get('message')}</span>")
+            else:
+                self.online_test_result.setText(f"<span style='color:{theme.AMBER}'>⚠ {answer.get('message')}</span>")
+
+        self.window.api.call("POST", "/online/test", self.online_body(), done)
+
+    def sync_online(self):
+        if not (self.online or {}).get("enabled"):
+            self.online_test_result.setText("Save the link first (tick Link this player, then Apply)")
+            return
+        self.window.api.call("POST", "/online/sync", {}, lambda _a, e: self.online_test_result.setText(
+            f"⚠ {e}" if e else "Syncing…"))
+
+    def apply_online(self):
+        """Sends RadiQ Online's settings when they changed (a key left empty keeps the one saved)."""
+        if self.online is None:
+            return
+        body = self.online_body()
+        old = {k: self.online.get(k) for k in ("enabled", "api_url", "station", "sync_minutes", "hard_breaks")}
+        if {k: v for k, v in body.items() if k != "api_key"} == old and not body["api_key"]:
+            return
+
+        def done(answer, error):
+            if error:
+                QMessageBox.warning(self, "RadiQ Online", f"It wasn't saved: {error}")
+                return
+            self.online_loaded(answer, None)
+
+        self.window.api.call("POST", "/online", body, done)
 
     def this_pc_addresses(self):
         """This PC's network (IPv4) addresses, for RadiQ Desktop on another PC."""
@@ -678,6 +804,7 @@ class OptionsDialog(QDialog):
         self.saved_window = dict(settings)
         self.apply_start_with_windows()
         self.apply_connection()
+        self.apply_online()
 
         def after(answer, error):
             if error:
@@ -705,3 +832,31 @@ class OptionsDialog(QDialog):
             self.window.api.call("POST", "/settings", body, after)
         else:
             after({}, None)
+
+
+def online_status_text(state):
+    """RadiQ Online's link in a line or two (Options and the main window's light share it)."""
+    if not state.get("enabled"):
+        return f"<span style='color:{theme.TEXT_DIM}'>○ Not linked: the ads come from RadiQ Desktop, if it is used.</span>"
+    when = (state.get("last_sync") or "")[11:16]
+    lines = []
+    if state.get("syncing"):
+        lines.append(f"<span style='color:{theme.CYAN}'>⟳ Syncing with RadiQ Online…</span>")
+    elif state.get("error"):
+        lines.append(f"<span style='color:{theme.AMBER}'>⚠ {state['error']}</span>"
+                     + (f"<br>The breaks from the last sync ({when}) still air." if when else ""))
+    elif state.get("connected"):
+        lines.append(f"<span style='color:{theme.GREEN}'>● Linked: last sync {when}</span>"
+                     + (f" — {state['message']}" if state.get("message") else ""))
+    else:
+        lines.append(f"<span style='color:{theme.TEXT_DIM}'>○ Linked, not synced yet</span>")
+    lines.append(f"Breaks: {state.get('breaks_today', 0)} today, {state.get('breaks_tomorrow', 0)} tomorrow · "
+                 f"ads ready {state.get('ads_ready', 0)} of {state.get('ads', 0)}")
+    if state.get("missing"):
+        lines.append(f"<span style='color:{theme.AMBER}'>Not ready (left out of their breaks): "
+                     f"{', '.join(state['missing'][:5])}{'…' if len(state['missing']) > 5 else ''}</span>")
+    if state.get("plays_waiting"):
+        lines.append(f"{state['plays_waiting']} plays waiting to be sent")
+    if state.get("desktop_events_off"):
+        lines.append(f"RadiQ Desktop's events turned off: {state['desktop_events_off']}")
+    return "<br>".join(lines)

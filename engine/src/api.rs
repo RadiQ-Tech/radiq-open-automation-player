@@ -128,6 +128,10 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         }
         (Method::Post, ["api", "log"]) => engine.log_from_window(&parse::<Value>(body)?),
         (Method::Get, ["api", "events"]) => Ok(engine.events()),
+        (Method::Get, ["api", "online"]) => Ok(engine.online_json()),
+        (Method::Post, ["api", "online"]) => engine.set_online(parse::<crate::online::OnlineConfig>(body)?),
+        (Method::Post, ["api", "online", "sync"]) => engine.sync_online(),
+        (Method::Post, ["api", "online", "test"]) => engine.test_online(&parse::<Value>(body).unwrap_or_default()),
         (Method::Post, ["api", "events"]) => engine.add_event(parse::<Event>(body)?),
         (Method::Post, ["api", "events", "order"]) => {
             let ids: Vec<u64> = serde_json::from_value(parse::<Value>(body)?.get("ids").cloned().unwrap_or_default())

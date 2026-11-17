@@ -237,6 +237,26 @@ unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine iki
 (<i>File › Restart the engine</i>).</li>
 <li><b>Files</b>: kuondoa ukimya, ukubwa wa sauti (loudness), limiter, on-air processor na alama za mix za moja kwa moja.</li>
 </ul>"""),
+    ("online", "RadiQ Online", """
+<p>Kituo kinachotumia RadiQ Player hakihitaji RadiQ Desktop: player inaunganishwa yenyewe na akaunti ya kituo ya
+RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> weka alama kwenye <b>Link this player to RadiQ
+Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Desktop), bonyeza
+<b>Test the connection</b>, kisha <b>Save</b>.</p>
+<ul>
+<li>Kila baada ya dakika chache (<i>Sync every</i>) inachukua matangazo na ratiba ya wiki ya vipindi vya matangazo,
+inapakua faili za matangazo na kuhakikisha kila moja inapigika. Faili isiyopigika inaachwa nje ya kipindi chake na
+kutajwa kwenye ukurasa.</li>
+<li>Vipindi vya matangazo vya leo na kesho vinakuwa <a href="page:events">matukio ya muda</a> (yametengenezwa na
+RadiQ Online: yabadilishe ndani ya RadiQ Online, sync inayofuata italeta mabadiliko). Kipindi kilichorekodiwa
+kinapigwa kutoka kwenye rekodi yake kwenye PC hii kwa muda wake.</li>
+<li>Kila kitu kinahifadhiwa kwenye PC hii: matangazo yanapigwa hata intaneti ikikatika, na uthibitisho wa
+kupigwa (kila tangazo, lilipoanza hasa) unasubiri hapa hadi RadiQ Online irudi.</li>
+<li>Taa iliyo chini ya dirisha: <b>● RadiQ Online</b> kijani imeunganishwa, <b>⚠</b> njano kuna tatizo (matangazo
+yaliyopo tayari bado yanapigwa). Bonyeza ili kufungua ukurasa.</li>
+<li>Mentions (maandishi yanayosomwa na mtangazaji) bado hayaji: RadiQ Desktop bado inayaonyesha.</li>
+<li>Ikiwa imeunganishwa, matukio ya RadiQ Desktop ndani ya player hii yanazimwa, la sivyo kila tangazo
+lingepigwa mara mbili; zima uunganisho wa RadiQ Desktop na player hii.</li>
+</ul>"""),
     ("radiq", "Pamoja na RadiQ Desktop", """
 <p>RadiQ Desktop inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
 RadiQ Player katika <i>Settings › Options › Radio player</i> ya RadiQ. RadiQ inaongeza kila kipindi cha

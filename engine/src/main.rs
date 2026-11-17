@@ -23,6 +23,7 @@ mod limiter;
 mod loudness;
 mod micfx;
 mod music;
+mod online;
 mod input;
 mod stream;
 mod player;
@@ -162,6 +163,10 @@ fn main() {
         engine.output_gone(&problem);
     }
     engine.start();
+    {
+        let engine = engine.clone();
+        let _ = std::thread::Builder::new().name("radiq-online".into()).spawn(move || online::run(engine));
+    }
     if let Err(error) = api::serve(engine.clone(), &listen, debug) {
         engine.log(&error);
         std::process::exit(service::EXIT_NO_API);

@@ -1,0 +1,362 @@
+"""RadiQ Online linked directly (--device null, port 9345, a temp data folder) against a fake RadiQ Online on
+this PC (9344, the endpoints RadiQ Desktop uses): the link test, the key kept, ads downloaded and checked, the week
+of breaks made the player's events (today's and tomorrow's), a program from its recording on this PC, a break on
+air and its proof of play (ad, booking line, break time, the real start), the status report, "unchanged", a
+changed schedule, RadiQ Desktop's events turned off, the proof of play kept while RadiQ Online is down, unlinking;
+the window's Options › RadiQ Online page and the bottom bar's light (hidden, offscreen). Nothing goes to the real
+RadiQ Online.
+
+    python tools/online_test.py [engine.exe] [--log]
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from e2e_test import EXE, check, tone, when  # noqa: E402
+
+PORT, FAKE = 9345, 9344
+API = f"http://127.0.0.1:{PORT}/api"
+STATION, KEY = "st1", "secret-key"
+ONLINE = f"http://127.0.0.1:{FAKE}/api"
+ROOT = Path(__file__).resolve().parent.parent
+DATA_NAME = "RadiQ Player (development)"
+KEEP = []
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+class Fake(BaseHTTPRequestHandler):
+    """RadiQ Online: /api/st1/... with x-api-key, and the ad files under /files/."""
+    files = {}            # name -> bytes
+    ads = []
+    blocks = []
+    version = "v1"
+    asked_versions = []
+    plays, statuses, downloads = [], [], []
+    down = False          # played/ads answers 503
+
+    def reply(self, code, body):
+        data = json.dumps(body).encode() if not isinstance(body, bytes) else body
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json" if not isinstance(body, bytes) else "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def route(self, method):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path.startswith("/files/"):
+            name = url.path[len("/files/"):]
+            Fake.downloads.append(name)
+            return self.reply(200, Fake.files[name]) if name in Fake.files else self.reply(404, {"message": "no"})
+        prefix = f"/api/{STATION}/"
+        if not url.path.startswith(prefix):
+            return self.reply(404, {"message": "Not found"})
+        if self.headers.get("x-api-key") != KEY:
+            return self.reply(401, {"message": "Unauthorized"})
+        path, query = url.path[len(prefix):], urllib.parse.parse_qs(url.query)
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}") if method == "POST" else None
+        if path == "desktop/connection/":
+            return self.reply(200, {"message": "Station successfully connected"})
+        if path == "ads/desktop_api":
+            return self.reply(200, {"ads": Fake.ads})
+        if path == "event/desktop_api/blocks":
+            asked = query.get("version", [None])[0]
+            Fake.asked_versions.append(asked)
+            if asked == Fake.version:
+                return self.reply(200, {"scope": "week", "version": Fake.version, "unchanged": True})
+            return self.reply(200, {"scope": "week", "version": Fake.version, "blocks": Fake.blocks})
+        if path == "played/ads":
+            if Fake.down:
+                return self.reply(503, {"message": "down"})
+            Fake.plays.extend(body["plays"])
+            return self.reply(200, {"accepted": [p["uuid"] for p in body["plays"]], "rejected": []})
+        if path == "desktop/status":
+            Fake.statuses.append(body)
+            return self.reply(200, {"status": "ok"})
+        return self.reply(404, {"message": "Not found"})
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def log_message(self, *args):
+        pass
+
+
+def wait(condition, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        value = condition()
+        if value:
+            return value
+        time.sleep(0.1)
+    return None
+
+
+def online_events():
+    return [e for e in call("GET", "/events")[1] if e.get("source") == "radiq-online"]
+
+
+def window_checks(appdata, results):
+    """Options › RadiQ Online and the light, against the engine (linked at this point)."""
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ["APPDATA"] = str(appdata)
+    (appdata / DATA_NAME).mkdir(parents=True)
+    (appdata / DATA_NAME / "window.json").write_text(json.dumps({"show_splash": False}))
+    sys.path.insert(0, str(ROOT / "window"))
+    import radiq_player_window as w
+    import theme
+    theme.use("dark")
+    from PyQt6.QtWidgets import QApplication, QMessageBox
+    app = QApplication(sys.argv)
+    w.StudioWindow.start_engine = lambda self: None
+    w.window_at_logon = lambda name=None: False
+    w.set_window_at_logon = lambda on, name=None: None
+    w.StudioWindow.set_start_with_windows = lambda self, on: self.start_with_windows.setChecked(False)
+    w.StudioWindow.show_start_with_windows = lambda self: self.start_with_windows.setChecked(False)
+    told = []
+    QMessageBox.warning = lambda parent, title, text, *a, **k: told.append(text)
+    QMessageBox.information = lambda parent, title, text, *a, **k: told.append(text)
+    window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
+
+    def pump(condition, seconds=8.0):
+        end = time.time() + seconds
+        while time.time() < end:
+            app.processEvents()
+            if condition():
+                return True
+            time.sleep(0.03)
+        return False
+
+    lit = pump(lambda: window.online_button.isVisibleTo(window) and "RadiQ Online" in window.online_button.text())
+    results.append(check("the bottom bar's light: RadiQ Online, green when linked, what it holds in its tip",
+                         lit and window.online_button.text().startswith("●") and "Breaks:" in window.online_button.toolTip(),
+                         (window.online_button.text(), window.online_button.toolTip())))
+    dialog = w.options.OptionsDialog(window, "RadiQ Online")
+    loaded = pump(lambda: dialog.online is not None and "Linked" in dialog.online_status.text())
+    results.append(check("Options › RadiQ Online: the settings shown (the key hidden, never given back), the state",
+                         loaded and dialog.page_title.text() == "RadiQ Online" and dialog.online_enabled.isChecked()
+                         and dialog.online_station.text() == STATION and dialog.online_api.text() == ONLINE
+                         and dialog.online_key.text() == "" and "Set" in dialog.online_key.placeholderText()
+                         and "today" in dialog.online_status.text(),
+                         (dialog.online_status.text(), dialog.online_key.placeholderText())))
+    dialog.test_online()
+    tested = pump(lambda: "successfully connected" in dialog.online_test_result.text())
+    dialog.online_key.setText("wrong")
+    dialog.test_online()
+    refused = pump(lambda: "refused the API key" in dialog.online_test_result.text())
+    dialog.online_key.clear()
+    results.append(check("...Test the connection: with the key kept here, and a wrong one typed refused", tested and refused,
+                         dialog.online_test_result.text()))
+    dialog.online_sync.setValue(9)
+    dialog.apply(False)
+    saved = pump(lambda: call("GET", "/online")[1].get("sync_minutes") == 9)
+    state = call("GET", "/online")[1]
+    results.append(check("...Save: the change kept, the key left as it was", saved and state.get("has_key") is True and not told,
+                         (state.get("sync_minutes"), state.get("has_key"), told)))
+    dialog.close()
+    KEEP.append(dict(locals()))   # Qt objects kept until os._exit
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix="radiq_online_"))
+    data = work / "data"
+    data.mkdir()
+    for name, seconds, freq in (("soda.wav", 1.0, 500), ("bank.wav", 1.2, 600)):
+        tone(work / name, seconds, rate=48000, freq=freq)
+        Fake.files[name] = (work / name).read_bytes()
+    Fake.files["broken.mp3"] = b"this is not audio" * 100
+    Fake.files["script.pdf"] = b"%PDF-1.4 a script"
+    tone(work / "show.wav", 3.0, rate=48000, freq=300)      # a program's recording, already on this PC
+    tone(work / "song.wav", 60.0, rate=48000, freq=200)
+    files = f"http://127.0.0.1:{FAKE}/files"
+    Fake.ads = [
+        {"id": 1, "title": "Soda", "category": "jingle", "file_url": f"{files}/soda.wav", "studio_path": None},
+        {"id": 2, "title": "Bank", "category": "jingle", "file_url": f"{files}/bank.wav", "studio_path": None},
+        {"id": 3, "title": "Broken", "category": "jingle", "file_url": f"{files}/broken.mp3", "studio_path": None},
+        {"id": 4, "title": "Show", "category": "program", "file_url": None, "studio_path": str(work / "show.wav")},
+        {"id": 5, "title": "Read me", "category": "mention", "file_url": f"{files}/script.pdf", "studio_path": None},
+    ]
+    now = datetime.now()
+    if now.hour == 23 and now.minute >= 55:   # the breaks must stay today
+        time.sleep((60 - now.minute) * 60 - now.second + 5)
+        now = datetime.now()
+    today, tomorrow, later = now.date(), now.date() + timedelta(days=1), now.date() + timedelta(days=3)
+    on_air = now + timedelta(seconds=25)
+    day = lambda d: d.strftime("%a")
+    Fake.blocks = [
+        {"id": 10, "day": day(today), "date": str(today), "time": on_air.strftime("%H:%M:%S"), "events": [
+            {"ad_id": 2, "transaction_detail_id": 21}, {"ad_id": 1, "transaction_detail_id": 11},
+            {"ad_id": 3, "transaction_detail_id": 31}, {"ad_id": 5, "transaction_detail_id": 51}]},
+        {"id": 11, "day": day(today), "date": str(today), "time": "23:59", "events": [
+            {"ad_id": 1, "transaction_detail_id": 12}, {"ad_id": 4, "transaction_detail_id": 41, "start_time": "23:59:30"}]},
+        {"id": 12, "day": day(tomorrow), "date": str(tomorrow), "time": "08:00", "events": [{"ad_id": 2, "transaction_detail_id": 22}]},
+        {"id": 13, "day": day(later), "date": str(later), "time": "08:00", "events": [{"ad_id": 1, "transaction_detail_id": 13}]},
+    ]
+    fake = ThreadingHTTPServer(("127.0.0.1", FAKE), Fake)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    (data / "config.json").write_text(json.dumps({"crossfade_seconds": 0, "trim_silence": False, "normalize_loudness": False,
+                                                  "resume_on_start": False}), encoding="utf-8")
+    engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    results = []
+    try:
+        wait(lambda: call("GET", "/status")[0] == 200, 10)
+        code, answer = call("GET", "/online")
+        results.append(check("not linked at first: the address to RadiQ Online's, no key",
+                             code == 200 and answer.get("enabled") is False and answer.get("has_key") is False
+                             and answer.get("api_url") == "https://api.radiq.io/api", answer))
+        setup = {"enabled": True, "api_url": ONLINE, "station": STATION, "api_key": KEY, "sync_minutes": 5}
+        wrong = call("POST", "/online/test", {**setup, "api_key": "nope"})[1]
+        right = call("POST", "/online/test", setup)[1]
+        nobody = call("POST", "/online/test", {**setup, "station": "other"})[1]
+        results.append(check("the link test: a wrong key refused, another station unknown, the right one connected",
+                             wrong.get("connected") is False and "API key" in wrong.get("message", "")
+                             and nobody.get("connected") is False and right == {"connected": True, "message": "Station successfully connected"},
+                             (wrong, nobody, right)))
+        # RadiQ Desktop's event (its RadiQ Player adapter) before the link: turned off by it
+        desktop = {"name": "Desktop break", "time": "23:58", "files": [str(work / "soda.wav")], "source": "radiq"}
+        desktop_id = call("POST", "/events", desktop)[1].get("id")
+        bad = [call("POST", "/online", {**setup, "station": ""})[0], call("POST", "/online", {**setup, "api_url": "ftp://x"})[0]]
+        code, answer = call("POST", "/online", setup)
+        results.append(check("linked: saved, the key never given back; refused without a station or with a bad address",
+                             code == 200 and answer.get("enabled") is True and answer.get("has_key") is True and "api_key" not in answer
+                             and bad == [400, 400], (code, bad, {k: v for k, v in answer.items() if k != "state"})))
+        state = wait(lambda: (s := call("GET", "/online")[1].get("state", {})).get("last_sync") and not s.get("syncing") and s, 30) or {}
+        events = online_events()
+        by_name = {e["name"]: e for e in events}
+        brk = by_name.get(f"Ad break {on_air.strftime('%H:%M')}", {})
+        ads_dir = data / "online" / "ads"
+        kept = sorted(p.name for p in ads_dir.iterdir()) if ads_dir.exists() else []
+        results.append(check("synced: the ad files downloaded and checked (the broken one not kept, told missing)",
+                             state.get("connected") is True and state.get("ads") == 5 and "Broken" in state.get("missing", [])
+                             and kept == ["1-soda.wav", "2-bank.wav", "5-script.pdf"], (state, kept)))
+        results.append(check("today's and tomorrow's breaks are the player's events, in the break's order (not the broken "
+                             "ad, nor the mention); not the rest of the week",
+                             [Path(f).name for f in brk.get("files", [])] == ["2-bank.wav", "1-soda.wav"] and brk.get("hard") is True
+                             and brk.get("start_date") == str(today) and brk.get("end_date") == str(today)
+                             and "Ad break 08:00" in by_name and by_name["Ad break 08:00"]["start_date"] == str(tomorrow)
+                             and len([e for e in events if e["name"].startswith("Ad break")]) == 3
+                             and state.get("breaks_today") == 2 and state.get("breaks_tomorrow") == 1,
+                             [(e["name"], e["start_date"], [Path(f).name for f in e["files"]]) for e in events]))
+        show = by_name.get("Show", {})
+        results.append(check("a program plays from its recording on this PC at its own time",
+                             show.get("files") == [str(work / "show.wav")] and show.get("time") == "23:59:30"
+                             and show.get("category") == "program", show))
+        desk = next((e for e in call("GET", "/events")[1] if e["id"] == desktop_id), {})
+        refused = call("POST", "/events", {**desktop, "name": "Another"})
+        edit = call("PUT", f"/events/{brk.get('id')}", {**brk, "name": "Mine"})[0]
+        delete = call("DELETE", f"/events/{brk.get('id')}")[0]
+        results.append(check("RadiQ Desktop's events turned off (every ad would air twice), a new one refused; a break "
+                             "from RadiQ Online can't be changed or deleted here",
+                             desk.get("enabled") is False and refused[0] == 409 and edit == 409 and delete == 409,
+                             (desk.get("enabled"), refused, edit, delete)))
+        wait(lambda: Fake.statuses, 20)
+        status = Fake.statuses[-1] if Fake.statuses else {}
+        recording = (status.get("recordings") or [{}])[0]
+        results.append(check("the status report: this PC, player radiqplayer, the program's recording found and its length",
+                             status.get("player", {}).get("name") == "radiqplayer" and status.get("send_play_logs") is True
+                             and recording.get("ad_id") == 4 and recording.get("found") is True and recording.get("seconds") == 3,
+                             status))
+
+        # the break on air: its proof of play, with the real start times
+        call("POST", "/queue", {"files": [str(work / "song.wav")]})
+        call("POST", "/play")
+        sent = wait(lambda: len(Fake.plays) >= 2 and Fake.plays, 60)
+        played = [p for p in call("GET", "/played?limit=20")[1] if p.get("event_name", "").startswith("Ad break")]
+        log = {Path(p["file"]).name: when(p["start_time"]) for p in played}
+        rows = Fake.plays[:2]
+        at = lambda row: datetime.fromisoformat(row["played_at"]).replace(tzinfo=None)
+        results.append(check("the break aired and its proof of play went: each ad, its booking line and break time, "
+                             "status played, player radiqplayer, the start to the millisecond",
+                             bool(sent) and [r["ad_id"] for r in rows] == [2, 1] and [r["transaction_detail_id"] for r in rows] == [21, 11]
+                             and all(r["break_time"] == on_air.strftime("%H:%M") and r["status"] == "played" and r["player"] == "radiqplayer"
+                                     for r in rows)
+                             and abs((at(rows[0]) - log.get("2-bank.wav", datetime.min)).total_seconds()) < 0.002
+                             and abs((at(rows[1]) - log.get("1-soda.wav", datetime.min)).total_seconds()) < 0.002
+                             and len({r["uuid"] for r in rows}) == 2,
+                             (rows, log)))
+        waiting = wait(lambda: call("GET", "/online")[1]["state"]["plays_waiting"] == 0, 10)
+        results.append(check("...and none waits once RadiQ Online took them", bool(waiting)))
+
+        # synced again: "unchanged" (the version held is sent), the events kept as they were
+        ids = sorted(e["id"] for e in online_events())
+        call("POST", "/online/sync")
+        wait(lambda: len(Fake.asked_versions) >= 2, 20)
+        time.sleep(1.0)
+        results.append(check("synced again: the version held is asked for, \"unchanged\", the events kept",
+                             Fake.asked_versions[-1] == "v1" and sorted(e["id"] for e in online_events()) == ids,
+                             (Fake.asked_versions, ids)))
+        # the schedule changed: tomorrow's break gone, the late one changed (its id kept)
+        late = next(e for e in online_events() if e["name"] == "Ad break 23:59")
+        Fake.version = "v2"
+        Fake.blocks = [b for b in Fake.blocks if b["id"] != 12]
+        Fake.blocks[1]["events"] = [{"ad_id": 2, "transaction_detail_id": 23}, {"ad_id": 1, "transaction_detail_id": 12}]
+        call("POST", "/online/sync")
+        changed = wait(lambda: (e := {x["name"]: x for x in online_events()}) and "Ad break 08:00" not in e and e, 20) or {}
+        new_late = changed.get("Ad break 23:59", {})
+        results.append(check("a changed schedule: a break gone, a changed one updated in place (same id, the new order)",
+                             new_late.get("id") == late["id"] and [Path(f).name for f in new_late.get("files", [])] == ["2-bank.wav", "1-soda.wav"],
+                             (sorted(changed), new_late)))
+
+        # RadiQ Online down: the proof of play waits on this PC (plays.json), and goes once it is back
+        Fake.down = True
+        before = len(Fake.plays)
+        call("POST", f"/events/{late['id']}/run", {})
+        held = wait(lambda: call("GET", "/online")[1]["state"]["plays_waiting"] >= 2, 20)
+        on_disk = json.loads((data / "online" / "plays.json").read_text(encoding="utf-8")) if (data / "online" / "plays.json").exists() else []
+        Fake.down = False
+        call("POST", "/online/sync")
+        gone = wait(lambda: len(Fake.plays) >= before + 2 and call("GET", "/online")[1]["state"]["plays_waiting"] == 0, 30)
+        results.append(check("RadiQ Online down: the proof of play kept on this PC, sent once it's back",
+                             bool(held) and len(on_disk) >= 2 and bool(gone) and [p["ad_id"] for p in Fake.plays[before:before + 2]] == [2, 1],
+                             (held, len(on_disk), gone)))
+
+        window_checks(work / "appdata", results)
+
+        # unlinked: its breaks go, RadiQ Desktop's event back on
+        code, answer = call("POST", "/online", {**setup, "enabled": False, "api_key": ""})
+        desk = next((e for e in call("GET", "/events")[1] if e["id"] == desktop_id), {})
+        results.append(check("unlinked: its breaks removed, RadiQ Desktop's event back on, the key kept",
+                             code == 200 and not online_events() and desk.get("enabled") is True and answer.get("has_key") is True,
+                             (code, len(online_events()), desk.get("enabled"))))
+        status = call("GET", "/status")[1]
+        results.append(check("no underruns", status.get("underruns") == 0, status.get("underruns")))
+    finally:
+        engine.terminate()
+        engine.wait(5)
+        fake.shutdown()
+        if "--log" in sys.argv:
+            print((data / "engine.log").read_text(encoding="utf-8"))
+        shutil.rmtree(work, ignore_errors=True)
+    passed = sum(1 for r in results if r)
+    print(f"\n{passed}/{len(results)} passed")
+    sys.stdout.flush()
+    os._exit(0 if passed == len(results) else 1)
+
+
+if __name__ == "__main__":
+    main()
