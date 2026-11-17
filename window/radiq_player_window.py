@@ -4696,7 +4696,15 @@ class StudioWindow(QMainWindow):
             "Ctrl+R\tVoice tracks",
             "Ctrl+E\tNew timed event",
             "Delete\tRemove the selected queue items",
-            "Ctrl+Q\tClose the window (the engine plays on)")))
+            "Ctrl+Q\tClose the window " + self.closing_says())))
+
+    def closing_says(self):
+        """What closing the window does, as set in Options › General › Closing."""
+        if self.window_settings.get("close_to_tray"):
+            return "(it goes to the tray; the music plays on)"
+        if self.window_settings.get("engine_with_window"):
+            return "(the engine closes too: the music stops)"
+        return "(the engine plays on)"
 
     def show_about(self):
         status = self.status or {}
@@ -4704,10 +4712,21 @@ class StudioWindow(QMainWindow):
         box.setWindowTitle("About RadiQ Player")
         box.setIconPixmap(theme.logo_tile(64, self.devicePixelRatioF() or 1.0))
         box.setText("<b style='font-size:13pt'>RadiQ Player</b><br>An automation player for radio stations")
+        copy = " (development copy)" if window_watchdog.DEVELOPMENT else ""
+        phones = (status.get("preview") or {}).get("device")
+        if self.window_settings.get("close_to_tray"):
+            closing = "The music plays in the engine: closing this window puts it in the tray, and the music plays on."
+        elif self.window_settings.get("engine_with_window"):
+            closing = ("Closing this window closes the engine too, so the music stops (Options › General › Closing "
+                       "can keep it playing).")
+        else:
+            closing = "The music plays in the engine: closing this window doesn't stop it."
         box.setInformativeText(
-            f"Window {APP_VERSION}<br>Engine {status.get('version') or 'not connected'}<br>"
-            f"Output: {status.get('output') or '-'}<br>API: {self.api.base}<br><br>"
-            "The music plays in the engine: closing this window doesn't stop it.")
+            f"Window {APP_VERSION}{copy}<br>Engine {status.get('version') or 'not connected'}<br>"
+            f"Output: {html.escape(status.get('output') or '-')}<br>"
+            + (f"Headphones: {html.escape(phones)}<br>" if phones else "")
+            + f"API: {self.api.base}<br><br>{closing}")
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)   # to copy when asking for help
         box.exec()
 
     def build_queue(self):

@@ -334,6 +334,17 @@ def window_checks(media, appdata, engine, results):
     results.append(check("Song rules: the name on one line (\"…\" when long), Mood's text lined up with the others",
                          title is not None and title.objectName() == "section" and typing.property("in_combo") is True
                          and "padding: 0" in typing.styleSheet(), (title and title.objectName(), typing.styleSheet())))
+    # About and Ctrl+Q say what closing the window does, as set (the engine closes with it by default)
+    kept = dict(window.window_settings)
+    says = []
+    for tray, closes in ((False, True), (False, False), (True, True)):
+        window.window_settings.update(close_to_tray=tray, engine_with_window=closes)
+        says.append(window.closing_says())
+    window.window_settings.clear()
+    window.window_settings.update(kept)
+    results.append(check("About / shortcuts: closing the window says what it does (engine closes, plays on, tray)",
+                         says == ["(the engine closes too: the music stops)", "(the engine plays on)",
+                                  "(it goes to the tray; the music plays on)"], says))
     # Voice tracks with none recorded: the list says how to make one, Edit… and Put after are off; the boxes
     # show their whole text ("10 s", then "before its end" beside it; "2.00 s")
     voice = w.VoiceTrackDialog(window)
