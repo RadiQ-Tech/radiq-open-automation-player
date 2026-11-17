@@ -1256,7 +1256,13 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         self.build_hearing(layout)
         self.files = QListWidget()
         self.files.setAlternatingRowColors(True)
+        self.files.currentRowChanged.connect(lambda _: self.stop_listening())
         layout.addWidget(self.files, 1)
+        self.listen_note = QLabel("")   # why it can't be heard (no headphones output), with a link to choose one
+        self.listen_note.setWordWrap(True)
+        self.listen_note.linkActivated.connect(self.choose_headphones)
+        self.listen_note.hide()
+        layout.addWidget(self.listen_note)
         form = QHBoxLayout()
         form.addWidget(QLabel("Starts before the song ends"))
         self.before = QDoubleSpinBox()
@@ -1280,6 +1286,12 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         self.place = QLabel("")
         self.place.setObjectName("muted")
         row.addWidget(self.place, 1)
+        self.listen_button = make_button("▶  Listen", self.toggle_listen)
+        self.listen_button.setToolTip("Plays the selected recording on the headphones (Options › Sound › Output › Headphones): "
+                                      "hear it before it goes on air. Nothing of it goes on air.")
+        self.listen_button.setMinimumWidth(self.listen_button.fontMetrics().horizontalAdvance(" ■  Stop  00:00 ") + 24)
+        row.addWidget(self.listen_button)
+        self.listening = None   # (the file heard, when it started)
         self.delete_button = make_button("Delete…", self.delete)
         self.delete_button.setToolTip("Deletes the selected recording (not one in the queue or on air)")
         row.addWidget(self.delete_button)
@@ -1318,9 +1330,58 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         target, title = self.target()
         self.place.setText(f"Goes after: {title}" if title else "Select a song in the queue (or play one) to put it after")
         chosen = self.recording() is not None
+        self.follow_listening()
+        self.listen_button.setEnabled(chosen and not self.record.isChecked())
         self.edit_button.setEnabled(chosen)
         self.delete_button.setEnabled(chosen and not self.record.isChecked())
         self.insert_button.setEnabled(chosen and target is not None)
+
+    def toggle_listen(self):
+        if self.listening:
+            self.stop_listening()
+            return
+        file = self.recording()
+        if not file:
+            return
+
+        def started(_answer, error):
+            if error:
+                if "headphones" in str(error):
+                    self.listen_note.setText(f"<span style='color:{theme.AMBER}'>⚠ No headphones output is set. Listening "
+                                             "plays on a second sound output, so nothing goes on air.</span> "
+                                             f"<a href='options' style='color:{theme.CYAN}'>Choose headphones…</a>")
+                else:
+                    self.listen_note.setText(f"<span style='color:{theme.AMBER}'>⚠ {html.escape(str(error))}</span>")
+                self.listen_note.show()
+                return
+            self.listen_note.hide()
+            self.listening = (file, time.monotonic())
+            self.follow_listening()
+        self.api.call("POST", "/preview", {"file": file, "from": 0, "raw": True}, started)
+
+    def follow_listening(self):
+        """The Listen button while it plays: "■  Stop  0:12"; back to Listen at the end."""
+        if not self.listening:
+            self.listen_button.setText(" ▶  Listen")
+            return
+        heard = (self.window.status.get("preview") or {}).get("before")
+        if heard is None and time.monotonic() - self.listening[1] > 1.5:   # it has ended
+            self.listening = None
+            self.listen_button.setText(" ▶  Listen")
+            return
+        seconds = int(heard or 0)
+        self.listen_button.setText(f" ■  Stop  {seconds // 60}:{seconds % 60:02d}")
+
+    def stop_listening(self):
+        if self.listening:
+            self.listening = None
+            self.api.call("POST", "/preview/stop", {})
+        if hasattr(self, "listen_button"):
+            self.follow_listening()
+
+    def choose_headphones(self, _link=None):
+        self.window.show_options("Output")
+        self.listen_note.hide()
 
     def recording(self):
         """The selected recording's file, or None (none yet: the list shows how to make one)."""
@@ -1361,6 +1422,7 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
 
     def toggle(self, on):
         if on:
+            self.stop_listening()
             self.start_link(self.name.text().strip())
         else:
             self.stop_link(lambda _answer: self.load())
@@ -1406,6 +1468,7 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
     def closeEvent(self, event):
         if self.record.isChecked():
             self.api.call("POST", "/voicetracks/stop", {})
+        self.stop_listening()
         self.poll.stop()
         super().closeEvent(event)
 

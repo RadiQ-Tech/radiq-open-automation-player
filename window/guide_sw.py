@@ -178,7 +178,8 @@ kikubwa zaidi cha vile vilivyo wazi. Voice tracks zinarekodiwa kutoka cha kwanza
 <i>Settings › System › Sound › Input</i> au kwa kitufe cha mic cha laptop. Windows hapo inatoa ukimya, si
 kosa; dirisha la Voice tracks linakwambia linaporekodi kimya.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) inarekodi kiunganishi (link) kutoka kwenye mic na kukiweka baada ya
-wimbo: kinaanza juu ya mwisho wa wimbo na wimbo unaofuata unaanza kinapoisha. <b>Edit…</b> inakata
+wimbo: kinaanza juu ya mwisho wa wimbo na wimbo unaofuata unaanza kinapoisha. <b>Listen</b> inapiga rekodi
+iliyochaguliwa kwenye headphones, uisikie kabla haijaenda hewani (bonyeza tena kusimamisha). <b>Edit…</b> inakata
 rekodi na kuweka sauti yake; hapo unaweza pia kuondoa kipande katikati (kosa la kutamka) na kuchora fade kwa
 mkono kwenye waveform. Ukiweka alama <i>Hear the songs on the headphones</i>, mwisho wa wimbo uliotangulia
 unapigwa kwenye headphones zako na kurekodi kunaanza wakati sahihi; <b>Song after ▶</b> inaanzisha wimbo
