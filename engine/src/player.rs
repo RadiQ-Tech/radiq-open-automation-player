@@ -2680,6 +2680,52 @@ impl Engine {
         Ok(json!({"path": path}))
     }
 
+    /// GET /api/backups: the settings, the folder's backups (newest first), the last restore's result.
+    pub fn backups_json(&self) -> Value {
+        let config = self.config.lock().unwrap().backup.clone();
+        let folder = crate::backup::folder(&config, &self.data_dir);
+        json!({
+            "folder": folder.to_string_lossy(), "custom_folder": config.folder, "daily": config.daily,
+            "include_media": config.include_media, "backups": crate::backup::list(&folder),
+            "last_restore": crate::backup::last_restore(&self.data_dir),
+        })
+    }
+
+    /// POST /api/backups: {folder (empty: the data folder's), daily, include_media}.
+    pub fn set_backup(&self, mut backup: crate::backup::BackupConfig) -> ApiResult {
+        backup.folder = backup.folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+        if let Some(f) = &backup.folder {
+            let path = std::path::Path::new(f);
+            if !path.is_absolute() {
+                return Err(bad("the backup folder is a full path (e.g. D:\\RadiQ backups)"));
+            }
+            std::fs::create_dir_all(path).map_err(|e| bad(format!("can't use {f}: {e}")))?;
+        }
+        {
+            let mut config = self.config.lock().unwrap();
+            config.backup = backup;
+            config.save(&self.data_dir);
+        }
+        Ok(self.backups_json())
+    }
+
+    /// POST /api/backups/make.
+    pub fn make_backup(&self) -> ApiResult {
+        let config = self.config.lock().unwrap().backup.clone();
+        let made = crate::backup::make(&self.data_dir, &config, "manual").map_err(|e| (500, e))?;
+        self.log(&format!("backup made: {}", made["name"].as_str().unwrap_or("")));
+        Ok(made)
+    }
+
+    /// POST /api/backups/restore {name}: staged for the next start (the window restarts the engine).
+    pub fn restore_backup(&self, body: &Value) -> ApiResult {
+        let name = body["name"].as_str().ok_or_else(|| bad("name: the backup to restore"))?;
+        let config = self.config.lock().unwrap().backup.clone();
+        let staged = crate::backup::stage_restore(&self.data_dir, &config, name).map_err(bad)?;
+        self.log(&format!("restore of {name} staged: it is put in place when the engine starts again"));
+        Ok(staged)
+    }
+
     /// GET /api/online: the settings (the key never given back: `has_key`) and the link's state.
     pub fn online_json(&self) -> Value {
         let config = self.config.lock().unwrap().online.clone();

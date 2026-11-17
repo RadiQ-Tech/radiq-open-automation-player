@@ -225,7 +225,13 @@ anaambiwa (kitufe kinabonyezeka akiwepo mtu); kinahifadhi na kuzijaribu zote.</p
 kuuliza kabla ya kufunga, <i>Ask first</i> (swali la Ndiyo/Hapana kabla ya Stop, kufuta foleni au kufuta tukio; imezimwa mwanzoni), na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
 <i>Help › Check for updates…</i>, na huwashwa au kuzimwa kwa <i>Help › Check for updates automatically</i>).</li>
 <li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
-<li><b>Events</b>: ukumbusho kabla ya tukio la muda.</li>
+<li><b>Events</b>: ukumbusho kabla ya tukio la muda, na maandishi yanayoonyeshwa kwenye skrini.</li>
+<li><b>Backup</b>: nakala ya kilichopo kwenye PC hii pekee (mipangilio, ratiba, play log, nakala ya RadiQ Online na
+uthibitisho wa kupigwa unaosubiri), inatengenezwa kila siku yenyewe na kwa <i>Back up now</i>. Chagua folda kwenye
+diski nyingine au USB. <i>Restore…</i> inarudisha nakala: engine inaanza upya kutoka kwake, na nakala ya hali ya sasa
+inatengenezwa kwanza, ili iweze kurudishwa.</li>
+<li><b>RadiQ Online</b>: uunganisho wa moja kwa moja (tazama <a href="page:online">RadiQ Online</a>), na kituo kama
+RadiQ Online inavyokijua (jina, kauli mbiu, mawasiliano, nembo).</li>
 <li><b>RadiQ connection</b>: cha kuweka kwenye mipangilio ya player ya RadiQ Desktop (chagua RadiQ Player; IP
 address, kwa <i>Copy</i>, port na password), kama RadiQ Desktop imeunganishwa na mara ya mwisho ilipowasiliana
 (au ilikataliwa: password si sahihi). Password si lazima kwenye kompyuta ya peke yake na inaanza kazi papo hapo;

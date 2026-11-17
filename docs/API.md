@@ -327,6 +327,20 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
 - A soft event due less than 1 s after the next item would start plays instead of it (RadiQ takes a
   play up to 120 s early), so a song doesn't start a moment before it and keep it waiting.
 
+## Backups
+
+- `GET /api/backups`: `{folder, custom_folder, daily, include_media, backups: [{name, made_at, reason (daily, manual,
+  before restore), version, files, size, include_media}] (newest first), last_restore: {ok, name, files | error, at}}`.
+- `POST /api/backups {folder (a full path; empty: the data folder's backups), daily, include_media}`.
+- `POST /api/backups/make`: a backup now (its listing entry).
+- `POST /api/backups/restore {name}`: checked (every file's CRC), a backup of the state now made, then staged: it is
+  put in place when the engine next starts, before anything is read (restart it: `/api/quit`, as the window does).
+
+A backup is a zip (`radiqplayer_backup_YYYY-MM-DD_HHMMSS.zip`) with `manifest.json`: the data folder's .json and
+.jsonl files and `online/*.json`; with `include_media` also `voicetracks/`, `online/ads/`, `online/recordings/`. Logs
+and locks are left out. Daily: 10 minutes after the start, then when the newest is a day old. Kept: the newest of each
+of the last 7 days, of each of the 4 weeks before, and 5 others. RadiQ Online's status report carries `last_backup`.
+
 ## Scripts (read on air)
 
 An event whose files aren't sound (a .pdf, .txt...) is a screen event: at its time the engine adds a script and
@@ -348,6 +362,8 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
 - `POST /api/online/test` (settings, or `{}` for the saved ones): `{connected, message}`
   (`GET desktop/connection/`).
 - `POST /api/online/sync`: sync now (409 when not linked).
+- `GET /api/online/profile`: the station as RadiQ Online has it (`radiostation/desktop_api`, each sync):
+  `{name, slogan, address, email, phone_number, logo, logo_file}` (the logo downloaded to `online/`), or null.
 - `GET /api/online/programs`: the programs timetable as synced (`GET program/desktop_api`):
   `{programs: [{id, name, code, days ["monday", ...], start, end, presenters [names]}], now: id}`. The one on air
   follows RadiQ Online's rule (an end not after the start runs overnight; when two overlap the shorter wins); each

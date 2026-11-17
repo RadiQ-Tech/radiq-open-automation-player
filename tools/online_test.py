@@ -95,6 +95,10 @@ class Fake(BaseHTTPRequestHandler):
             return self.phone(method, path, query, body)
         if path == "desktop/connection/":
             return self.reply(200, {"message": "Station successfully connected"})
+        if path == "radiostation/desktop_api":
+            return self.reply(200, {"radio_station": {"radio_station": "Radio Test FM", "slogan": "Sauti yako", "address": "Dar es Salaam",
+                                                      "email": "info@radiotest.example", "phone_number": "+255700111222",
+                                                      "logo": f"http://127.0.0.1:{FAKE}/files/logo.png"}})
         if path == "program/desktop_api":
             return self.reply(200, {"programs": Fake.programs})
         if path == "ads/desktop_api":
@@ -230,6 +234,11 @@ def window_checks(appdata, results):
                          (window.online_button.text(), window.online_button.toolTip())))
     dialog = w.options.OptionsDialog(window, "RadiQ Online")
     loaded = pump(lambda: dialog.online is not None and "Linked" in dialog.online_status.text())
+    station = pump(lambda: dialog.station_group.isVisibleTo(dialog) and "Radio Test FM" in dialog.station_text.text())
+    results.append(check("...the station shown on the page (name, slogan, contacts, logo); its name in the window's title",
+                         station and "Sauti yako" in dialog.station_text.text() and dialog.station_logo.pixmap() is not None
+                         and not dialog.station_logo.pixmap().isNull() and "Radio Test FM" in window.windowTitle(),
+                         (dialog.station_text.text(), window.windowTitle())))
     results.append(check("Options › RadiQ Online: the settings shown (the key hidden, never given back), the state",
                          loaded and dialog.page_title.text() == "RadiQ Online" and dialog.online_enabled.isChecked()
                          and dialog.online_station.text() == STATION and dialog.online_api.text() == ONLINE
@@ -348,6 +357,8 @@ def main():
         Fake.files[name] = (work / name).read_bytes()
     Fake.files["broken.mp3"] = b"this is not audio" * 100
     Fake.files["script.pdf"] = b"%PDF-1.4 a script"
+    import base64   # a 1x1 PNG: the station's logo
+    Fake.files["logo.png"] = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
     tone(work / "show.wav", 3.0, rate=48000, freq=300)      # a program's recording, already on this PC
     tone(work / "song.wav", 60.0, rate=48000, freq=200)
     files = f"http://127.0.0.1:{FAKE}/files"
@@ -453,6 +464,13 @@ def main():
                              and len(names["News"]["days"]) == 7 and state.get("program_now", {}).get("name") == "News"
                              and "asha@example.com" not in saved and "+255700000000" not in saved,
                              (programs, state.get("program_now"))))
+        profile = call("GET", "/online/profile")[1]
+        results.append(check("the station's profile synced (name, slogan, contacts) and its logo downloaded; the status report "
+                             "says when the last backup was (none yet)",
+                             profile.get("name") == "Radio Test FM" and profile.get("slogan") == "Sauti yako"
+                             and Path(profile.get("logo_file") or "-").read_bytes() == Fake.files["logo.png"]
+                             and state.get("station") == "Radio Test FM" and "last_backup" in (Fake.statuses[-1] if Fake.statuses else {"last_backup": 0}),
+                             profile))
         show = by_name.get("Show", {})
         results.append(check("a program plays from its recording on this PC at its own time",
                              show.get("files") == [str(work / "show.wav")] and show.get("time") == "23:59:30"
