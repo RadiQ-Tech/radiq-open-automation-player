@@ -159,6 +159,24 @@ def main():
                              stays == "stopped" and [p["title"] for p in new] == ["by_hand"] and status.get("state") == "stopped"
                              and "music stops on its own" in log and answer.get("clock_now") is None,
                              (stays, [p["title"] for p in new], status.get("state"), answer.get("clock_now"))))
+        # stopped by the clocks, nothing is on air: the dead-air alarm still goes off (told why); Stop ends it
+        call("POST", "/silence", {"enabled": True, "seconds": 2, "threshold_db": -50, "skip": True})
+        time.sleep(3.5)
+        alarm = call("GET", "/silence")[1].get("state", {}).get("alarm")
+        log = (data / "engine.log").read_text(encoding="utf-8")
+        call("POST", "/stop")
+        time.sleep(1.5)
+        after_stop = call("GET", "/silence")[1].get("state", {}).get("alarm")
+        # turned off (when_clocks_stop false): not watched
+        call("POST", "/queue", {"files": [str(work / "by_hand.wav")]})
+        call("POST", "/play")
+        call("POST", "/silence", {"enabled": True, "seconds": 2, "threshold_db": -50, "skip": True, "when_clocks_stop": False})
+        time.sleep(5.0)
+        unwatched = call("GET", "/silence")[1].get("state", {}).get("alarm")
+        results.append(check("...stopped by the clocks the dead-air alarm still goes off (\"the music stopped on its own\"); Stop "
+                             "ends it; not with that option off",
+                             alarm is True and "the music stopped on its own: no hour clock now" in log and after_stop is False
+                             and unwatched is False, (alarm, after_stop, unwatched)))
     finally:
         engine.terminate()
         engine.wait(5)

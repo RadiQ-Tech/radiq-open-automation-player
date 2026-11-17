@@ -206,6 +206,9 @@ several streams, set the <b>Stream ID</b>. Each reconnects by itself; the status
 <p><i>Tools › Silence alarm…</i> watches for dead air while playing (10 s under -50 dBFS by default). It can
 skip the silent song, play a fallback file, playlist or folder when nothing is left, and call a webhook
 (for example to send a Telegram message) when the silence starts and ends.</p>
+<p>With <i>Start and stop the music on its own</i> (Music scheduling), nothing is on air once the clocks stop the music, so
+the alarm goes off then too (only the alerts: nothing is skipped or played); untick <b>Also when the music clocks stop the
+music</b> if something else is on air in those hours.</p>
 <p><b>Listen to the stream</b>: put the station's public stream address there (<i>Use my stream</i> fills in the one
 this player sends) and the player listens to it like a listener does. If listeners hear silence, or the stream is down, while it plays, the window shows
 <b>STREAM SILENT</b> and the alerts are sent.</p>

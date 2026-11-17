@@ -193,6 +193,9 @@ pub struct SilenceAlert {
     /// Skip the song that is silent (stuck, or a long silence inside it).
     #[serde(default = "yes")]
     pub skip: bool,
+    /// Also watched once the music clocks stop the music (no hour clock now): nothing is on air then either.
+    #[serde(default = "yes")]
+    pub when_clocks_stop: bool,
     /// Played when there is nothing left to play: a file, a playlist or a folder (a song from it).
     #[serde(default)]
     pub fallback: Option<String>,

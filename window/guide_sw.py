@@ -202,6 +202,9 @@ mstari wa chini unaonyesha ● Streaming au ● Stream down.</p>"""),
 <p><i>Tools › Silence alarm…</i> inaangalia ukimya hewani wakati redio inapiga (sekunde 10 chini ya -50 dBFS
 kwa kawaida). Inaweza kuruka wimbo ulio kimya, kupiga faili, playlist au folda ya akiba kukiwa hakuna
 kingine, na kuita webhook (kwa mfano kutuma ujumbe wa Telegram) ukimya unapoanza na unapoisha.</p>
+<p>Ukiwa na <i>Start and stop the music on its own</i> (Music scheduling), hakuna kinachopigwa hewani saa za ratiba zikisimamisha
+muziki, kwa hiyo kengele inalia pia (taarifa tu: hakuna kinachorukwa wala kupigwa); ondoa tiki <b>Also when the music clocks
+stop the music</b> kama kuna kitu kingine hewani saa hizo.</p>
 <p><b>Listen to the stream</b>: weka anwani ya stream ya redio hapo (<i>Use my stream</i> inajaza ile ambayo player hii
 inaituma) na player itaisikiliza kama msikilizaji. Kama
 wasikilizaji wanasikia ukimya, au stream imezimika, wakati inapiga, dirisha linaonyesha <b>STREAM SILENT</b> na
