@@ -94,7 +94,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/voicetrack_test.py` - voice tracks (port 9386): recording from "test-tone", the WAV,
   put after the song on air, overlaps to the millisecond, trimmed and turned up, hearing the songs on
   the headphones ("null" preview output) with the talk point and the song after, deleting a recording (not
-  one queued, nor another file): 32 checks.
+  one queued, nor another file), hearing a recording in its place (song before, voice, song after, each where it
+  starts on air: `Engine::listen_voice`, `Rehearsal`, moved on by `watch_rehearsal` each tick): 34 checks.
 - `python tools/stream_test.py` - streaming (port 9383) to fake Icecast/Shoutcast servers on 9380-9382:
   login, MP3 bitrate and real time, level before the volume, titles, reconnect, wrong password, two
   servers at once (each at its bitrate, one lost and the other going on), Ogg Vorbis (titles in

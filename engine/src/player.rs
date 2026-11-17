@@ -216,6 +216,29 @@ struct PreviewSide {
     /// When the recording and the song after started.
     rec_started: Option<Instant>,
     next_started: Option<Instant>,
+    /// Hearing a voice track in its place (POST /api/voicetracks/listen).
+    rehearsal: Option<Rehearsal>,
+}
+
+/// A voice track heard between its songs on the headphones, as it will go on air: the song before's end
+/// (BEFORE), the voice track (AFTER) from `overlap_before` before that song ends, then the song after's start
+/// (BEFORE again) from `overlap_after` before the voice track ends.
+struct Rehearsal {
+    voice: String,
+    after: Option<String>,
+    overlap_after: f64,
+    /// How long the song after is heard.
+    after_seconds: f64,
+    stage: Stage,
+}
+
+enum Stage {
+    /// The song before plays; the voice track starts when it gets to `at` seconds (or by `deadline`).
+    Before { at: f64, deadline: Instant },
+    /// The voice track plays; `estimate` its length until its decoder knows it.
+    Voice { deck: Arc<DeckShared>, estimate: f64, rate: f64 },
+    /// The song after plays.
+    After,
 }
 
 struct Talk {
@@ -2805,7 +2828,7 @@ impl Engine {
     /// Plays `file` from `from` seconds in the file (at least its cue in) in a slot of the preview
     /// output, with its cue points and loudness as on air; `raw`: from `from` whatever the cue points
     /// and with nothing trimmed (to hear around them). `seconds`: only that long.
-    fn preview_file(&self, side: &mut PreviewSide, slot: usize, file: &str, from: f64, raw: bool, seconds: Option<f64>) -> Result<(), (u16, String)> {
+    fn preview_file(&self, side: &mut PreviewSide, slot: usize, file: &str, from: f64, raw: bool, seconds: Option<f64>) -> Result<Arc<DeckShared>, (u16, String)> {
         let (mut how, _) = self.how_to_open(file);
         if raw {
             how.cue_in = from.max(0.0);
@@ -2823,7 +2846,8 @@ impl Engine {
         how.seek = true;
         let preview = self.preview_out(side)?;
         let (deck, ring) = deck::open(0, file, preview.rate, how).map_err(|e| (404, e))?;
-        preview.play(slot, deck, ring).map_err(|e| (500, e))
+        preview.play(slot, deck.clone(), ring).map_err(|e| (500, e))?;
+        Ok(deck)
     }
 
     /// Where a file's sound ends (its cue out, else its length), in seconds in the file.
@@ -2848,8 +2872,112 @@ impl Engine {
             start = start.max(self.cues.get(&file).cue_in.unwrap_or(0.0));
         }
         let mut side = self.preview.lock().unwrap();
+        side.rehearsal = None;
+        if let Some(out) = side.out.as_mut() {
+            out.stop(crate::preview::AFTER);
+        }
         self.preview_file(&mut side, crate::preview::BEFORE, &file, start, raw, seconds)?;
         Ok(json!({"file": file, "from": (start * 1000.0).round() / 1000.0}))
+    }
+
+    /// POST /api/voicetracks/listen: hears a voice track (`file`) on the headphones as it will go on air:
+    /// the last `lead` seconds of `before`, the voice track from `overlap_before` before that ends, then
+    /// `after` from `overlap_after` before the voice track ends (heard for `lead` seconds). Without
+    /// `before` the voice track starts at once.
+    pub fn listen_voice(&self, body: &Value) -> ApiResult {
+        let file = body["file"].as_str().filter(|f| !f.is_empty()).ok_or_else(|| bad("file is missing"))?.to_string();
+        let before = body["before"].as_str().filter(|f| !f.is_empty()).map(String::from);
+        let after = body["after"].as_str().filter(|f| !f.is_empty()).map(String::from);
+        let lead = body["lead"].as_f64().unwrap_or(10.0);
+        let overlap_before = body["overlap_before"].as_f64().unwrap_or(2.0);
+        let overlap_after = body["overlap_after"].as_f64().unwrap_or(0.0);
+        if !(1.0..=30.0).contains(&lead) || !(0.0..=30.0).contains(&overlap_before) || !(0.0..=30.0).contains(&overlap_after) {
+            return Err(bad("lead is 1 to 30 s, overlap_before and overlap_after 0 to 30 s"));
+        }
+        if !std::path::Path::new(&file).is_file() {
+            return Err((404, format!("{file} isn't there")));
+        }
+        let mut side = self.preview.lock().unwrap();
+        side.talk = None;
+        if let Some(out) = side.out.as_mut() {
+            out.stop(crate::preview::BEFORE);
+            out.stop(crate::preview::AFTER);
+        }
+        let mut rehearsal = Rehearsal { voice: file.clone(), after, overlap_after, after_seconds: lead.max(5.0),
+                                        stage: Stage::Before { at: 0.0, deadline: Instant::now() } };
+        let voice_in = match &before {
+            Some(before) => {
+                let end = self.end_of(before);
+                let from = (end - lead).max(self.cues.get(before).cue_in.unwrap_or(0.0));
+                self.preview_file(&mut side, crate::preview::BEFORE, before, from, false, None)?;
+                let at = (end - overlap_before - from).max(0.0);
+                rehearsal.stage = Stage::Before { at, deadline: Instant::now() + StdDuration::from_secs_f64(at + 3.0) };
+                at
+            }
+            None => {
+                rehearsal.stage = self.start_rehearsed_voice(&mut side, &file)?;
+                0.0
+            }
+        };
+        side.rehearsal = Some(rehearsal);
+        Ok(json!({"listening": file, "voice_in": (voice_in * 10.0).round() / 10.0}))
+    }
+
+    fn start_rehearsed_voice(&self, side: &mut PreviewSide, file: &str) -> Result<Stage, (u16, String)> {
+        let cue_in = self.cues.get(file).cue_in.unwrap_or(0.0);
+        let deck = self.preview_file(side, crate::preview::AFTER, file, 0.0, false, None)?;
+        let rate = side.out.as_ref().map(|p| p.rate as f64).unwrap_or(48000.0);
+        Ok(Stage::Voice { deck, estimate: (self.end_of(file) - cue_in).max(0.0), rate })
+    }
+
+    /// Each tick: moves a voice track heard in its place on (see `Rehearsal`).
+    fn watch_rehearsal(&self) {
+        let mut side = self.preview.lock().unwrap();
+        let Some(mut rehearsal) = side.rehearsal.take() else { return };
+        let played = |side: &PreviewSide, slot| side.out.as_ref().and_then(|p| p.seconds(slot));
+        let next = match &rehearsal.stage {
+            Stage::Before { at, deadline } => {
+                let heard = played(&side, crate::preview::BEFORE);
+                if heard.is_some_and(|s| s >= *at) || (heard.is_none() && Instant::now() >= *deadline) {
+                    match self.start_rehearsed_voice(&mut side, &rehearsal.voice.clone()) {
+                        Ok(stage) => Some(stage),
+                        Err((_, e)) => {
+                            side.error = Some(format!("listening: {e}"));
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
+            Stage::Voice { deck, estimate, rate } => {
+                let length = deck.final_length().map(|f| f as f64 / rate).unwrap_or(*estimate);
+                let heard = played(&side, crate::preview::AFTER);
+                let due = heard.map_or(deck.finished.load(Ordering::Acquire), |s| s >= length - rehearsal.overlap_after);
+                match (&rehearsal.after, due) {
+                    (_, false) => None,
+                    // nothing after: it ends with the voice track
+                    (None, true) if heard.is_none() => return,
+                    (None, true) => None,
+                    (Some(after), true) => {
+                        let (how, _) = self.how_to_open(after);
+                        let seconds = rehearsal.after_seconds;
+                        if let Err((_, e)) = self.preview_file(&mut side, crate::preview::BEFORE, &after.clone(), how.cue_in, false, Some(seconds)) {
+                            side.error = Some(format!("listening: {e}"));
+                            return;
+                        }
+                        Some(Stage::After)
+                    }
+                }
+            }
+            // the song after plays out by itself: heard until then
+            Stage::After if played(&side, crate::preview::BEFORE).is_none() => return,
+            Stage::After => None,
+        };
+        if let Some(stage) = next {
+            rehearsal.stage = stage;
+        }
+        side.rehearsal = Some(rehearsal);
     }
 
     pub fn preview_stop(&self) -> ApiResult {
@@ -2859,6 +2987,7 @@ impl Engine {
             out.stop(crate::preview::AFTER);
         }
         side.talk = None;
+        side.rehearsal = None;
         Ok(json!({"stopped": true}))
     }
 
@@ -2875,11 +3004,14 @@ impl Engine {
             "before": seconds(crate::preview::BEFORE),
             "after": seconds(crate::preview::AFTER),
             "talk_in": talk_in,
+            // hearing a voice track in its place: "before" (the song before), "voice", "after" (the song after)
+            "listening": side.rehearsal.as_ref().map(|r| match r.stage { Stage::Before { .. } => "before", Stage::Voice { .. } => "voice", Stage::After => "after" }),
         })
     }
 
     /// Each tick: starts the recording waiting for the song before to reach its talk point.
     fn watch_preview(&self) {
+        self.watch_rehearsal();
         let name = {
             let mut side = self.preview.lock().unwrap();
             let Some(talk) = side.talk.as_ref() else { return };
@@ -2955,6 +3087,7 @@ impl Engine {
         if side.talk.is_some() {
             return Err((409, "already waiting to record".into()));
         }
+        side.rehearsal = None;
         self.preview_file(&mut side, crate::preview::BEFORE, &before, from, false, None)?;
         side.talk = Some(Talk { at, name, deadline: Instant::now() + StdDuration::from_secs_f64(at + 3.0) });
         side.after = after;

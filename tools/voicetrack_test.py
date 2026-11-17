@@ -187,6 +187,41 @@ def main():
                              f"{overlap} s of {done.get('seconds')} s"))
         status = call("GET", "/status")[1].get("preview") or {}
         results.append(check("...and the headphones stop", status.get("before") is None and status.get("after") is None, status))
+        # hearing a voice track in its place: the song before's last 3 s, the voice 1 s before it ends, the song after
+        # 0.5 s before the voice ends (where each will start on air); the stages and where the other one was then
+        tone(work / "v.wav", 3.0, rate=48000, freq=660)
+        code, answer = call("POST", "/voicetracks/listen", {"file": str(work / "v.wav"), "before": a, "after": b, "lead": 3,
+                                                           "overlap_before": 1, "overlap_after": 0.5})
+        seen, at_voice, at_after = [], None, None
+        asked = time.time()
+        while time.time() - asked < 9:
+            preview = call("GET", "/status")[1].get("preview") or {}
+            stage = preview.get("listening")
+            if stage and (not seen or seen[-1] != stage):
+                seen.append(stage)
+                if stage == "voice":
+                    at_voice = preview.get("before")   # the song before, as the voice started
+                if stage == "after":
+                    at_after = preview.get("after")    # the voice, as the song after started
+            if stage == "after" or (seen and stage is None):
+                break
+            time.sleep(0.02)
+        results.append(check("hearing a voice track in its place: the song before, the voice 1 s before it ends (2 s into "
+                             "the 3 s), the song after 0.5 s before the voice ends (2.5 s into it)",
+                             code == 200 and answer.get("voice_in") == 2.0 and seen == ["before", "voice", "after"]
+                             and at_voice is not None and 1.9 <= at_voice <= 2.35 and at_after is not None and 2.4 <= at_after <= 2.85,
+                             (answer, seen, at_voice, at_after)))
+        call("POST", "/voicetracks/listen", {"file": str(work / "v.wav")})
+        time.sleep(0.4)
+        alone = (call("GET", "/status")[1].get("preview") or {})
+        call("POST", "/preview/stop")
+        time.sleep(0.2)
+        stopped = (call("GET", "/status")[1].get("preview") or {})
+        bad = [call("POST", "/voicetracks/listen", {})[0], call("POST", "/voicetracks/listen", {"file": str(work / "none.wav")})[0],
+               call("POST", "/voicetracks/listen", {"file": str(work / "v.wav"), "lead": 99})[0]]
+        results.append(check("...without songs the voice at once; Stop ends it; refused: no file, a missing one, a lead of 99 s",
+                             alone.get("listening") == "voice" and alone.get("after", 0) > 0.2 and stopped.get("listening") is None
+                             and stopped.get("after") is None and bad == [400, 404, 400], (alone, stopped, bad)))
         call("POST", "/voicetracks/record", {"name": "Called off", "before": a, "lead": 5})
         time.sleep(0.3)
         code, answer = call("POST", "/voicetracks/stop")
