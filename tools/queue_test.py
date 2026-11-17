@@ -379,18 +379,21 @@ def window_checks(media, appdata, engine, results):
         time.sleep(0.02)
     no_phones = "No headphones output" in voice.listen_note.text() and "Choose headphones" in voice.listen_note.text()
     voice.listening = (str(media / "x.wav"), time.monotonic())
-    window.status = {**(real_status or {}), "preview": {"before": 12.4}}
+    window.status = {**(real_status or {}), "preview": {"listening": "voice", "after": 12.4}}
     voice.refresh()
     playing = voice.listen_button.text().strip()
+    window.status = {**(real_status or {}), "preview": {"listening": "before", "before": 3.0}}
+    voice.refresh()
+    playing = (playing, voice.listen_button.text().strip())
     voice.listening = (str(media / "x.wav"), time.monotonic() - 3)
-    window.status = {**(real_status or {}), "preview": {"before": None}}
+    window.status = {**(real_status or {}), "preview": {"listening": None}}
     voice.refresh()
     ended = voice.listen_button.text().strip()
     window.status = real_status
     voice.close()
     results.append(check("Voice tracks › Listen: off with none; without headphones said (Choose headphones…); \"■  Stop  0:12\" "
-                         "while it plays, Listen again at its end",
-                         not listen_off and listen_on and no_phones and playing == "■  Stop  0:12" and ended == "▶  Listen",
+                         "while it plays (\"· song before\" with the songs), Listen again at its end",
+                         not listen_off and listen_on and no_phones and playing == ("■  Stop  0:12", "■  Stop · song before") and ended == "▶  Listen",
                          (listen_off, listen_on, voice.listen_note.text()[:60], playing, ended)))
     results.append(check("...recording and no sound from the mic (muted in Windows): a warning after 2 s, gone when sound comes",
                          not early and warned and cleared, (early, warned, cleared)))

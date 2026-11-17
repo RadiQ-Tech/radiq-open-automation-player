@@ -1288,8 +1288,9 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         row.addWidget(self.place, 1)
         self.listen_button = make_button("▶  Listen", self.toggle_listen)
         self.listen_button.setToolTip("Plays the selected recording on the headphones (Options › Sound › Output › Headphones): "
-                                      "hear it before it goes on air. Nothing of it goes on air.")
-        self.listen_button.setMinimumWidth(self.listen_button.fontMetrics().horizontalAdvance(" ■  Stop  00:00 ") + 24)
+                                      "hear it before it goes on air. With Hear the songs ticked, between the song it goes after "
+                                      "(selected in the queue) and the next one, as it will go on air. Nothing of it goes on air.")
+        self.listen_button.setMinimumWidth(self.listen_button.fontMetrics().horizontalAdvance(" ■  Stop · song before ") + 24)
         row.addWidget(self.listen_button)
         self.listening = None   # (the file heard, when it started)
         self.delete_button = make_button("Delete…", self.delete)
@@ -1344,6 +1345,9 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
         if not file:
             return
 
+        before, after = self.songs_around()
+        in_place = self.hear.isChecked() and before is not None
+
         def started(_answer, error):
             if error:
                 if "headphones" in str(error):
@@ -1354,23 +1358,39 @@ class VoiceTrackDialog(RecordsLinks, QDialog):
                     self.listen_note.setText(f"<span style='color:{theme.AMBER}'>⚠ {html.escape(str(error))}</span>")
                 self.listen_note.show()
                 return
-            self.listen_note.hide()
+            if self.hear.isChecked() and not in_place:
+                self.listen_note.setText("<span style='color:%s'>Heard on its own: select the song it goes after in the queue "
+                                         "(or play one) to hear it between its songs.</span>" % theme.TEXT_DIM)
+                self.listen_note.show()
+            else:
+                self.listen_note.hide()
             self.listening = (file, time.monotonic())
             self.follow_listening()
-        self.api.call("POST", "/preview", {"file": file, "from": 0, "raw": True}, started)
+        if in_place:
+            body = {"file": file, "before": before, "after": after, "lead": self.lead.value(),
+                    "overlap_before": self.before.value(), "overlap_after": self.after.value()}
+            self.api.call("POST", "/voicetracks/listen", body, started)
+        else:
+            self.api.call("POST", "/voicetracks/listen", {"file": file}, started)
 
     def follow_listening(self):
         """The Listen button while it plays: "■  Stop  0:12"; back to Listen at the end."""
         if not self.listening:
             self.listen_button.setText(" ▶  Listen")
             return
-        heard = (self.window.status.get("preview") or {}).get("before")
-        if heard is None and time.monotonic() - self.listening[1] > 1.5:   # it has ended
+        preview = self.window.status.get("preview") or {}
+        stage = preview.get("listening")
+        if stage is None and time.monotonic() - self.listening[1] > 1.5:   # it has ended
             self.listening = None
             self.listen_button.setText(" ▶  Listen")
             return
-        seconds = int(heard or 0)
-        self.listen_button.setText(f" ■  Stop  {seconds // 60}:{seconds % 60:02d}")
+        if stage == "before":
+            self.listen_button.setText(" ■  Stop · song before")
+        elif stage == "after":
+            self.listen_button.setText(" ■  Stop · song after")
+        else:   # the voice track (on the second deck): how far in
+            seconds = int(preview.get("after") or 0)
+            self.listen_button.setText(f" ■  Stop  {seconds // 60}:{seconds % 60:02d}")
 
     def stop_listening(self):
         if self.listening:

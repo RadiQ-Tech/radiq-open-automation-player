@@ -184,7 +184,9 @@ Voice tracks are recorded from the first.</p>
 error; the Voice tracks window says so when it records nothing.</p>
 <p><i>Tools › Voice tracks…</i> (Ctrl+R) records a link from the input and puts it after a song: it starts
 over the song's end and the next song starts as it finishes. <b>Listen</b> plays the selected recording on the
-headphones, to hear it before it goes on air (press it again to stop). <b>Edit…</b> trims a recording and sets its
+headphones, to hear it before it goes on air (press it again to stop). With <i>Hear the songs on the headphones</i> ticked
+and the song it goes after selected in the queue, it plays between its songs as it will on air: the end of the song
+before, your voice where it starts, then the song after where it starts. <b>Edit…</b> trims a recording and sets its
 level; there you can also cut out a part in the middle (a stumble) and draw fades by hand on the waveform. With <i>Hear the songs on the headphones</i>, the end of the song before plays in your headphones
 and recording starts at the right moment; <b>Song after ▶</b> starts the next song under your voice.
 <b>Delete…</b> (or the Delete key) deletes a recording you don't need, with its file; not one that is in the
