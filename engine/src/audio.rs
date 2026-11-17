@@ -18,6 +18,10 @@ pub const CHANNELS: usize = 2;
 const RESYNC_CHECKS: u32 = 50;
 /// The most decks that can play or wait at once (a crossfade needs two, a hard event a third).
 pub const MAX_VOICES: usize = 16;
+/// A deck starts once this much is decoded (or its whole file is): started any sooner, a decoder still opening
+/// (the engine starting, the library being measured) left a gap at the song's start. It may start a little
+/// later than asked; its start frame (and the play log) says when it really did.
+const START_READY_FRAMES: usize = 12_000;
 
 /// What the control thread and a deck's decoder know about one playing file.
 #[allow(dead_code)]
@@ -564,6 +568,11 @@ impl Mixer {
                         continue;
                     }
                     if !voice.started {
+                        let ready = voice.ring.slots() >= START_READY_FRAMES * CHANNELS || voice.shared.done.load(Ordering::Acquire);
+                        if !ready && voice.skip == 0 {
+                            voice.at = now + 1; // not ready: waits (nothing heard of it yet, so nothing lost)
+                            continue;
+                        }
                         voice.started = true;
                         voice.shared.start_frame.store(now, Ordering::Release);
                         let _ = self.notes.push(Note::Started { id: voice.shared.id, frame: now });

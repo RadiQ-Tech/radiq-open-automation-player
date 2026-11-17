@@ -251,6 +251,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   (`count_listeners`, ended by `stop` or a newer `StreamShared::run`) reads them while connected, 2 s after
   connecting then every 30 s (`stream::listeners`: Icecast status-json.xsl, else status.xsl's HTML for the
   mount; Shoutcast /stats?json=1, else /7.html) into `StreamShared::listeners`; shown in the status' streams.
+- A deck starts once `START_READY_FRAMES` are decoded (or its file is all decoded): the mixer moves its `at` on
+  until then (a song started as the engine starts used to lose its first ~0.2 s); `start_frame` is the real start.
 - Each file has a decoder thread (`deck.rs`) filling an 8 s ring; the next song is scheduled when the
   current one's decoder reaches the end (its exact length is then known), so crossfades are exact and
   can be up to 6 s.

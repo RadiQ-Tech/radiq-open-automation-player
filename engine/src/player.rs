@@ -237,8 +237,8 @@ enum Stage {
     Before { at: f64, deadline: Instant },
     /// The voice track plays; `estimate` its length until its decoder knows it.
     Voice { deck: Arc<DeckShared>, estimate: f64, rate: f64 },
-    /// The song after plays.
-    After,
+    /// The song after plays (since then: the headphones take a moment to start it).
+    After(Instant),
 }
 
 struct Talk {
@@ -2966,13 +2966,13 @@ impl Engine {
                             side.error = Some(format!("listening: {e}"));
                             return;
                         }
-                        Some(Stage::After)
+                        Some(Stage::After(Instant::now()))
                     }
                 }
             }
             // the song after plays out by itself: heard until then
-            Stage::After if played(&side, crate::preview::BEFORE).is_none() => return,
-            Stage::After => None,
+            Stage::After(since) if played(&side, crate::preview::BEFORE).is_none() && since.elapsed() > StdDuration::from_millis(500) => return,
+            Stage::After(_) => None,
         };
         if let Some(stage) = next {
             rehearsal.stage = stage;
@@ -3005,7 +3005,7 @@ impl Engine {
             "after": seconds(crate::preview::AFTER),
             "talk_in": talk_in,
             // hearing a voice track in its place: "before" (the song before), "voice", "after" (the song after)
-            "listening": side.rehearsal.as_ref().map(|r| match r.stage { Stage::Before { .. } => "before", Stage::Voice { .. } => "voice", Stage::After => "after" }),
+            "listening": side.rehearsal.as_ref().map(|r| match r.stage { Stage::Before { .. } => "before", Stage::Voice { .. } => "voice", Stage::After(_) => "after" }),
         })
     }
 
