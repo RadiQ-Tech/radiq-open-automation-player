@@ -305,6 +305,15 @@ def window_checks(appdata, results):
     gone = pump(lambda: not window.call_bar.isVisibleTo(window), 25.0)
     results.append(check("...the bar goes when the call ends", gone, window.call_bar.text()))
 
+    window.side_tabs.setCurrentWidget(window.ads_page)
+    shown = pump(lambda: window.ads_table.rowCount() >= 5 and window.ads_table.isVisibleTo(window))
+    cells = [[window.ads_table.item(r, c).text() for c in range(5)] for r in range(window.ads_table.rowCount())]
+    results.append(check("the Ads today tab (right column): each ad, its break, Played / Read / Missed, sent; the day's counts",
+                         shown and window.side_tabs.tabText(window.side_tabs.currentIndex()) == "Ads today"
+                         and any(c[3] == "Played" and c[4] == "✓ Sent" and c[1].startswith("Bank") for c in cells)
+                         and any(c[3] == "Read" for c in cells) and any(c[3] == "Missed" for c in cells)
+                         and "4</b> played" in window.ads_summary.text() and "missed" in window.ads_summary.text(),
+                         (cells, window.ads_summary.text())))
     table = w.ProgramsDialog(window)
     listed = pump(lambda: table.table.rowCount() == 2)
     rows = {table.table.item(r, 0).text(): [table.table.item(r, c).text() for c in range(4)] for r in range(table.table.rowCount())}
@@ -563,6 +572,24 @@ def main():
         results.append(check("RadiQ Online down: the proof of play kept on this PC, sent once it's back",
                              bool(held) and len(on_disk) >= 2 and bool(gone) and [p["ad_id"] for p in Fake.plays[before:before + 2]] == [2, 1],
                              (held, len(on_disk), gone)))
+
+        # today's ads: what aired (sent), and a break gone by without its ad (missed)
+        past = datetime.now() - timedelta(minutes=10)
+        if past.date() == today:
+            Fake.version = "v3"
+            Fake.blocks.append({"id": 14, "day": day(today), "date": str(today), "time": past.strftime("%H:%M:%S"),
+                                "events": [{"ad_id": 1, "transaction_detail_id": 15}]})
+            call("POST", "/online/sync")
+        ads = wait(lambda: (t := call("GET", "/online/today")[1]) and t["counts"]["missed"] >= 1 and t, 20) or {}
+        aired = [p for p in ads.get("plays", []) if p["status"] in ("played", "aired")]
+        missed = [p for p in ads.get("plays", []) if p["status"] == "missed"]
+        results.append(check("today's ads (GET /api/online/today): each one aired, sent to RadiQ Online, the mention read; a "
+                             "break gone by without its ad missed; newest first",
+                             past.date() != today or (ads["counts"]["played"] == 4 and ads["counts"]["aired"] == 1
+                             and ads["counts"]["waiting"] == 0 and all(p["sent"] is True for p in aired)
+                             and any(p["title"] == "Soda" and p["break_time"] == past.strftime("%H:%M") for p in missed)
+                             and [p["at"][:19] for p in ads["plays"]] == sorted((p["at"][:19] for p in ads["plays"]), reverse=True)),
+                             ads))
 
         # RadiQ OnAir through the engine (the key stays in it)
         status_code, status = call("GET", "/online/phone/status")

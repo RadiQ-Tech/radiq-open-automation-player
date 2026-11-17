@@ -4164,7 +4164,8 @@ class StudioWindow(QMainWindow):
         self.side_tabs.tabBar().setExpanding(False)
         right.setMinimumWidth(420)
         for build, name, icon_name in ((self.build_files, "Files", "folder"), (self.build_library, "Library", "library"),
-                                       (self.build_carts, "Jingles", "grid"), (self.build_events, "Events", "calendar")):
+                                       (self.build_carts, "Jingles", "grid"), (self.build_events, "Events", "calendar"),
+                                       (self.build_ads_today, "Ads today", "check")):
             self.side_tabs.addTab(build(), theme.icon(icon_name, theme.TEXT_DIM), name)
         self.side_tabs.setCurrentIndex(0)
         side.addWidget(self.side_tabs)
@@ -4867,6 +4868,8 @@ class StudioWindow(QMainWindow):
         state = (answer or {}).get("state") if isinstance(answer, dict) else None
         linked = bool(not error and state and state.get("enabled"))
         self.online_button.setVisible(linked)
+        if not error:
+            self.online_linked = linked
         self.online_divider.setVisible(linked)
         if not linked:
             if not error:   # unlinked: no phone either (an engine slow to answer changes nothing)
@@ -6953,6 +6956,10 @@ class StudioWindow(QMainWindow):
         self.api.call("GET", "/events", done=self.show_events)
         self.api.call("GET", "/played?limit=200", done=self.show_played)
         self.read_log()
+        self.ads_tick = getattr(self, "ads_tick", 0) + 1
+        # every 10 s, every 2 s while the tab is shown
+        if self.side_tabs.currentWidget() is self.ads_page or self.ads_tick % 5 == 1:
+            self.api.call("GET", "/online/today", done=self.show_ads_today)
 
     def selected_queue(self):
         """The selected queue items: [(id, title)], top first."""
@@ -7201,6 +7208,92 @@ class StudioWindow(QMainWindow):
     def add_paths(self, paths, next_up):
         self.api.call("POST", "/queue", {"files": paths, "next": next_up}, self.after)
         self.footer.setText(f"{len(paths)} added {'to play next' if next_up else 'to the queue'}")
+
+    def build_ads_today(self):
+        """Today's ads from RadiQ Online: each one that aired (played, or a mention read), the ones a break went by
+        without, and whether RadiQ Online has the proof of play yet (GET /api/online/today)."""
+        page = QWidget()
+        self.ads_page = page
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(6, 6, 6, 8)
+        self.ads_summary = QLabel("")
+        self.ads_summary.setWordWrap(True)
+        self.ads_summary.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(self.ads_summary)
+        self.ads_table = QTableWidget(0, 5)
+        self.ads_table.setHorizontalHeaderLabels(["Time", "Ad", "Break", "Status", "RadiQ Online"])
+        header = self.ads_table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        for column, width in ((0, 70), (2, 60), (3, 80), (4, 110)):
+            self.ads_table.setColumnWidth(column, width)
+        self.ads_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.ads_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.ads_table.setShowGrid(False)
+        self.ads_table.setWordWrap(False)
+        self.ads_table.verticalHeader().hide()
+        self.ads_table.verticalHeader().setDefaultSectionSize(26)
+        self.ads_table.setAlternatingRowColors(True)
+        layout.addWidget(self.ads_table, 1)
+        self.ads_empty = QLabel("")
+        self.ads_empty.setWordWrap(True)
+        self.ads_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ads_empty.setStyleSheet(f"color: {theme.TEXT_DIM}; padding: 20px;")
+        layout.addWidget(self.ads_empty)
+        self.ads_shown = None
+        return page
+
+    def show_ads_today(self, answer, error):
+        if error or not isinstance(answer, dict):
+            return
+        linked = getattr(self, "online_linked", False)
+        plays = answer.get("plays") or []
+        key = json.dumps([plays, answer.get("counts"), linked], sort_keys=True)
+        if key == self.ads_shown:
+            return
+        self.ads_shown = key
+        c = answer.get("counts") or {}
+        parts = [f"<b>{c.get('played', 0)}</b> played"]
+        if c.get("aired"):
+            parts.append(f"<b>{c['aired']}</b> mentions read")
+        if c.get("missed"):
+            parts.append(f"<b style='color:{theme.RED}'>{c['missed']}</b> missed")
+        if c.get("waiting"):
+            parts.append(f"<b style='color:{theme.AMBER}'>{c['waiting']}</b> waiting to be sent")
+        if c.get("refused"):
+            parts.append(f"<b style='color:{theme.RED}'>{c['refused']}</b> refused by RadiQ Online")
+        self.ads_summary.setText("Today: " + " · ".join(parts))
+        self.ads_summary.setVisible(bool(plays))
+        self.ads_table.setVisible(bool(plays))
+        self.ads_empty.setVisible(not plays)
+        self.ads_empty.setText("No ads have aired today yet." if linked else
+                               "Today's ads show here once RadiQ Online is linked (Settings › Options › RadiQ Online).")
+        status_text = {"played": ("Played", theme.GREEN), "aired": ("Read", theme.GREEN), "missed": ("Missed", theme.RED)}
+        self.ads_table.setRowCount(len(plays))
+        for row, play in enumerate(plays):
+            at = (play.get("at") or "")[11:19]
+            title = play.get("title") or ""
+            if play.get("category"):
+                title += f"  ({play['category']})"
+            status, colour = status_text.get(play.get("status"), (play.get("status") or "", None))
+            if play.get("status") == "missed":
+                online, online_colour = "", None
+            elif play.get("error"):
+                online, online_colour = "Refused", theme.RED
+            elif play.get("sent"):
+                online, online_colour = "✓ Sent", theme.GREEN
+            else:
+                online, online_colour = "Waiting", theme.AMBER
+            cells = [(at, None), (title, None), ((play.get("break_time") or "")[:5], None), (status, colour), (online, online_colour)]
+            for column, (text, cell_colour) in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if cell_colour:
+                    item.setForeground(QColor(cell_colour))
+                if column == 1 and play.get("program"):
+                    item.setToolTip(f"In {play['program']}")
+                if column == 4 and play.get("error"):
+                    item.setToolTip(play["error"])
+                self.ads_table.setItem(row, column, item)
 
     def build_log(self):
         """What happened, as it happens: the engine (and window) starting, each song on air, the mic, events,

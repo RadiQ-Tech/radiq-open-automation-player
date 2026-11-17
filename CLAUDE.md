@@ -155,7 +155,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Tools › Programs timetable and the script window (a .txt and a real PDF; offscreen); RadiQ OnAir: calls through
   the engine (the phone's own refused), a recording, the client SMS correction, Tools › OnAir Phone (feed, terms then
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
-  profile and logo (Options, the window's title): 36 checks.
+  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab: 38 checks.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
   (offscreen): the list, Back up now, Restore… restarting the engine and the window told: 8 checks.
