@@ -1,7 +1,8 @@
 """RadiQ Online linked directly (--device null, port 9345, a temp data folder) against a fake RadiQ Online on
 this PC (9344, the endpoints RadiQ Desktop uses): the link test, the key kept, ads downloaded and checked, the week
 of breaks made the player's events (today's and tomorrow's), a program from its recording on this PC, a mention's script shown at its time
-(reported aired), the programs timetable (the program on air named in each play), a break on air and its proof of
+(reported aired), the programs timetable (the program on air named in each play), RadiQ OnAir (the studio phone: its calls
+through the engine, a recording, the client SMS told each break's expected time), a break on air and its proof of
 play (ad, booking line, break time, the real start), the status report, "unchanged", a
 changed schedule, RadiQ Desktop's events turned off, the proof of play kept while RadiQ Online is down, unlinking;
 the window's Options › RadiQ Online page and the bottom bar's light (hidden, offscreen). Nothing goes to the real
@@ -56,6 +57,17 @@ class Fake(BaseHTTPRequestHandler):
     asked_versions = []
     plays, statuses, downloads = [], [], []
     down = False          # played/ads answers 503
+    # RadiQ OnAir
+    terms_accepted = []
+    devices = []
+    feed = []             # events with received_at
+    corrections = []
+    sms_settings = {"enabled": False, "notice_minutes": 2, "language": "sw", "template": "Tangazo lako {ad} litarushwa baada ya dakika {minutes}.",
+                    "custom": False, "templates": {"sw": "Tangazo lako {ad} litarushwa baada ya dakika {minutes}.", "en": "Your ad {ad} airs in {minutes} minutes."},
+                    "defaults": {"sw": "Tangazo lako {ad} litarushwa baada ya dakika {minutes}.", "en": "Your ad {ad} airs in {minutes} minutes."},
+                    "languages": {"sw": "Kiswahili", "en": "English"}, "station": "Radio Test"}
+    saved_sms = []
+    phone_paths = []
 
     def reply(self, code, body):
         data = json.dumps(body).encode() if not isinstance(body, bytes) else body
@@ -77,7 +89,10 @@ class Fake(BaseHTTPRequestHandler):
         if self.headers.get("x-api-key") != KEY:
             return self.reply(401, {"message": "Unauthorized"})
         path, query = url.path[len(prefix):], urllib.parse.parse_qs(url.query)
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}") if method == "POST" else None
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}") if method in ("POST", "PUT") else None
+        if path.startswith("phone/"):
+            Fake.phone_paths.append((method, path))
+            return self.phone(method, path, query, body)
         if path == "desktop/connection/":
             return self.reply(200, {"message": "Station successfully connected"})
         if path == "program/desktop_api":
@@ -99,6 +114,60 @@ class Fake(BaseHTTPRequestHandler):
             Fake.statuses.append(body)
             return self.reply(200, {"status": "ok"})
         return self.reply(404, {"message": "Not found"})
+
+    def phone(self, method, path, query, body):
+        if (method, path) == ("GET", "phone/station-terms"):
+            return self.reply(200, {"version": "1.2", "title": "OnAir Phone terms", "sections": [{"heading": "Recordings",
+                                    "body": ["Calls may be recorded."]}], "accepted": None, "current": bool(Fake.terms_accepted)})
+        if (method, path) == ("POST", "phone/station-terms"):
+            if body.get("version") != "1.2":
+                return self.reply(409, {"message": "These terms have changed - read the current version"})
+            Fake.terms_accepted.append(body)
+            return self.reply(200, {"status": "ok", "version": "1.2"})
+        if (method, path) == ("POST", "phone/pairing"):
+            if not Fake.terms_accepted:
+                return self.reply(409, {"message": "Accept the OnAir Phone terms first", "terms_required": True})
+            return self.reply(200, {"code": "ABCD-EFGH", "expires_in": 600})
+        if (method, path) == ("GET", "phone/status"):
+            return self.reply(200, {"devices": Fake.devices})
+        if method == "DELETE" and path.startswith("phone/devices/"):
+            Fake.devices = [d for d in Fake.devices if d["device_id"] != path.rsplit("/", 1)[1]]
+            return self.reply(200, {"status": "ok"})
+        if (method, path) == ("GET", "phone/feed"):
+            since = query.get("since", [None])[0]
+            since = datetime.fromisoformat(since) if since else None
+            events = [e for e in Fake.feed if since is None or datetime.fromisoformat(e["received_at"]) > since]
+            return self.reply(200, {"events": events, "now": datetime.now().astimezone().isoformat()})
+        if method == "GET" and path.startswith("phone/recordings/"):
+            if path.endswith("/call-2"):
+                data = Fake.files["soda.wav"]
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Disposition", 'attachment; filename="call-2.wav"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return None
+            return self.reply(404, {"message": "This call has no recording"})
+        if (method, path) == ("GET", "phone/sms-settings"):
+            return self.reply(200, Fake.sms_settings)
+        if (method, path) == ("PUT", "phone/sms-settings"):
+            Fake.saved_sms.append(body)
+            Fake.sms_settings = {**Fake.sms_settings, "enabled": body["enabled"], "notice_minutes": body["notice_minutes"]}
+            return self.reply(200, {"status": "ok", **Fake.sms_settings})
+        if (method, path) == ("GET", "phone/sms-jobs"):
+            return self.reply(200, {"jobs": [{"id": "j1", "block": 10, "client": "Soda Ltd", "ad": "Soda", "number": "+255711000000",
+                                              "status": "delivered", "air_at": datetime.now().astimezone().isoformat(), "corrected": True}]})
+        if (method, path) == ("POST", "phone/sms-jobs/correct"):
+            Fake.corrections.append({**body, "told_at": time.time()})
+            return self.reply(200, {"changed": 1})
+        return self.reply(404, {"message": "Not found"})
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
 
     def do_GET(self):
         self.route("GET")
@@ -175,6 +244,58 @@ def window_checks(appdata, results):
     dialog.online_key.clear()
     results.append(check("...Test the connection: with the key kept here, and a wrong one typed refused", tested and refused,
                          dialog.online_test_result.text()))
+    # the studio phone: its light, the window's three tabs, pairing after the terms, a recording queued
+    light = pump(lambda: window.phone_button.isVisibleTo(window) and "battery low" in window.phone_button.text(), 15.0)
+    results.append(check("the bottom bar's OnAir Phone light: amber with what's wrong (battery low, not charging)",
+                         light, (window.phone_button.text(), window.phone_button.toolTip())))
+    phone = w.onair_phone.OnAirPhoneDialog(window)
+    fed = pump(lambda: phone.feed_table.rowCount() == 2 and phone.jobs_table.rowCount() == 1 and phone.sms_settings is not None)
+    cells = [[phone.feed_table.item(r, c).text() for c in range(3)] for r in range(phone.feed_table.rowCount())]
+    results.append(check("Tools › OnAir Phone: listeners' SMS and calls (newest first, the listener's name), today's client SMS, "
+                         "its wording with a preview",
+                         fed and cells[0][1] == "+255712000222" and cells[0][2] == "Incoming call, 2:15"
+                         and cells[1] == [cells[1][0], "Juma (+255712000111)", "Salamu kwa wote"]
+                         and phone.jobs_table.item(0, 4).text() == "Delivered · time corrected"
+                         and "Radio" not in phone.sms_preview.text() and "Vodacom Bundles" in phone.sms_preview.text(),
+                         (cells, phone.sms_preview.text())))
+    phone.pair()
+    terms = pump(lambda: phone.terms.isVisibleTo(phone) and "Calls may be recorded" in phone.terms_text.toPlainText())
+    phone.terms_name.setText("Asha Mohamed")
+    phone.accept_terms()
+    paired = pump(lambda: phone.pairing.isVisibleTo(phone) and phone.pair_code.text() == "ABCD-EFGH" and bool(phone.qr.matrix))
+    accepted = Fake.terms_accepted[-1] if Fake.terms_accepted else {}
+    results.append(check("Pair a phone: the terms first (accepted in a name, with this PC's), then the QR code and the code",
+                         terms and paired and accepted.get("accepted_by") == "Asha Mohamed" and accepted.get("version") == "1.2"
+                         and accepted.get("computer"), (terms, paired, accepted)))
+    phone.feed_table.selectRow(0)
+    enabled = phone.recording_button.isEnabled()
+    phone.queue_recording()
+    queued = pump(lambda: any(Path(q["file"]).name == "call-2.wav" for q in call("GET", "/queue")[1]), 10.0)
+    results.append(check("...a call's recording put next in the queue", enabled and queued, (enabled, phone.feed_note.text())))
+    phone.sms_enabled.setChecked(True)
+    phone.sms_minutes.setValue(3)
+    phone.save_sms()
+    saved = pump(lambda: bool(Fake.saved_sms))
+    results.append(check("...the client SMS turned on, 3 min before: saved in RadiQ Online", saved and Fake.saved_sms[-1]["enabled"] is True
+                         and Fake.saved_sms[-1]["notice_minutes"] == 3 and Fake.saved_sms[-1]["template"] is None, Fake.saved_sms))
+    phone.close()
+    # a listener's call rings, then an SMS: the bar and the footer
+    stamp = datetime.now().astimezone()
+    Fake.feed.append({"id": "ring-3", "type": "call.ringing", "at": stamp.isoformat(), "received_at": stamp.isoformat(),
+                      "number": "+255712000333", "listener": "Neema", "calls_week": 2, "sms_week": 1})
+    Fake.feed.append({"id": "sms-4", "type": "sms.received", "at": stamp.isoformat(), "received_at": stamp.isoformat(),
+                      "number": "+255712000444", "text": "Wimbo mzuri!"})
+    rang = pump(lambda: window.call_bar.isVisibleTo(window) and "Neema" in window.call_bar.text(), 25.0)
+    sms = pump(lambda: window.sms_bar.isVisibleTo(window) and "Wimbo mzuri" in window.sms_bar.text(), 5.0)
+    results.append(check("the main window: a ringing call in the bar (with this week's calls), a new SMS on its own line",
+                         rang and "Called twice and sent 1 SMS this week" in window.call_bar.text() and sms,
+                         (window.call_bar.text(), window.sms_bar.text())))
+    ended = datetime.now().astimezone()
+    Fake.feed.append({"id": "end-5", "type": "call.ended", "at": ended.isoformat(), "received_at": ended.isoformat(),
+                      "number": "+255712000333", "direction": "incoming", "answered": True, "duration_s": 20})
+    gone = pump(lambda: not window.call_bar.isVisibleTo(window), 25.0)
+    results.append(check("...the bar goes when the call ends", gone, window.call_bar.text()))
+
     table = w.ProgramsDialog(window)
     listed = pump(lambda: table.table.rowCount() == 2)
     rows = {table.table.item(r, 0).text(): [table.table.item(r, c).text() for c in range(4)] for r in range(table.table.rowCount())}
@@ -261,6 +382,15 @@ def main():
                                                                    "phone_number": "+255700000000"}]},
         {"id": 2, "name": "News", "code": "", "days": every, "start_time": hm(now - timedelta(minutes=5)),
          "end_time": hm(now + timedelta(minutes=20)), "presenters": [{"display_name": "", "first_name": "Juma", "last_name": "Ali"}]},
+    ]
+    aware = lambda t: t.astimezone().isoformat()
+    Fake.devices = [{"device_id": "dev-1", "name": "Studio phone", "app_version": "0.6.0", "paired_at": aware(now - timedelta(days=3)),
+                     "last_seen_at": aware(now), "online": True, "status": {"battery": 15, "charging": False, "signal": 3, "network": "wifi"}}]
+    Fake.feed = [
+        {"id": "sms-1", "type": "sms.received", "at": aware(now - timedelta(hours=1)), "received_at": aware(now - timedelta(hours=1)),
+         "number": "+255712000111", "listener": "Juma", "text": "Salamu kwa wote"},
+        {"id": "call-2", "type": "call.ended", "at": aware(now - timedelta(minutes=30)), "received_at": aware(now - timedelta(minutes=30)),
+         "number": "+255712000222", "direction": "incoming", "answered": True, "duration_s": 135, "recording": True},
     ]
     fake = ThreadingHTTPServer(("127.0.0.1", FAKE), Fake)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
@@ -370,6 +500,11 @@ def main():
                              and [Path(f).name for f in script.get("files", [])] == ["5-script.pdf"]
                              and call("GET", "/status")[1].get("script", {}).get("id") == script.get("id"),
                              (read, script)))
+        told = [c for c in Fake.corrections if c["block"] == 10]
+        expected = [round((on_air - datetime.fromtimestamp(c["told_at"])).total_seconds()) for c in told]
+        results.append(check("the client SMS: RadiQ Online told the break's expected time (block, date, seconds to air) once",
+                             len(told) == 1 and told[0]["date"] == str(today) and abs(told[0]["air_in"] - expected[0]) <= 2,
+                             (Fake.corrections, expected)))
         waiting = wait(lambda: call("GET", "/online")[1]["state"]["plays_waiting"] == 0, 10)
         results.append(check("...and none waits once RadiQ Online took them", bool(waiting)))
 
@@ -410,6 +545,24 @@ def main():
         results.append(check("RadiQ Online down: the proof of play kept on this PC, sent once it's back",
                              bool(held) and len(on_disk) >= 2 and bool(gone) and [p["ad_id"] for p in Fake.plays[before:before + 2]] == [2, 1],
                              (held, len(on_disk), gone)))
+
+        # RadiQ OnAir through the engine (the key stays in it)
+        status_code, status = call("GET", "/online/phone/status")
+        feed_code, feed = call("GET", "/online/phone/feed?limit=50")
+        pair_code, pair = call("POST", "/online/phone/pairing", {})
+        own = call("GET", "/online/phone/pair")[0]
+        other = call("GET", "/online/ads/desktop_api")[0]
+        results.append(check("RadiQ OnAir through the engine: the phones and the feed; pairing refused until the terms are "
+                             "accepted; the phone's own calls not passed",
+                             status_code == 200 and status["devices"][0]["name"] == "Studio phone" and feed_code == 200
+                             and [e["id"] for e in feed["events"]] == ["sms-1", "call-2"] and pair_code == 409
+                             and "terms" in pair.get("error", "") and own == 404 and other == 404 and ("GET", "phone/pair") not in Fake.phone_paths,
+                             (status_code, feed_code, pair_code, pair, own, other)))
+        rec_code, rec = call("GET", "/online/phone/recordings/call-2")
+        none_code, _ = call("GET", "/online/phone/recordings/call-9")
+        results.append(check("a call's recording saved on this PC (its kind from RadiQ Online's file name); none: 404",
+                             rec_code == 200 and rec["path"].endswith("call-2.wav") and Path(rec["path"]).read_bytes() == Fake.files["soda.wav"]
+                             and none_code == 404, (rec_code, rec, none_code)))
 
         window_checks(work / "appdata", results)
 

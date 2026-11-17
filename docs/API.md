@@ -353,6 +353,15 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
   follows RadiQ Online's rule (an end not after the start runs overnight; when two overlap the shorter wins); each
   play's `program` is the one on air when it started. Only the presenters' names are kept on the PC.
 
+RadiQ OnAir (the studio phone) through the engine, so the key stays in it: `/api/online/phone/...` passes these
+to RadiQ Online and gives back its answer (other paths 404, not linked 409): `GET`/`POST phone/station-terms` (the
+PC's name added as `computer`), `POST phone/pairing` (with `link`, the QR code's `radiqphone://pair?api=&station=&code=`),
+`GET phone/status`, `GET phone/feed?since=&limit=`, `DELETE phone/devices/{id}`, `GET`/`PUT phone/sms-settings`,
+`GET phone/sms-jobs?date=`. `GET /api/online/phone/recordings/{call}` saves a call's recording in
+`online/recordings/` and answers `{path}`. The engine itself posts `phone/sms-jobs/correct {block, date, air_in}` for
+each break of the next 20 minutes (hard: its time; soft: where the queue's timeline has it), again only when it moves
+by more than 30 s.
+
 Each sync: `GET ads/desktop_api?recordings=1`, `GET event/desktop_api/blocks?scope=week&recordings=1&version=V`
 ("unchanged" keeps the week held), the files downloaded into `online/ads/` and checked (decodes, or a PDF), then
 today's and tomorrow's breaks made events with `source: "radiq-online"` and `key` (date, break): one hard event

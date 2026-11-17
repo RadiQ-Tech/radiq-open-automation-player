@@ -46,6 +46,7 @@ import updates  # noqa: E402
 import cue_import  # noqa: E402
 import browser  # noqa: E402
 import scripts  # noqa: E402
+import onair_phone  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.18.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -4536,6 +4537,8 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Jingle buttons", "grid", lambda: self.side_tabs.setCurrentIndex(2)))
         menu.addAction(self.action("Programs timetable", "calendar", self.show_programs, None,
                                    "The station's programs from RadiQ Online, and the one on air now"))
+        menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
+                                   "Listeners' SMS and calls from the studio phone, pairing it, and the client SMS before their ads"))
         menu.addSeparator()
         menu.addAction(a["stream"])
         menu.addAction(a["input"])
@@ -4676,6 +4679,38 @@ class StudioWindow(QMainWindow):
         self.online_button.hide()
         self.online_divider = divider()
         self.online_divider.hide()
+        # the studio phone (RadiQ OnAir): its light, and a bar while a listener's call rings
+        self.phone_button = QPushButton("")
+        self.phone_button.setFlat(True)
+        self.phone_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.phone_button.clicked.connect(self.show_onair_phone)
+        self.phone_button.hide()
+        self.phone_divider = divider()
+        self.phone_divider.hide()
+        self.call_bar = QPushButton("")
+        self.call_bar.setFlat(True)
+        self.call_bar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.call_bar.setStyleSheet(f"background: {theme.AMBER}; color: #000000; font-weight: 600; padding: 2px 10px; border-radius: 4px;")
+        self.call_bar.clicked.connect(self.show_onair_phone)
+        self.call_bar.hide()
+        bar.insertWidget(0, self.call_bar)
+        # a listener's new SMS, a minute on its own line (the footer's other messages don't hide it)
+        self.sms_bar = QPushButton("")
+        self.sms_bar.setFlat(True)
+        self.sms_bar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sms_bar.setStyleSheet(f"color: {theme.CYAN}; font-weight: 600; padding: 2px 8px; border: none; text-align: left;")
+        self.sms_bar.clicked.connect(self.show_onair_phone)
+        self.sms_bar.hide()
+        bar.insertWidget(1, self.sms_bar)
+        self.sms_bar_timer = QTimer(self)
+        self.sms_bar_timer.setSingleShot(True)
+        self.sms_bar_timer.timeout.connect(self.sms_bar.hide)
+        self.phone_cursor = onair_phone.FeedCursor()
+        self.phone_devices = []
+        self.ringing = None
+        self.phone_checks = 0
+        for widget in (self.phone_button, self.phone_divider):
+            bar.addPermanentWidget(widget)
         for widget in (self.online_button, self.online_divider, self.stream_label, divider(), self.mic_label, divider(),
                        self.output_label, divider(), self.engine_label, divider(), self.version_label, self.update_button):
             bar.addPermanentWidget(widget)
@@ -4683,6 +4718,60 @@ class StudioWindow(QMainWindow):
         self.online_timer.timeout.connect(lambda: self.api.call("GET", "/online", done=self.show_online))
         self.online_timer.start(10000)
         QTimer.singleShot(1500, lambda: self.api.call("GET", "/online", done=self.show_online))
+
+    def show_onair_phone(self):
+        """Tools › OnAir Phone (one window; brought forward if open)."""
+        if getattr(self, "phone_window", None) is None or not self.phone_window.isVisible():
+            self.phone_window = onair_phone.OnAirPhoneDialog(self)
+        self.phone_window.show()
+        self.phone_window.raise_()
+        self.phone_window.activateWindow()
+
+    def watch_phone(self):
+        """With RadiQ Online linked (each 10 s): the paired phones every 30 s, and their SMS and calls."""
+        self.phone_checks += 1
+        if self.phone_checks % 3 == 1:
+            self.api.call("GET", "/online/phone/status", done=self.show_phone_light, timeout=30000)
+        if self.phone_devices:
+            self.api.call("GET", "/online/phone/feed?" + self.phone_cursor.query(), done=self.phone_feed, timeout=30000)
+        if self.ringing and not onair_phone.ringing_now(self.ringing):
+            self.end_ringing()
+
+    def show_phone_light(self, answer, error):
+        devices = (answer or {}).get("devices") or [] if not error else []
+        self.phone_devices = devices
+        shown = onair_phone.light(devices)
+        self.phone_button.setVisible(bool(shown))
+        self.phone_divider.setVisible(bool(shown))
+        if shown:
+            kind, text, tip = shown
+            colour = {"ok": theme.GREEN, "warn": theme.AMBER, "error": theme.RED}[kind]
+            self.phone_button.setText(("● " if kind == "ok" else "⚠ ") + text)
+            self.phone_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
+            self.phone_button.setToolTip(tip)
+
+    def phone_feed(self, answer, error):
+        if error:
+            return
+        first = self.phone_cursor.since is None
+        for event in self.phone_cursor.take(answer):
+            if onair_phone.ringing_now(event):
+                self.ringing = event
+                history = onair_phone.call_history(event)
+                self.call_bar.setText(f"📞  {onair_phone.describe(event)}" + (f"  ·  {history}" if history else ""))
+                self.call_bar.show()
+            elif self.ringing and onair_phone.same_call(self.ringing, event):
+                self.end_ringing()
+            elif event.get("type") == "sms.received" and (not first or onair_phone.recent(event, 60)):
+                text = onair_phone.describe(event)
+                self.sms_bar.setText("✉  " + (text if len(text) <= 90 else text[:88] + "…"))
+                self.sms_bar.setToolTip(text + chr(10) * 2 + "Tools › OnAir Phone for every SMS and call")
+                self.sms_bar.show()
+                self.sms_bar_timer.start(60000)
+
+    def end_ringing(self):
+        self.ringing = None
+        self.call_bar.hide()
 
     def show_programs(self):
         """Tools › Programs timetable: RadiQ Online's programs (synced), the one on air now marked."""
@@ -4735,6 +4824,9 @@ class StudioWindow(QMainWindow):
         self.online_button.setVisible(linked)
         self.online_divider.setVisible(linked)
         if not linked:
+            if not error:   # unlinked: no phone either (an engine slow to answer changes nothing)
+                self.show_phone_light({"devices": []}, None)
+                self.end_ringing()
             return
         if state.get("error"):
             text, colour = "⚠ RadiQ Online", theme.AMBER
@@ -4746,6 +4838,7 @@ class StudioWindow(QMainWindow):
             text, colour = "○ RadiQ Online", theme.TEXT_DIM
         self.online_button.setText(text)
         self.online_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
+        self.watch_phone()
         tip = options.online_status_text(state).replace("<br>", chr(10))
         self.online_button.setToolTip(re.sub(r"<[^>]+>", "", tip))
 

@@ -2630,6 +2630,56 @@ impl Engine {
         }
     }
 
+    /// RadiQ Online's breaks coming before `until` and when each is expected on air: a hard one at its time; a soft
+    /// one once queued where the queue's timeline has it, before that at the first song's end from its time.
+    pub fn online_air_times(&self, until: NaiveDateTime) -> Vec<(String, NaiveDateTime)> {
+        let st = self.lock();
+        let now = Local::now().naive_local();
+        let playing = st.play == PlayState::Playing;
+        let (starts, end) = if playing {
+            let events = self.upcoming_events(&st, now, now + Duration::hours(3));
+            self.timeline(&st, now, &events)
+        } else {
+            (Vec::new(), now)
+        };
+        let mut out = Vec::new();
+        for event in st.events.iter().filter(|e| e.enabled && e.source.as_deref() == Some(crate::online::SOURCE) && e.category.as_deref() == Some("jingle")) {
+            let Some(key) = event.key.clone() else { continue };
+            // already on air: nothing to correct
+            if st.active.iter().any(|a| a.item.event_id == Some(event.id) && a.deck.started_at().is_some_and(|s| s <= self.clock.now_frame())) {
+                continue;
+            }
+            if let Some(i) = st.queue.iter().position(|q| q.event_id == Some(event.id)) {
+                if let Some(at) = starts.get(i) {
+                    out.push((key, *at));
+                }
+                continue;
+            }
+            let Some(at) = event.next_at_or_after(now) else { continue };
+            if at > until || st.fired.get(&event.id) == Some(&at) {
+                continue;
+            }
+            let expected = if event.hard || !playing { at } else { starts.iter().chain(std::iter::once(&end)).copied().find(|s| *s >= at).unwrap_or(at) };
+            out.push((key, expected));
+        }
+        out
+    }
+
+    /// /api/online/phone/...: RadiQ OnAir through the engine (online::phone).
+    pub fn online_phone(&self, method: &str, path: &str, query: &str, body: &str) -> ApiResult {
+        let config = self.config.lock().unwrap().online.clone();
+        let body: Option<Value> = if body.trim().is_empty() { None } else { Some(serde_json::from_str(body).map_err(|e| bad(e.to_string()))?) };
+        let (code, answer) = crate::online::phone(&config, method, path, query, body.as_ref());
+        if code == 200 { Ok(answer) } else { Err((code, answer["error"].as_str().unwrap_or("RadiQ Online refused it").to_string())) }
+    }
+
+    /// GET /api/online/phone/recordings/{call}: a call's recording saved on this PC, to play or queue.
+    pub fn online_recording(&self, call: &str) -> ApiResult {
+        let config = self.config.lock().unwrap().online.clone();
+        let path = crate::online::recording(&config, &self.data_dir.join("online"), call)?;
+        Ok(json!({"path": path}))
+    }
+
     /// GET /api/online: the settings (the key never given back: `has_key`) and the link's state.
     pub fn online_json(&self) -> Value {
         let config = self.config.lock().unwrap().online.clone();
