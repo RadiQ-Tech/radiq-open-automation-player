@@ -261,6 +261,16 @@ pub struct Online {
     counter: AtomicU64,
     /// The client SMS corrections sent: (block, date) -> the air time told.
     corrected: Mutex<HashMap<(u64, String), NaiveDateTime>>,
+    /// Today's proof of play, each with `sent` (RadiQ Online took it) or `error` (it refused it): online/today.json.
+    today: Mutex<Vec<Value>>,
+}
+
+/// A break not on air this long after its time is told as not aired.
+const MISSED_AFTER: i64 = 5 * 60;
+
+fn today_only(rows: &mut Vec<Value>) {
+    let day = Local::now().date_naive().to_string();
+    rows.retain(|r| r["played_at"].as_str().is_some_and(|t| t.starts_with(&day)));
 }
 
 fn read<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
@@ -305,6 +315,11 @@ impl Online {
             wake: (Mutex::new((true, true)), Condvar::new()),
             counter: AtomicU64::new(0),
             corrected: Mutex::new(HashMap::new()),
+            today: Mutex::new({
+                let mut rows: Vec<Value> = read(&data_dir.join("online").join("today.json"));
+                today_only(&mut rows);
+                rows
+            }),
         }
     }
 
@@ -391,11 +406,87 @@ impl Online {
         if rows.is_empty() {
             return;
         }
+        self.add_today(&rows);
         let mut outbox = self.outbox.lock().unwrap();
         outbox.extend(rows);
         self.save_outbox(&outbox);
         drop(outbox);
         self.send_soon();
+    }
+
+    fn add_today(&self, rows: &[Value]) {
+        let mut today = self.today.lock().unwrap();
+        today_only(&mut today);
+        for row in rows {
+            let mut row = row.clone();
+            row["sent"] = json!(false);
+            today.push(row);
+        }
+        write(&self.dir.join("today.json"), &*today);
+    }
+
+    /// RadiQ Online's answer for some plays: accepted ones `sent`, refused ones with their `error`.
+    fn mark_today(&self, accepted: &std::collections::HashSet<String>, refused: &HashMap<String, String>) {
+        let mut today = self.today.lock().unwrap();
+        let mut changed = false;
+        for row in today.iter_mut() {
+            let Some(uuid) = row["uuid"].as_str().map(String::from) else { continue };
+            if accepted.contains(&uuid) && row["sent"] != json!(true) {
+                row["sent"] = json!(true);
+                changed = true;
+            } else if let Some(error) = refused.get(&uuid) {
+                row["error"] = json!(error);
+                changed = true;
+            }
+        }
+        if changed {
+            write(&self.dir.join("today.json"), &*today);
+        }
+    }
+
+    /// GET /api/online/today: today's ads that aired (newest first; `sent`, or `error` when refused) and the breaks
+    /// gone by without them ("missed"), with the counts.
+    pub fn today_json(&self) -> Value {
+        let now = Local::now().naive_local();
+        let day = now.date().to_string();
+        let mut today = self.today.lock().unwrap().clone();
+        today_only(&mut today);
+        // what aired, as reported (a restart doesn't make a break that aired look missed)
+        let aired: std::collections::HashSet<(String, String)> = today.iter()
+            .map(|r| (text(&r["transaction_detail_id"]) + "/" + &text(&r["ad_id"]), text(&r["break_time"]))).collect();
+        let mut missed = Vec::new();
+        for (key, link) in self.links.lock().unwrap().iter() {
+            let mut parts = key.split(' ');
+            if parts.next() != Some(day.as_str()) {
+                continue;
+            }
+            let Some(at) = key.rsplit(' ').next().and_then(crate::schedule::parse_time).map(|t| now.date().and_time(t)) else { continue };
+            if (now - at).num_seconds() < MISSED_AFTER {
+                continue;
+            }
+            for e in &link.entries {
+                let id = (e.detail.map(|d| d.to_string()).unwrap_or_default() + "/" + &e.ad_id.to_string(), link.break_time.clone());
+                if !e.claimed && !aired.contains(&id) {
+                    missed.push(json!({"at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "title": e.title, "category": e.category,
+                                       "break_time": link.break_time, "status": "missed"}));
+                }
+            }
+        }
+        let count = |f: &dyn Fn(&Value) -> bool| today.iter().filter(|r| f(r)).count();
+        let counts = json!({
+            "played": count(&|r| r["status"] == "played"),
+            "aired": count(&|r| r["status"] == "aired"),
+            "missed": missed.len(),
+            "waiting": count(&|r| r["sent"] != json!(true) && r["error"].is_null()),
+            "refused": count(&|r| !r["error"].is_null()),
+        });
+        let mut plays: Vec<Value> = today.iter().map(|r| json!({
+            "at": r["played_at"], "title": r["title"], "category": r["category"], "status": r["status"], "break_time": r["break_time"],
+            "program": r["program"], "sent": r["sent"], "error": r["error"],
+        })).collect();
+        plays.extend(missed);
+        plays.sort_by(|a, b| b["at"].as_str().unwrap_or("").get(..19).cmp(&a["at"].as_str().unwrap_or("").get(..19)));
+        json!({"date": day, "plays": plays, "counts": counts})
     }
 
     fn row(&self, entry: &Entry, break_time: &str, played_at: &str, status: &str, program: Option<String>) -> Value {
@@ -433,6 +524,7 @@ impl Online {
             let entry = entry.clone();
             self.row(&entry, &link.break_time, &played_at, "played", self.program_at(started))
         };
+        self.add_today(std::slice::from_ref(&row));
         let mut outbox = self.outbox.lock().unwrap();
         outbox.push(row);
         self.save_outbox(&outbox);
@@ -1072,12 +1164,16 @@ pub fn send_plays(engine: &crate::player::Engine, config: &OnlineConfig) {
             }
         };
         let mut done: std::collections::HashSet<String> = answer["accepted"].as_array().into_iter().flatten().filter_map(|u| u.as_str().map(String::from)).collect();
+        let accepted = done.clone();
+        let mut refused = HashMap::new();
         for r in answer["rejected"].as_array().into_iter().flatten() {
             if let Some(uuid) = r["uuid"].as_str() {
                 engine.log(&format!("RadiQ Online refused a play ({uuid}): {}", text(&r["error"])));
                 done.insert(uuid.to_string());
+                refused.insert(uuid.to_string(), text(&r["error"]));
             }
         }
+        online.mark_today(&accepted, &refused);
         let mut outbox = online.outbox.lock().unwrap();
         let before = outbox.len();
         outbox.retain(|row| !row["uuid"].as_str().is_some_and(|u| done.contains(u)));

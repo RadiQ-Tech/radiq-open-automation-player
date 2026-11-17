@@ -267,7 +267,11 @@ uthibitisho wa kupigwa wa kila tangazo unataja kipindi lilichopigwa ndani yake. 
 Online.</li>
 <li>Ikiwa imeunganishwa, matukio ya RadiQ Desktop ndani ya player hii yanazimwa, la sivyo kila tangazo
 lingepigwa mara mbili; zima uunganisho wa RadiQ Desktop na player hii.</li>
-</ul>"""),
+</ul>
+<p><b>Ads today</b> (kichupo kwenye safu ya kulia) inaonyesha matangazo ya leo: kila moja lililopigwa au
+mention iliyosomwa, na break yake, na kama RadiQ Online imepata uthibitisho wake (<b>✓ Sent</b>, <b>Waiting</b>
+mtandao ukiwa haupo, au <b>Refused</b>); tangazo ambalo break yake imepita zaidi ya dakika 5 bila kupigwa
+linaonyeshwa <b>Missed</b> kwa rangi nyekundu.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir ni app ya simu ya studio: SMS na simu za wasikilizaji zinaenda kutoka kwenye simu hadi RadiQ Online,
 na RadiQ Player inazionyesha (<a href="page:online">RadiQ Online</a> ikiwa imeunganishwa).

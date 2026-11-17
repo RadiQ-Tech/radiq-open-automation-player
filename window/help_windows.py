@@ -263,7 +263,10 @@ then. <b>Done reading</b> closes it. In <i>Options › Events › Scripts</i> it
 proof of play names the program it aired in. Programs are made in RadiQ Online.</li>
 <li>While linked, RadiQ Desktop's own events in this player are turned off, or every ad would air twice; turn off
 RadiQ Desktop's link to this player.</li>
-</ul>"""),
+</ul>
+<p><b>Ads today</b> (a tab in the right column) lists today's ads: each one played or mention read, with its break,
+and whether RadiQ Online has its proof of play (<b>✓ Sent</b>, <b>Waiting</b> while the internet is down, or
+<b>Refused</b>); an ad whose break went by more than 5 minutes ago without it shows <b>Missed</b> in red.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir is the studio phone app: listeners' SMS and calls go from the phone to RadiQ Online, and RadiQ Player
 shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools › OnAir Phone…</i>.</p>

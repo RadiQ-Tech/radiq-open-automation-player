@@ -362,6 +362,9 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
 - `POST /api/online/test` (settings, or `{}` for the saved ones): `{connected, message}`
   (`GET desktop/connection/`).
 - `POST /api/online/sync`: sync now (409 when not linked).
+- `GET /api/online/today`: today's ads, newest first: `{date, plays: [{at, title, category, status (played, aired,
+  missed), break_time, program, sent, error}], counts: {played, aired, missed, waiting, refused}}`. Missed: a break 5
+  minutes past its time without that ad on air. Kept in `online/today.json` (today only).
 - `GET /api/online/profile`: the station as RadiQ Online has it (`radiostation/desktop_api`, each sync):
   `{name, slogan, address, email, phone_number, logo, logo_file}` (the logo downloaded to `online/`), or null.
 - `GET /api/online/programs`: the programs timetable as synced (`GET program/desktop_api`):
