@@ -242,6 +242,8 @@ struct SilenceWatch {
     /// The alarm: since when it has been silent.
     since: Option<u64>,
     acted: u64,
+    /// The music clocks stopped the music (not Stop): still watched (`SilenceAlert::when_clocks_stop`).
+    clocks_stopped: bool,
 }
 
 /// A jingle on air (or, looping, its next round scheduled).
@@ -1093,7 +1095,8 @@ impl Engine {
     fn watch_silence(&self, st: &mut State) {
         let alert = self.config.lock().map(|c| c.silence_alert.clone()).unwrap_or_default();
         let now = self.clock.now_frame();
-        let watching = alert.enabled && st.play == PlayState::Playing && !self.output_lost.load(Ordering::Acquire);
+        let stopped_by_clocks = st.silence.clocks_stopped && st.play == PlayState::Stopped && alert.when_clocks_stop;
+        let watching = alert.enabled && (st.play == PlayState::Playing || stopped_by_clocks) && !self.output_lost.load(Ordering::Acquire);
         if !watching {
             st.silence.watching = false;
             if let Some(since) = st.silence.since.take() {
@@ -1112,11 +1115,17 @@ impl Engine {
             None if silent >= limit => {
                 st.silence.since = Some(last);
                 st.silence.acted = now;
-                let message = format!("silence: nothing on air for {:.0} s", self.clock.seconds(silent));
+                let mut message = format!("silence: nothing on air for {:.0} s", self.clock.seconds(silent));
+                if stopped_by_clocks {
+                    message.push_str(" (the music stopped on its own: no hour clock now)");
+                }
                 self.log(&message);
                 st.last_error = Some(message.clone());
                 self.send_alerts(&alert, "silence", &message, self.clock.seconds(silent));
-                self.act_on_silence(st, &alert);
+                if !stopped_by_clocks {
+                    // skipping or the fallback would play music the clocks stopped
+                    self.act_on_silence(st, &alert);
+                }
             }
             Some(since) if last > since => {
                 let seconds = self.clock.seconds(last.saturating_sub(since));
@@ -1404,6 +1413,7 @@ impl Engine {
         let was = st.music_due.replace(due);
         if due && was != Some(true) && st.play == PlayState::Stopped {
             st.play = PlayState::Playing;
+            st.silence.clocks_stopped = false;
             self.send(st, Cmd::Pause(false));
             self.log(&format!("music starts on its own: the {} clock's hours", clock.unwrap_or_default()));
         }
@@ -1416,6 +1426,7 @@ impl Engine {
         }
         if !due && st.play == PlayState::Playing && st.active.is_empty() && st.queue.is_empty() {
             st.play = PlayState::Stopped;
+            st.silence.clocks_stopped = true;
             self.log("music stops on its own: no hour clock now");
         }
     }
@@ -2073,6 +2084,7 @@ impl Engine {
         if stop {
             let mut st = self.lock();
             st.play = PlayState::Stopped;
+            st.silence.clocks_stopped = false;
             st.saved_play = Some(PlayState::Stopped);
             let _ = std::fs::write(self.data_dir.join("state.json"), json!({"playing": false}).to_string());
         }
@@ -2112,6 +2124,7 @@ impl Engine {
     pub fn stop(&self) -> ApiResult {
         let mut st = self.lock();
         st.play = PlayState::Stopped;
+        st.silence.clocks_stopped = false;   // stopped on purpose: not watched
         self.unschedule(&mut st, 0);
         let fade = self.clock.frames(QUICK_FADE_SECONDS) as u32;
         let now = self.clock.now_frame();

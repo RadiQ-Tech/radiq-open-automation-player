@@ -3000,7 +3000,13 @@ class SilenceDialog(QDialog):
         self.webhook.setPlaceholderText("https://… (POST of JSON; or a GET with {message} in it, e.g. a Telegram bot)")
         self.webhook.setToolTip("A web address told of the alarm (a webhook): optional; e-mail and SMS are on their own tabs")
         form.addRow("Webhook (web address)", self.webhook)
-        self.watched += [self.seconds, self.threshold, self.skip, self.fallback, self.listen_url, self.use_stream, self.webhook]
+        self.when_clocks_stop = QCheckBox("Also when the music clocks stop the music (no hour clock now)")
+        self.when_clocks_stop.setChecked(alert.get("when_clocks_stop", True))
+        self.when_clocks_stop.setToolTip("With Music scheduling › Start and stop the music on its own: nothing is on air once it "
+                                         "stops, so the alerts are sent (the silent song isn't skipped, nor the fallback played)")
+        form.addRow(self.when_clocks_stop)
+        self.watched += [self.seconds, self.threshold, self.skip, self.fallback, self.listen_url, self.use_stream, self.webhook,
+                         self.when_clocks_stop]
         for widget in (self.seconds, self.threshold, self.listen_url, self.webhook):
             label = form.labelForField(widget) or form.labelForField(widget.parentWidget())
             if label is not None:
@@ -3235,7 +3241,7 @@ class SilenceDialog(QDialog):
         if self.sms_key.text().strip() and service["key"]:
             sms["api_key"] = self.sms_key.text().strip()
         return {"enabled": self.enabled.isChecked(), "seconds": self.seconds.value(), "threshold_db": self.threshold.value(),
-                "skip": self.skip.isChecked(), "fallback": self.fallback.text().strip() or None, "webhook": self.webhook.text().strip() or None,
+                "skip": self.skip.isChecked(), "when_clocks_stop": self.when_clocks_stop.isChecked(), "fallback": self.fallback.text().strip() or None, "webhook": self.webhook.text().strip() or None,
                 "listen_url": self.listen_url.text().strip() or None, "email": email, "sms": sms}
 
     def send_test(self):

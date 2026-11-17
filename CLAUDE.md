@@ -77,7 +77,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
   song and artist separation, no gaps, an event cutting in, turned off, started and stopped by the clocks
-  (`start_stop`: on in a clock's hours, Stop kept, outside only what was queued by hand, then stopped): 15 checks.
+  (`start_stop`: on in a clock's hours, Stop kept, outside only what was queued by hand, then stopped, the dead-air
+  alarm still on then, `SilenceAlert::when_clocks_stop`): 16 checks.
 - `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
   the play log, stop, while paused, errors, groups, the jingles' volume and a button's own, a button's own
   dip, looping without a gap, the volume and dip changed while one plays, a group's own volume: 26 checks.
