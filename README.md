@@ -6,7 +6,7 @@ exactly on time, and logs every play to the millisecond for RadiQ's proof of pla
 - **engine/** - Rust. Plays the audio, keeps the schedule and the play log, and answers a local web API.
   Runs with no window, so the music never depends on the screen. Windows, macOS and Linux.
 - **window/** - Python + Qt. The studio window: what's on air, the queue, timed events, the play log.
-- **docs/API.md** - the engine's API (also what RadiQ Desktop uses).
+- **docs/API.md** - the engine's API (also what RadiQ Bridge uses).
 - **docs/ROADMAP.md** - what's done and what's next.
 
 ## Run it
@@ -50,7 +50,7 @@ Settings, the schedule (`events.json`), the queue and the play log (`playlog.jso
 ```
 cd engine && cargo test                # schedule rules, playlists
 python tools\e2e_test.py               # whole engine, no sound card: crossfade timing, hard event to the ms
-python tools\radiq_link_test.py        # the RadiQ Desktop adapter against the engine
+python tools\radiq_link_test.py        # the RadiQ Bridge adapter against the engine
 python tools\service_test.py           # watchdog: kill, crash, hang, quit; start at logon
 python tools\latency_test.py           # on the sound card: play log vs. what the card plays (audible)
 ```

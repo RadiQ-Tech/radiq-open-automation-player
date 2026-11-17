@@ -157,7 +157,7 @@ rows (e.g. 6:05 PM, or to the second), set it under <b>Another time</b> (12 AM i
 and click <i>Add</i>: it gets a row of its own to tick. Under the grid, a line sums up what is ticked.
 Then, if you want, <b>From</b> (its first day) and <b>Until</b> (its last day): after its last day it
 has expired, stays in the list greyed with "(expired)" and doesn't run. The list shows times with AM/PM.</p>
-<p>RadiQ Desktop adds each ad break and pre-recorded program as an event, and reads the play log to confirm
+<p>RadiQ Bridge adds each ad break and pre-recorded program as an event, and reads the play log to confirm
 they aired. <i>Run now</i> plays an event at once. <i>Edit…</i> (or a double-click on it) changes an event: its
 name, time, days, dates, files and how it starts.</p>
 <p><b>Several times.</b> An event can run at more than one time, each on its own days (e.g. the news at
@@ -233,10 +233,10 @@ a USB disk. <i>Restore…</i> puts a backup back: the engine restarts from it, a
 first, so it can be undone.</li>
 <li><b>RadiQ Online</b>: the direct link (see <a href="page:online">RadiQ Online</a>), and the station as RadiQ
 Online has it (name, slogan, contacts, logo).</li>
-<li><b>RadiQ connection</b>: what to enter in RadiQ Desktop's player settings (choose RadiQ Player; the IP
-address, with <i>Copy</i>, the port and the password), whether RadiQ Desktop is connected and when it was last
+<li><b>RadiQ Bridge</b>: what to enter in RadiQ Bridge's player settings (choose RadiQ Player; the IP
+address, with <i>Copy</i>, the port and the password), whether RadiQ Bridge is connected and when it was last
 in touch (or refused: a wrong password). The password is optional on a PC of its own and applies at once;
-<i>Allow other PCs on the network</i> lets RadiQ Desktop on another PC connect, at this PC's address shown
+<i>Allow other PCs on the network</i> lets RadiQ Bridge on another PC connect, at this PC's address shown
 there (set a password then). A new port or that tick restarts the engine (a few seconds of silence).</li>
 <li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for
 hearing songs while you prepare (it never goes on air). A new card or delay is used once the engine starts
@@ -244,9 +244,9 @@ again (<i>File › Restart the engine</i>).</li>
 <li><b>Files</b>: silence trimming, loudness, the limiter, the on-air processor and the automatic mix points.</li>
 </ul>"""),
     ("online", "RadiQ Online", """
-<p>A station that runs RadiQ Player needs no RadiQ Desktop: the player links to the station's RadiQ Online account
+<p>A station that runs RadiQ Player needs no RadiQ Bridge: the player links to the station's RadiQ Online account
 itself. In <i>Settings › Options › RadiQ Online</i> tick <b>Link this player to RadiQ Online</b>, enter the
-station's <b>account id</b> and <b>API key</b> (the ones RadiQ Desktop uses), press <b>Test the connection</b>,
+station's <b>account id</b> and <b>API key</b> (the ones RadiQ Bridge uses), press <b>Test the connection</b>,
 then <b>Save</b>.</p>
 <ul>
 <li>Every few minutes (<i>Sync every</i>) it fetches the ads and the week of ad breaks, downloads the ad files and
@@ -261,8 +261,8 @@ breaks already here still air). Click it to open the page.</li>
 then. <b>Done reading</b> closes it. In <i>Options › Events › Scripts</i> it can also open mic 1 while it is shown.</li>
 <li>The <b>programs timetable</b> comes too (<i>Tools › Programs timetable</i>, the one on air now in green): each ad's
 proof of play names the program it aired in. Programs are made in RadiQ Online.</li>
-<li>While linked, RadiQ Desktop's own events in this player are turned off, or every ad would air twice; turn off
-RadiQ Desktop's link to this player.</li>
+<li>While linked, RadiQ Bridge's own events in this player are turned off, or every ad would air twice; turn off
+RadiQ Bridge's link to this player.</li>
 </ul>
 <p><b>Ads today</b> (a tab in the right column) lists today's ads: each one played or mention read, with its break,
 and whether RadiQ Online has its proof of play (<b>✓ Sent</b>, <b>Waiting</b> while the internet is down, or
@@ -281,8 +281,8 @@ break is really expected, so the SMS goes on time even when a break moves.</li>
 <li>At the bottom of the window: the phone's light (green online, amber a problem such as a low battery, red
 silent), a bar while a listener's call rings (with their calls this week), and each new SMS for a minute.</li>
 </ul>"""),
-    ("radiq", "With RadiQ Desktop", """
-<p>RadiQ Desktop drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
+    ("radiq", "With RadiQ Bridge", """
+<p>RadiQ Bridge drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
 RadiQ Player in RadiQ's <i>Settings › Options › Radio player</i>. RadiQ adds each ad break and program as a
 <a href="page:events">timed event</a> and confirms the plays from RadiQ Player's play log.</p>"""),
     ("trouble", "When something is wrong", """
@@ -417,7 +417,7 @@ class SupportDialog(QDialog):
         heading = QLabel("Contact RadiQ")
         heading.setStyleSheet("font-size: 13pt; font-weight: 600;")
         layout.addWidget(heading)
-        about = QLabel("We're here to help with RadiQ Player, RadiQ Desktop and RadiQ Online.")
+        about = QLabel("We're here to help with RadiQ Player, RadiQ Bridge and RadiQ Online.")
         about.setObjectName("muted")
         about.setWordWrap(True)
         layout.addWidget(about)

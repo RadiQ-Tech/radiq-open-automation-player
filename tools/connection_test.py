@@ -131,15 +131,15 @@ def window_checks(appdata, data, results):
             time.sleep(0.03)
         return False
 
-    dialog = w.options.OptionsDialog(window, "RadiQ connection")
+    dialog = w.options.OptionsDialog(window, "RadiQ Bridge")
     loaded = wait(lambda: dialog.connection is not None and "Not connected" in dialog.radiq_status.text())
-    shown = (dialog.page_title.text() == "RadiQ connection" and dialog.radiq_port.value() == NEW_PORT
+    shown = (dialog.page_title.text() == "RadiQ Bridge" and dialog.radiq_port.value() == NEW_PORT
              and not dialog.radiq_network.isChecked() and "Set" in dialog.radiq_password.placeholderText()
              and dialog.radiq_address.text() == "127.0.0.1")
     results.append(check("the page: the port, this PC's address, a password set (hidden), RadiQ not connected yet",
                          loaded and shown, (dialog.radiq_status.text(), dialog.radiq_port.value(), dialog.radiq_address.text())))
     call("GET", "/events", port=NEW_PORT, radiq=True, key="studio 1")
-    connected = wait(lambda: "Connected: RadiQ Desktop" in dialog.radiq_status.text(), 5.0)
+    connected = wait(lambda: "Connected: RadiQ Bridge" in dialog.radiq_status.text(), 5.0)
     results.append(check("...RadiQ Desktop in touch: \"Connected\" with its last contact, kept up to date", connected,
                          dialog.radiq_status.text()))
     dialog.radiq_network.setChecked(True)
