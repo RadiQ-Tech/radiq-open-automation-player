@@ -1,7 +1,7 @@
-"""RadiQ Player for RadiQ Desktop: the adapter that goes in RadiQ Desktop's Players/RadiqPlayer/.
+"""RadiQ Player, the RadiQ automation player, driven by RadiQ Bridge (this app) through its engine's local web API.
 
-Kept in the radiq_player repo until the player is finished; see integration/radiq_desktop/README.md for
-how it is installed. It talks to the engine's local web API (docs/API.md) with the standard library only.
+Kept in step with the radiq_player repo's integration/radiq_desktop/RadiqPlayer/ (its tools/radiq_link_test.py
+checks it against the engine). Standard library only.
 """
 import json
 import urllib.error
@@ -203,8 +203,20 @@ class RadiqPlayerPlayer(RadioPlayer):
         return {'response': {'current_track': _track_name(now_playing), 'prev_track': previous,
                              'next_track': _track_name(info.get('next'))}}
 
-    def set_volume(self, volume):
-        result = self._call('POST', '/volume', {'value': volume})
+    def get_microphone(self):
+        result = self._call('GET', '/input')
         if 'error' in result:
             return result
+        return {'response': bool(((result['response'] or {}).get('state') or {}).get('open'))}
+
+    def set_microphone(self, on):
+        result = self._call('POST', '/input/open', {'value': bool(on)})
+        if 'error' in result:
+            return {'error': f"{result['error']} (set the mic in RadiQ Player: Settings › Mic / line input)"}
+        return {'response': f"Microphone is {'ON' if on else 'OFF'}"}
+
+    def set_volume(self, volume):
+        # RadiQ lowers the player's volume only while it opens the mic for a mention, and puts it back after.
+        # RadiQ Player dips the music under its mic by itself, and its volume is the whole program, the mic
+        # too: turning it down would silence the presenter. So nothing changes here.
         return {'response': volume}
