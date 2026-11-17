@@ -251,7 +251,8 @@ in RadiQ Online, the next sync brings it). A program plays from its recording on
 it really started) waits here until RadiQ Online is back.</li>
 <li>The light at the bottom of the window: <b>● RadiQ Online</b> green linked, <b>⚠</b> amber a problem (the
 breaks already here still air). Click it to open the page.</li>
-<li>Mentions (scripts read by the presenter) don't come yet: RadiQ Desktop still shows those.</li>
+<li>A <b>mention</b> (a script the presenter reads) opens full-size at its time, a tab each, and is reported as aired
+then. <b>Done reading</b> closes it. In <i>Options › Events › Scripts</i> it can also open mic 1 while it is shown.</li>
 <li>While linked, RadiQ Desktop's own events in this player are turned off, or every ad would air twice; turn off
 RadiQ Desktop's link to this player.</li>
 </ul>"""),

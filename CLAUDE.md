@@ -150,7 +150,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   test, the key kept, ads downloaded and checked (a broken one left out), the week made events (today and tomorrow),
   a program from its recording, a break on air and its proof of play (ad, booking line, break time, start to the ms),
   the status report, "unchanged", a changed schedule (ids kept), RadiQ Desktop's events off, plays kept while it's
-  down, unlinking; Options › RadiQ Online and the bottom bar's light (offscreen): 19 checks.
+  down, unlinking, a mention's script shown and reported aired; Options › RadiQ Online, the bottom bar's light and
+  the script window (a .txt and a real PDF; offscreen): 22 checks.
 - `python tools/connection_test.py` - Options › RadiQ connection (port 9347, then 9346): the port, other PCs, the
   password (at once, never given back), RadiQ's last contact (`X-RadiQ-Client`) and a refused one, wrong values,
   the new port after a restart; the window's page (hidden; start-up entries faked): status, password, port: 16 checks.
@@ -266,7 +267,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `online/state.json`, files in `online/ads/` (checked before use), and makes today's and tomorrow's breaks
   events (`source` "radiq-online", `Event::key`) through `Engine::set_online_events` (ids kept, RadiQ Desktop's
   "radiq" events turned off). `drain_notes` hands their plays to `Online::played` (outbox `online/plays.json`,
-  POST played/ads). Mentions, messages, OnAir Phone, programs timetable: phase 2.
+  POST played/ads). Mentions: screen events (`Engine::show_script` adds to `State::scripts`, GET /api/scripts,
+  `Online::aired`); the window's `scripts.ScriptWindow` shows them (QPdfView; its QPdfDocument must not be the
+  view's child: Qt 6.7 segfaulted drawing it; a Python error in a Qt callback aborts the window, 0xc0000409).
+  Messages, OnAir Phone, programs timetable: still to come.
 - The API (tiny_http, 4 threads) only calls `Engine` methods; all state is behind one mutex.
 - The output owns the mixer through a `Slot` that sends it back when the output ends. `main.rs` watches
   the output: when it is lost it holds the mixer (nothing plays or is logged) and retries every second;

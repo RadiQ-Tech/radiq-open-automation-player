@@ -1,7 +1,7 @@
 """RadiQ Online linked directly (--device null, port 9345, a temp data folder) against a fake RadiQ Online on
 this PC (9344, the endpoints RadiQ Desktop uses): the link test, the key kept, ads downloaded and checked, the week
-of breaks made the player's events (today's and tomorrow's), a program from its recording on this PC, a break on
-air and its proof of play (ad, booking line, break time, the real start), the status report, "unchanged", a
+of breaks made the player's events (today's and tomorrow's), a program from its recording on this PC, a mention's script shown at its time
+(reported aired), a break on air and its proof of play (ad, booking line, break time, the real start), the status report, "unchanged", a
 changed schedule, RadiQ Desktop's events turned off, the proof of play kept while RadiQ Online is down, unlinking;
 the window's Options › RadiQ Online page and the bottom bar's light (hidden, offscreen). Nothing goes to the real
 RadiQ Online.
@@ -178,6 +178,31 @@ def window_checks(appdata, results):
     results.append(check("...Save: the change kept, the key left as it was", saved and state.get("has_key") is True and not told,
                          (state.get("sync_minutes"), state.get("has_key"), told)))
     dialog.close()
+    # a script of the station's own (a .txt event): shown full-size at its time, a tab with its name
+    pump(lambda: False, 2.0)   # the mention aired a moment ago may be shown first (within its minute): closed
+    if getattr(window, "script_window", None) is not None:
+        window.script_window.close()
+    script_file = appdata / "Weather.txt"
+    script_file.write_text("Sunny in Dar es Salaam, 31 degrees.", encoding="utf-8")
+    due = datetime.now() + timedelta(seconds=4)
+    from reportlab.pdfgen import canvas   # a real PDF script (a mention's): Qt's viewer once crashed drawing one
+    pdf = canvas.Canvas(str(appdata / "Soda mention.pdf"))
+    pdf.drawString(72, 720, "Soda: cold and sweet, at every shop.")
+    pdf.save()
+    call("POST", "/events", {"name": "Weather", "time": due.strftime("%H:%M:%S"), "files": [str(script_file), str(appdata / "Soda mention.pdf")]})
+    early = pump(lambda: getattr(window, "script_window", None) is not None and window.script_window.isVisible(), 2.0)
+    shown = pump(lambda: getattr(window, "script_window", None) is not None and window.script_window.isVisible(), 10.0)
+    sw = getattr(window, "script_window", None)
+    tab = sw.tabs.widget(0) if sw and sw.tabs.count() else None
+    pump(lambda: False, 1.0)   # the PDF drawn
+    pdf_tab = sw.tabs.widget(1) if sw and sw.tabs.count() > 1 else None
+    results.append(check("the window: a script opens at its time (not before), a tab each (its text, a PDF drawn); the mic left alone",
+                         not early and shown and sw.tabs.tabText(0) == "Weather" and "Sunny" in tab.toPlainText()
+                         and sw.tabs.tabText(1) == "Soda mention" and getattr(pdf_tab, "document_", None) is not None
+                         and pdf_tab.document_.pageCount() == 1
+                         and "Weather" in sw.heading.text() and not sw.opened_mic,
+                         (early, shown, sw and sw.tabs.count(), sw and sw.heading.text())))
+    sw.close()
     KEEP.append(dict(locals()))   # Qt objects kept until os._exit
 
 
@@ -255,13 +280,18 @@ def main():
                              state.get("connected") is True and state.get("ads") == 5 and "Broken" in state.get("missing", [])
                              and kept == ["1-soda.wav", "2-bank.wav", "5-script.pdf"], (state, kept)))
         results.append(check("today's and tomorrow's breaks are the player's events, in the break's order (not the broken "
-                             "ad, nor the mention); not the rest of the week",
+                             "ad); not the rest of the week",
                              [Path(f).name for f in brk.get("files", [])] == ["2-bank.wav", "1-soda.wav"] and brk.get("hard") is True
                              and brk.get("start_date") == str(today) and brk.get("end_date") == str(today)
                              and "Ad break 08:00" in by_name and by_name["Ad break 08:00"]["start_date"] == str(tomorrow)
                              and len([e for e in events if e["name"].startswith("Ad break")]) == 3
                              and state.get("breaks_today") == 2 and state.get("breaks_tomorrow") == 1,
                              [(e["name"], e["start_date"], [Path(f).name for f in e["files"]]) for e in events]))
+        mention = by_name.get("Mention: Read me", {})
+        results.append(check("a mention is an event of its own at its time, its script the file (a screen event)",
+                             [Path(f).name for f in mention.get("files", [])] == ["5-script.pdf"] and mention.get("plays") is False
+                             and mention.get("time") == on_air.strftime("%H:%M:%S") and mention.get("titles") == ["Read me"],
+                             mention))
         show = by_name.get("Show", {})
         results.append(check("a program plays from its recording on this PC at its own time",
                              show.get("files") == [str(work / "show.wav")] and show.get("time") == "23:59:30"
@@ -285,10 +315,11 @@ def main():
         # the break on air: its proof of play, with the real start times
         call("POST", "/queue", {"files": [str(work / "song.wav")]})
         call("POST", "/play")
-        sent = wait(lambda: len(Fake.plays) >= 2 and Fake.plays, 60)
+        sent = wait(lambda: len(Fake.plays) >= 3 and Fake.plays, 60)
         played = [p for p in call("GET", "/played?limit=20")[1] if p.get("event_name", "").startswith("Ad break")]
         log = {Path(p["file"]).name: when(p["start_time"]) for p in played}
-        rows = Fake.plays[:2]
+        rows = [p for p in Fake.plays if p["status"] == "played"][:2]
+        read = [p for p in Fake.plays if p["ad_id"] == 5]
         at = lambda row: datetime.fromisoformat(row["played_at"]).replace(tzinfo=None)
         results.append(check("the break aired and its proof of play went: each ad, its booking line and break time, "
                              "status played, player radiqplayer, the start to the millisecond",
@@ -299,6 +330,14 @@ def main():
                              and abs((at(rows[1]) - log.get("1-soda.wav", datetime.min)).total_seconds()) < 0.002
                              and len({r["uuid"] for r in rows}) == 2,
                              (rows, log)))
+        script = (call("GET", "/scripts")[1] or [{}])[-1]
+        results.append(check("...the mention's script shown at its time (GET /api/scripts, status' script), reported "
+                             "aired then, as RadiQ Desktop does",
+                             len(read) == 1 and read[0]["status"] == "aired" and read[0]["transaction_detail_id"] == 51
+                             and at(read[0]) == on_air.replace(microsecond=0) and script.get("titles") == ["Read me"]
+                             and [Path(f).name for f in script.get("files", [])] == ["5-script.pdf"]
+                             and call("GET", "/status")[1].get("script", {}).get("id") == script.get("id"),
+                             (read, script)))
         waiting = wait(lambda: call("GET", "/online")[1]["state"]["plays_waiting"] == 0, 10)
         results.append(check("...and none waits once RadiQ Online took them", bool(waiting)))
 
@@ -327,7 +366,12 @@ def main():
         before = len(Fake.plays)
         call("POST", f"/events/{late['id']}/run", {})
         held = wait(lambda: call("GET", "/online")[1]["state"]["plays_waiting"] >= 2, 20)
-        on_disk = json.loads((data / "online" / "plays.json").read_text(encoding="utf-8")) if (data / "online" / "plays.json").exists() else []
+        def saved():
+            try:
+                return json.loads((data / "online" / "plays.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):   # being replaced this moment
+                return []
+        on_disk = wait(lambda: len(saved()) >= 2 and saved(), 5) or []
         Fake.down = False
         call("POST", "/online/sync")
         gone = wait(lambda: len(Fake.plays) >= before + 2 and call("GET", "/online")[1]["state"]["plays_waiting"] == 0, 30)

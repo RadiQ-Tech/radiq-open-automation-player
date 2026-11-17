@@ -45,6 +45,7 @@ import studio  # noqa: E402
 import updates  # noqa: E402
 import cue_import  # noqa: E402
 import browser  # noqa: E402
+import scripts  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.18.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -4592,6 +4593,45 @@ class StudioWindow(QMainWindow):
         self.online_timer.start(10000)
         QTimer.singleShot(1500, lambda: self.api.call("GET", "/online", done=self.show_online))
 
+    def watch_scripts(self, latest):
+        """A script to read on air (a mention...) is due: shown at its time (Options › Events). One already over
+        when the window opens isn't shown again, unless it came up in the last minute."""
+        if not latest:
+            if getattr(self, "script_seen", None) is None:
+                self.script_seen = 0
+            return
+        at = datetime.fromisoformat(latest["at"]) if latest.get("at") else datetime.now()
+        if getattr(self, "script_seen", None) is None:
+            self.script_seen = latest["id"] if (datetime.now() - at).total_seconds() > 60 else 0
+        if latest["id"] <= self.script_seen or at > datetime.now() or getattr(self, "script_asked", False):
+            return
+        self.script_asked = True
+
+        def got(answer, error):
+            self.script_asked = False
+            if error or not isinstance(answer, list):
+                return
+            now = datetime.now()
+            due = [s for s in answer if s.get("id", 0) > self.script_seen and datetime.fromisoformat(s["at"]) <= now]
+            if not due:
+                return
+            self.script_seen = max(s["id"] for s in due)
+            if not self.window_settings.get("show_scripts", True):
+                return
+            if getattr(self, "script_window", None) is None:
+                self.script_window = scripts.ScriptWindow(self)
+            fresh = not self.script_window.isVisible()
+            for script in due:
+                self.script_window.add(script)
+            if fresh:
+                self.script_window.showMaximized()
+                if self.window_settings.get("script_mic"):
+                    self.script_window.open_mic()
+            self.script_window.raise_()
+            self.script_window.activateWindow()
+
+        self.api.call("GET", "/scripts", done=got)
+
     def show_online(self, answer, error):
         """The bottom bar's RadiQ Online light: green linked, amber a problem (the breaks kept here still air)."""
         state = (answer or {}).get("state") if isinstance(answer, dict) else None
@@ -5448,6 +5488,7 @@ class StudioWindow(QMainWindow):
             self.load_carts()
         self.meter.set_levels(status.get("level_db") or [])
         self.show_limiting(status)
+        self.watch_scripts(status.get("script"))
         self.engine_label.setText("● Engine online")
         self.engine_label.setStyleSheet(f"color: {theme.GREEN};")
         self.engine_label.setToolTip(f"{self.api.base}  ·  engine {status.get('version')}  ·  pid {status.get('pid')}")

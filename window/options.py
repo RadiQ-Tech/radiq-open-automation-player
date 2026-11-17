@@ -25,7 +25,8 @@ WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": Fal
                    "check_updates": True, "update_address": updates.DEFAULT_ADDRESS, "last_update_check": "", "skipped_version": "",
                    "library_columns": [], "browser_folder": "", "engine_with_window": True,
                    "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False, "event_alert_seconds": 10, "close_to_tray": False, "restart_window": False,
-                   "event_grid_minutes": 30, "window_geometry": ""}
+                   "event_grid_minutes": 30, "window_geometry": "",
+                   "show_scripts": True, "script_mic": False}
 
 
 def load_window_settings(path):
@@ -297,10 +298,17 @@ class OptionsDialog(QDialog):
                        "nothing is downloaded or installed by itself. The download opens in the browser.")))
 
     def build_events(self):
+        self.show_scripts = QCheckBox("Show scripts to read on air at their time (mentions)")
+        self.script_mic = QCheckBox("Open mic 1 while a script is shown (the music dips under it)")
+        self.show_scripts.toggled.connect(self.script_mic.setEnabled)
         return page(group("Reminder", ("Remind me before an event", self.event_alert),
                           hint("A calm reminder this many seconds before an event: the countdown at the top turns blue and a "
                                "line across the window says what comes up, when and how. No sound (it would go on air). "
-                               "Off: no reminder.")))
+                               "Off: no reminder.")),
+                    group("Scripts", self.show_scripts, self.script_mic,
+                          hint("An event whose file is a script (a mention's PDF from RadiQ Online, or a .pdf or .txt you "
+                               "add) opens full-size at its time, a tab each, for the presenter to read. Done reading "
+                               "closes it (and the mic, if it opened it). What is playing goes on.")))
 
     def build_connection(self):
         self.radiq_status = QLabel("Checking…")
@@ -712,6 +720,9 @@ class OptionsDialog(QDialog):
         for key in ("confirm_stop", "confirm_clear_queue", "confirm_delete_event"):
             getattr(self, key).setChecked(bool(settings[key]))
         self.event_alert.setValue(int(settings["event_alert_seconds"]))
+        self.show_scripts.setChecked(settings.get("show_scripts", True) is not False)
+        self.script_mic.setChecked(bool(settings.get("script_mic")))
+        self.script_mic.setEnabled(self.show_scripts.isChecked())
         self.check_updates.setChecked(bool(settings["check_updates"]))
         address = settings["update_address"] or ""
         self.update_address.setText("" if address == updates.DEFAULT_ADDRESS else address)
@@ -797,6 +808,7 @@ class OptionsDialog(QDialog):
                         restart_window=self.restart_window.isChecked(),
                         confirm_stop=self.confirm_stop.isChecked(), confirm_clear_queue=self.confirm_clear_queue.isChecked(),
                         confirm_delete_event=self.confirm_delete_event.isChecked(), event_alert_seconds=self.event_alert.value(),
+                        show_scripts=self.show_scripts.isChecked(), script_mic=self.script_mic.isChecked(),
                         theme=self.theme_box.currentData(), check_updates=self.check_updates.isChecked(),
                         update_address=self.update_address.text().strip() or updates.DEFAULT_ADDRESS)
         theme_changed = settings["theme"] != self.saved_window["theme"]

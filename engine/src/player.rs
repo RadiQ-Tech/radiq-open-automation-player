@@ -400,6 +400,8 @@ struct State {
     removed: VecDeque<(String, NaiveDateTime)>,
     /// Planned hours (voice tracking ahead).
     plans: plans::Plans,
+    /// Scripts to read on air (screen events: a mention's PDF...), newest last; the window shows each at its time.
+    scripts: VecDeque<Value>,
 }
 
 /// What the music scheduler picks with (`Engine::picker`, `Engine::pick`).
@@ -622,6 +624,7 @@ impl Engine {
                 edited: false,
                 removed: VecDeque::new(),
                 plans,
+                scripts: VecDeque::new(),
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -1925,7 +1928,7 @@ impl Engine {
         let files = sounds(&event.files);
         if files.is_empty() {
             // a screen event (a presenter's script) or a playlist with nothing in it: what is playing goes on
-            self.log(&format!("event \"{}\" has nothing to play", event.name));
+            self.show_script(st, event, at);
             return;
         }
         let now = self.clock.now_frame();
@@ -1992,12 +1995,44 @@ impl Engine {
         }
     }
 
+    /// A screen event: its scripts (files that aren't sound: a mention's PDF...) for the window to show at `at`.
+    /// A mention from RadiQ Online is reported as aired then (as RadiQ Desktop does: it's read on air).
+    fn show_script(&self, st: &mut State, event: &Event, at: NaiveDateTime) {
+        let files: Vec<&String> = event.files.iter().filter(|f| !f.trim().is_empty() && !schedule::is_playlist(f)).collect();
+        if files.is_empty() {
+            self.log(&format!("event \"{}\" has nothing to play", event.name));
+            return;
+        }
+        let id = Self::new_id(st);
+        let titles: Vec<String> = event.titles.clone().filter(|t| t.len() == files.len()).unwrap_or_else(|| {
+            files.iter().map(|f| std::path::Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()).collect()
+        });
+        st.scripts.push_back(json!({
+            "id": id, "event_id": event.id, "name": event.name, "files": files, "titles": titles,
+            "at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "category": event.category, "source": event.source,
+        }));
+        while st.scripts.len() > 20 {
+            st.scripts.pop_front();
+        }
+        self.log(&format!("event \"{}\": a script to read on air ({})", event.name, files.len()));
+        if event.source.as_deref() == Some(crate::online::SOURCE) {
+            if let Some(key) = &event.key {
+                self.online.aired(key, at);
+            }
+        }
+    }
+
+    /// GET /api/scripts: the scripts shown lately (newest last).
+    pub fn scripts(&self) -> Value {
+        json!(self.lock().scripts.iter().cloned().collect::<Vec<_>>())
+    }
+
     /// Puts an event's files next in the queue: they play when the current song ends.
     fn fire_soft(&self, st: &mut State, event: &Event, at: NaiveDateTime) {
         st.fired.insert(event.id, at);
         let files = sounds(&event.files);
         if files.is_empty() {
-            self.log(&format!("event \"{}\" has nothing to play", event.name));
+            self.show_script(st, event, at);
             return;
         }
         self.unschedule(st, 0);
@@ -2105,6 +2140,7 @@ impl Engine {
                 "clock": music.clock_at(wall).map(|c| c.name.clone()),
             },
             "last_error": st.last_error,
+            "script": st.scripts.back().map(|s| json!({"id": s["id"], "at": s["at"]})),
         })
     }
 
