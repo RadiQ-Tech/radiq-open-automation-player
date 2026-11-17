@@ -444,6 +444,8 @@ pub struct Engine {
     pub radiq_contact: Mutex<Option<RadiqContact>>,
     pub library: Arc<Library>,
     pub loudness: Arc<Loudness>,
+    /// RadiQ Online, linked directly (online.rs).
+    pub online: crate::online::Online,
     pub music: Mutex<Setup>,
     carts: Mutex<Carts>,
     /// Mic 1 (voice tracks are recorded from it)...
@@ -581,6 +583,7 @@ impl Engine {
             carts: Mutex::new(carts),
             library,
             loudness,
+            online: crate::online::Online::new(&data_dir),
             music: Mutex::new(music),
             clock,
             data_dir,
@@ -1027,6 +1030,11 @@ impl Engine {
         }
         for play in played {
             self.log(&format!("on air: {} ({})", play.title, play.file));
+            // a break from RadiQ Online: its proof of play
+            if let Some(key) = play.event_id.and_then(|id| st.events.iter().find(|e| e.id == id))
+                .filter(|e| e.source.as_deref() == Some(crate::online::SOURCE)).and_then(|e| e.key.clone()) {
+                self.online.played(&key, &play.file, &play.start_time);
+            }
             if !play.category.as_deref().is_some_and(|c| c.starts_with("Jingle button")) {
                 *self.on_air_title.lock().unwrap() = Some(play.title.clone());
                 for shared in self.stream_shared.lock().unwrap().iter() {
@@ -2435,6 +2443,13 @@ impl Engine {
 
     pub fn add_event(&self, mut event: Event) -> ApiResult {
         event.validate().map_err(bad)?;
+        if event.source.as_deref() == Some(crate::online::DESKTOP_SOURCE) && self.config.lock().unwrap().online.enabled {
+            return Err((409, "this player gets its ad breaks from RadiQ Online directly (Settings › RadiQ Online): RadiQ Desktop's \
+                              would air every ad twice. Turn off RadiQ Desktop's link to this player".into()));
+        }
+        if event.source.as_deref() == Some(crate::online::SOURCE) {
+            return Err(bad("events from RadiQ Online are made by the player itself"));
+        }
         self.loudness.request(&sounds(&event.files), true);
         let mut st = self.lock();
         event.id = Self::new_id(&mut st);
@@ -2460,6 +2475,9 @@ impl Engine {
         let Some(old) = st.events.iter().position(|e| e.id == id) else {
             return Err((404, "no such event".into()));
         };
+        if st.events[old].source.as_deref() == Some(crate::online::SOURCE) {
+            return Err((409, "this break comes from RadiQ Online: change it there (the next sync brings it)".into()));
+        }
         event.id = id;
         if event.source.is_none() {
             event.source = st.events[old].source.clone();
@@ -2496,8 +2514,146 @@ impl Engine {
         Ok(json!({"ids": st.events.iter().map(|e| e.id).collect::<Vec<_>>()}))
     }
 
+    /// RadiQ Online's breaks as the engine's events (`source` online::SOURCE, found again by `key`): the ones
+    /// unchanged keep their id, changed ones are updated, the rest added or removed. While the link is on, RadiQ
+    /// Desktop's events are turned off (they would air every ad twice); returns how many were.
+    pub fn set_online_events(&self, wanted: Vec<Event>) -> usize {
+        let mut files = Vec::new();
+        let mut st = self.lock();
+        let now = Local::now().naive_local();
+        let mut changed = false;
+        let wanted_keys: std::collections::HashSet<String> = wanted.iter().filter_map(|e| e.key.clone()).collect();
+        let before = st.events.len();
+        let gone: Vec<u64> = st.events.iter()
+            .filter(|e| e.source.as_deref() == Some(crate::online::SOURCE) && !e.key.as_ref().is_some_and(|k| wanted_keys.contains(k)))
+            .map(|e| e.id).collect();
+        st.events.retain(|e| !gone.contains(&e.id));
+        for id in &gone {
+            st.fired.remove(id);
+        }
+        changed |= st.events.len() != before;
+        for mut event in wanted {
+            let found = st.events.iter().position(|e| e.source.as_deref() == Some(crate::online::SOURCE) && e.key == event.key);
+            match found {
+                Some(i) => {
+                    event.id = st.events[i].id;
+                    if st.events[i] != event {
+                        files.extend(sounds(&event.files));
+                        st.events[i] = event;
+                        changed = true;
+                    }
+                }
+                None => {
+                    event.id = Self::new_id(&mut st);
+                    // a break whose time already passed today isn't played late
+                    if let Some(at) = event.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS)) {
+                        if at < now {
+                            st.fired.insert(event.id, at);
+                        }
+                    }
+                    files.extend(sounds(&event.files));
+                    st.events.push(event);
+                    changed = true;
+                }
+            }
+        }
+        let mut desktop_off = 0;
+        for event in st.events.iter_mut().filter(|e| e.source.as_deref() == Some(crate::online::DESKTOP_SOURCE) && e.enabled) {
+            event.enabled = false;
+            desktop_off += 1;
+        }
+        if desktop_off > 0 {
+            changed = true;
+            self.log(&format!("RadiQ Online is linked directly: {desktop_off} of RadiQ Desktop's events turned off (every ad would air twice)"));
+        }
+        if changed {
+            self.save_events(&st);
+        }
+        drop(st);
+        self.loudness.request(&files, true);
+        desktop_off
+    }
+
+    /// The link turned off: its breaks go (RadiQ Desktop's events, turned off by it, come back on).
+    fn drop_online_events(&self) {
+        let mut st = self.lock();
+        let gone: Vec<u64> = st.events.iter().filter(|e| e.source.as_deref() == Some(crate::online::SOURCE)).map(|e| e.id).collect();
+        st.events.retain(|e| !gone.contains(&e.id));
+        for id in &gone {
+            st.fired.remove(id);
+        }
+        let mut back = 0;
+        for event in st.events.iter_mut().filter(|e| e.source.as_deref() == Some(crate::online::DESKTOP_SOURCE) && !e.enabled) {
+            event.enabled = true;
+            back += 1;
+        }
+        if !gone.is_empty() || back > 0 {
+            self.save_events(&st);
+            self.log(&format!("RadiQ Online unlinked: {} of its breaks removed{}", gone.len(),
+                              if back > 0 { format!(", {back} of RadiQ Desktop's events back on") } else { String::new() }));
+        }
+    }
+
+    /// GET /api/online: the settings (the key never given back: `has_key`) and the link's state.
+    pub fn online_json(&self) -> Value {
+        let config = self.config.lock().unwrap().online.clone();
+        let mut answer = serde_json::to_value(&config).unwrap_or_default();
+        answer["has_key"] = json!(!config.api_key.is_empty());
+        answer.as_object_mut().map(|o| o.remove("api_key"));
+        answer["state"] = self.online.state_json(&config);
+        answer
+    }
+
+    /// POST /api/online: saves the settings (a key left out is kept) and syncs at once when linked.
+    pub fn set_online(&self, mut online: crate::online::OnlineConfig) -> ApiResult {
+        let was = {
+            let config = self.config.lock().unwrap();
+            if online.api_key.trim().is_empty() {
+                online.api_key = config.online.api_key.clone();
+            }
+            config.online.enabled
+        };
+        online.validate().map_err(bad)?;
+        {
+            let mut config = self.config.lock().unwrap();
+            config.online = online.clone();
+            config.save(&self.data_dir);
+        }
+        if online.enabled {
+            self.log(if was { "RadiQ Online settings changed" } else { "RadiQ Online linked directly" });
+            self.online.sync_soon();
+        } else if was {
+            self.drop_online_events();
+        }
+        Ok(self.online_json())
+    }
+
+    /// POST /api/online/test: these settings (or the saved ones; the saved key when none is given) reach the station.
+    pub fn test_online(&self, body: &Value) -> ApiResult {
+        let mut online = self.config.lock().unwrap().online.clone();
+        if body.is_object() && !body.as_object().unwrap().is_empty() {
+            let mut given: crate::online::OnlineConfig = serde_json::from_value(body.clone()).map_err(|e| bad(e.to_string()))?;
+            if given.api_key.trim().is_empty() {
+                given.api_key = online.api_key.clone();
+            }
+            online = given;
+        }
+        Ok(crate::online::test(&online))
+    }
+
+    pub fn sync_online(&self) -> ApiResult {
+        if !self.config.lock().unwrap().online.enabled {
+            return Err((409, "RadiQ Online isn't linked (Settings › RadiQ Online)".into()));
+        }
+        self.online.sync_soon();
+        Ok(json!({"syncing": true}))
+    }
+
     pub fn delete_event(&self, id: u64) -> ApiResult {
         let mut st = self.lock();
+        if st.events.iter().any(|e| e.id == id && e.source.as_deref() == Some(crate::online::SOURCE)) {
+            return Err((409, "this break comes from RadiQ Online: change it there (the next sync brings it)".into()));
+        }
         let before = st.events.len();
         st.events.retain(|e| e.id != id);
         if st.events.len() == before {

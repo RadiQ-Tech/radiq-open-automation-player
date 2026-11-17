@@ -327,6 +327,34 @@ no dead air. RadiQ's events still cut in as before; the music goes on after them
 - A soft event due less than 1 s after the next item would start plays instead of it (RadiQ takes a
   play up to 120 s early), so a song doesn't start a moment before it and keep it waiting.
 
+## RadiQ Online (linked directly)
+
+A station on RadiQ Player needs no RadiQ Desktop: the engine talks to RadiQ Online itself (`online.rs`, a thread),
+with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-api-key`).
+
+- `GET /api/online`: `{enabled, api_url, station, has_key, sync_minutes, hard_breaks, state}` (the key is never
+  given back). `state`: `connected`, `syncing`, `error`, `message`, `last_sync`, `last_sent`, `version`,
+  `breaks_today`, `breaks_tomorrow`, `ads`, `ads_ready`, `missing` (titles whose file isn't ready),
+  `plays_waiting`, `desktop_events_off`.
+- `POST /api/online` the same fields (`api_key` empty keeps the saved one); linked, it syncs at once. Unlinked, its
+  events are removed and RadiQ Desktop's come back on. 400 for a bad address, or no station/key when enabled.
+- `POST /api/online/test` (settings, or `{}` for the saved ones): `{connected, message}`
+  (`GET desktop/connection/`).
+- `POST /api/online/sync`: sync now (409 when not linked).
+
+Each sync: `GET ads/desktop_api?recordings=1`, `GET event/desktop_api/blocks?scope=week&recordings=1&version=V`
+("unchanged" keeps the week held), the files downloaded into `online/ads/` and checked (decodes, or a PDF), then
+today's and tomorrow's breaks made events with `source: "radiq-online"` and `key` (date, break): one hard event
+per break (its jingles in order), a program at its `start_time` from its `studio_path`; mentions are left for
+later. They can't be changed or deleted through `/api/events` (409). While linked, events with `source: "radiq"`
+(RadiQ Desktop's adapter) are turned off and new ones refused (409): every ad would air twice. The week is kept in
+`online/state.json`; after midnight the next day's breaks come from it, offline too.
+
+Proof of play: each ad of those events that goes on air is sent to `POST played/ads` (`uuid`, `ad_id`, `title`,
+`category`, `played_at` the real start with its offset, `status: "played"`, `device`, `transaction_detail_id`,
+`break_time`, `player: "radiqplayer"`), kept in `online/plays.json` until RadiQ Online accepts or rejects it.
+`POST desktop/status` every minute (the device, the version, plays waiting, the programs' recordings found).
+
 ## Running unattended
 
 - `radiq-engine --supervise` runs the engine under a watchdog: started again if it exits with an

@@ -1,0 +1,830 @@
+//! RadiQ Online, linked directly: a station on RadiQ Player needs no RadiQ Desktop. The player uses the same
+//! endpoints RadiQ Desktop does (`{api_url}/{station}/...`, the station's API key in `x-api-key`):
+//!   GET  ads/desktop_api?recordings=1                         the ads (file_url to download; a program's studio_path)
+//!   GET  event/desktop_api/blocks?scope=week&recordings=1&version=V   the week of breaks ("unchanged" when V is current)
+//!   POST played/ads                                           proof of play (uuid each; kept until accepted or rejected)
+//!   POST desktop/status                                       this PC and player, for RadiQ Online's support view
+//!   GET  desktop/connection/                                  the link test
+//! A thread (`run`) syncs every `sync_minutes`, downloads and checks the ad files, keeps the week on this PC
+//! (online/state.json) and makes today's and tomorrow's breaks the engine's own events (`source` "radiq-online",
+//! `key` the date and break): they air with or without internet, and roll on after midnight from the copy here.
+//! What they play is reported from the play log (`Engine::online_played`), held in online/plays.json until RadiQ
+//! Online answers for it.
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeZone};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::schedule::Event;
+
+/// The events made from RadiQ Online's breaks.
+pub const SOURCE: &str = "radiq-online";
+/// The events RadiQ Desktop adds (its RadiQ Player adapter): off while the direct link is on, or every ad would air twice.
+pub const DESKTOP_SOURCE: &str = "radiq";
+pub const DEFAULT_API: &str = "https://api.radiq.io/api";
+/// Proof of play sent at once, at most (the server takes 500).
+const BATCH: usize = 200;
+/// How long a play waits to be sent after it aired (a few go together).
+const SEND_AFTER: Duration = Duration::from_secs(5);
+
+fn default_api() -> String {
+    DEFAULT_API.into()
+}
+fn default_sync_minutes() -> u32 {
+    5
+}
+fn yes() -> bool {
+    true
+}
+
+/// Settings › RadiQ Online (config.json `online`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct OnlineConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// RadiQ Online's API, e.g. https://api.radiq.io/api.
+    #[serde(default = "default_api")]
+    pub api_url: String,
+    /// The station's account id (as RadiQ Desktop's Settings › RadiQ Online calls it).
+    #[serde(default)]
+    pub station: String,
+    /// Kept in config.json; the API never gives it back (`has_key`).
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_sync_minutes")]
+    pub sync_minutes: u32,
+    /// Breaks start on the dot (fading out the song), else after the current song.
+    #[serde(default = "yes")]
+    pub hard_breaks: bool,
+}
+
+impl Default for OnlineConfig {
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("defaults")
+    }
+}
+
+impl OnlineConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        let api = self.api_url.trim();
+        if !(api.starts_with("https://") || api.starts_with("http://")) {
+            return Err("api_url must start with https://".into());
+        }
+        if self.station.trim().contains(['/', ' ', '?', '#']) {
+            return Err("station is the account id alone (no / or spaces)".into());
+        }
+        if self.enabled && (self.station.trim().is_empty() || self.api_key.trim().is_empty()) {
+            return Err("to link, the station's account id and API key are needed".into());
+        }
+        if !(1..=60).contains(&self.sync_minutes) {
+            return Err("sync_minutes is 1 to 60".into());
+        }
+        Ok(())
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/{}/{}", self.api_url.trim().trim_end_matches('/'), self.station.trim(), path)
+    }
+}
+
+/// An ad as RadiQ Online sent it, and its file on this PC.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Ad {
+    pub id: u64,
+    pub title: String,
+    pub category: String,
+    #[serde(default)]
+    pub file_url: Option<String>,
+    /// A program's recording on the studio PC (played from there, not downloaded).
+    #[serde(default)]
+    pub studio_path: Option<String>,
+    /// The file it plays, once downloaded and checked (or the recording found).
+    #[serde(default)]
+    pub file: Option<String>,
+    /// Why its file isn't ready.
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+/// What is kept on this PC (online/state.json): it airs from this without internet.
+#[derive(Serialize, Deserialize, Default)]
+struct Stored {
+    #[serde(default)]
+    version: Option<String>,
+    /// The week of breaks as sent: {id, day, date, time, events: [{ad_id, ad_title, transaction_detail_id, start_time, ...}]}.
+    #[serde(default)]
+    blocks: Vec<Value>,
+    #[serde(default)]
+    ads: BTreeMap<u64, Ad>,
+    /// The last sync that reached RadiQ Online (ISO 8601).
+    #[serde(default)]
+    last_sync: Option<String>,
+}
+
+/// What an event made from a break plays, to report it: the break's time and its ads in order.
+#[derive(Clone, Debug)]
+struct Link {
+    break_time: String,
+    entries: Vec<Entry>,
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    file: String,
+    ad_id: u64,
+    title: String,
+    category: String,
+    detail: Option<u64>,
+    claimed: bool,
+}
+
+#[derive(Default)]
+struct Status {
+    connected: Option<bool>,
+    message: Option<String>,
+    error: Option<String>,
+    syncing: bool,
+    last_sent: Option<String>,
+    /// RadiQ Desktop's events turned off (the double-ads guard).
+    desktop_off: usize,
+    /// The day the events were last made for (they roll on after midnight).
+    applied_for: Option<NaiveDate>,
+    breaks: [usize; 2],
+}
+
+pub struct Online {
+    dir: PathBuf,
+    stored: Mutex<Stored>,
+    links: Mutex<HashMap<String, Link>>,
+    outbox: Mutex<Vec<Value>>,
+    status: Mutex<Status>,
+    /// (sync asked, send asked), and the thread's wake-up.
+    wake: (Mutex<(bool, bool)>, Condvar),
+    counter: AtomicU64,
+}
+
+fn read<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn write(path: &Path, value: &impl Serialize) {
+    if let Ok(text) = serde_json::to_string(value) {
+        let temp = path.with_extension("tmp");
+        if std::fs::write(&temp, text).is_ok() {
+            let _ = std::fs::rename(&temp, path);
+        }
+    }
+}
+
+fn iso_now() -> String {
+    Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+pub fn device() -> String {
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "studio".into())
+}
+
+impl Online {
+    pub fn new(data_dir: &Path) -> Online {
+        let dir = data_dir.join("online");
+        let _ = std::fs::create_dir_all(dir.join("ads"));
+        Online {
+            stored: Mutex::new(read(&dir.join("state.json"))),
+            outbox: Mutex::new(read(&dir.join("plays.json"))),
+            dir,
+            links: Mutex::new(HashMap::new()),
+            status: Mutex::new(Status::default()),
+            wake: (Mutex::new((true, true)), Condvar::new()),
+            counter: AtomicU64::new(0),
+        }
+    }
+
+    /// Asks the thread to sync now (and send what waits).
+    pub fn sync_soon(&self) {
+        *self.wake.0.lock().unwrap() = (true, true);
+        self.wake.1.notify_all();
+    }
+
+    fn send_soon(&self) {
+        self.wake.0.lock().unwrap().1 = true;
+        self.wake.1.notify_all();
+    }
+
+    fn save(&self) {
+        write(&self.dir.join("state.json"), &*self.stored.lock().unwrap());
+    }
+
+    fn save_outbox(&self, outbox: &[Value]) {
+        write(&self.dir.join("plays.json"), &outbox);
+    }
+
+    /// For GET /api/online.
+    pub fn state_json(&self, config: &OnlineConfig) -> Value {
+        let status = self.status.lock().unwrap();
+        let stored = self.stored.lock().unwrap();
+        let wanted = wanted_ads(&stored.blocks, Local::now().date_naive());
+        let missing: Vec<&str> = stored.ads.values().filter(|a| wanted.contains(&a.id) && a.file.is_none() && a.category != "mention")
+            .map(|a| a.title.as_str()).collect();
+        json!({
+            "enabled": config.enabled,
+            "connected": if config.enabled { status.connected } else { None },
+            "message": status.message,
+            "error": if config.enabled { status.error.clone() } else { None },
+            "syncing": status.syncing,
+            "last_sync": stored.last_sync,
+            "last_sent": status.last_sent,
+            "version": stored.version,
+            "breaks_today": status.breaks[0],
+            "breaks_tomorrow": status.breaks[1],
+            "ads": stored.ads.len(),
+            "ads_ready": stored.ads.values().filter(|a| a.file.is_some()).count(),
+            "missing": missing,
+            "plays_waiting": self.outbox.lock().unwrap().len(),
+            "desktop_events_off": status.desktop_off,
+        })
+    }
+
+    /// A play of an event made from a break: queued for RadiQ Online (proof of play).
+    pub fn played(&self, key: &str, file: &str, start: &str) {
+        let row = {
+            let mut links = self.links.lock().unwrap();
+            let Some(link) = links.get_mut(key) else { return };
+            let same = |e: &Entry| e.file.eq_ignore_ascii_case(file);
+            let index = link.entries.iter().position(|e| same(e) && !e.claimed).or_else(|| link.entries.iter().position(same));
+            let Some(index) = index else { return };
+            let entry = &mut link.entries[index];
+            entry.claimed = true;
+            let played_at = NaiveDateTime::parse_from_str(start, "%Y-%m-%dT%H:%M:%S%.f")
+                .ok()
+                .and_then(|t| Local.from_local_datetime(&t).single())
+                .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
+                .unwrap_or_else(iso_now);
+            let n = self.counter.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            json!({
+                "uuid": format!("rp-{:x}-{:x}-{n}", hash(&device()), nanos),
+                "ad_id": entry.ad_id,
+                "title": entry.title,
+                "category": entry.category,
+                "played_at": played_at,
+                "status": "played",
+                "device": device(),
+                "transaction_detail_id": entry.detail,
+                "break_time": link.break_time,
+                "player": "radiqplayer",
+            })
+        };
+        let mut outbox = self.outbox.lock().unwrap();
+        outbox.push(row);
+        self.save_outbox(&outbox);
+        drop(outbox);
+        self.send_soon();
+    }
+}
+
+fn hash(text: &str) -> u32 {
+    text.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
+}
+
+fn curl() -> Command {
+    let mut command = Command::new("curl");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // no console window
+    }
+    command
+}
+
+/// A request to RadiQ Online: (HTTP code, body).
+fn request(config: &OnlineConfig, method: &str, path: &str, body: Option<&Value>, seconds: u32) -> Result<(u16, String), String> {
+    let mut command = curl();
+    command.args(["-s", "-S", "-m", &seconds.to_string(), "-X", method, "-w", "\n%{http_code}", "-H", "Accept: application/json"]);
+    command.args(["-H", &format!("x-api-key: {}", config.api_key.trim()), "-H", "X-RadiQ-Client: RadiQ Player"]);
+    if body.is_some() {
+        command.args(["-H", "Content-Type: application/json", "--data-binary", "@-"]);
+    }
+    command.arg(config.url(path));
+    command.stdin(if body.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| format!("can't run curl: {e}"))?;
+    if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {
+        let _ = stdin.write_all(body.to_string().as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("curl: {e}"))?;
+    if !out.status.success() {
+        let error = String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("curl: ").to_string();
+        return Err(if error.is_empty() { "can't reach RadiQ Online".into() } else { format!("can't reach RadiQ Online: {error}") });
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let (body, code) = text.rsplit_once('\n').unwrap_or(("", text.as_str()));
+    Ok((code.trim().parse().unwrap_or(0), body.to_string()))
+}
+
+/// A JSON answer, or what went wrong (401: the key).
+fn get_json(config: &OnlineConfig, path: &str, seconds: u32) -> Result<Value, String> {
+    let (code, body) = request(config, "GET", path, None, seconds)?;
+    match code {
+        200..=299 => serde_json::from_str(&body).map_err(|_| "RadiQ Online's answer wasn't JSON (is the address right?)".to_string()),
+        401 | 403 => Err("RadiQ Online refused the API key".into()),
+        404 => Err("RadiQ Online doesn't know this station (check the account id and address)".into()),
+        _ => Err(format!("RadiQ Online answered {code}")),
+    }
+}
+
+/// POST /api/online/test: the link with these settings (RadiQ Desktop's check: "successfully connected").
+pub fn test(config: &OnlineConfig) -> Value {
+    if config.station.trim().is_empty() || config.api_key.trim().is_empty() {
+        return json!({"connected": false, "message": "Fill in the account id and the API key"});
+    }
+    match get_json(config, "desktop/connection/", 15) {
+        Ok(answer) => {
+            let message = answer["message"].as_str().unwrap_or("").to_string();
+            let ok = message.to_lowercase().contains("successfully connected");
+            json!({"connected": ok, "message": if ok { message } else if message.is_empty() { "RadiQ Online answered, but not as expected".into() } else { message }})
+        }
+        Err(e) => json!({"connected": false, "message": e}),
+    }
+}
+
+/// The ads today's and tomorrow's breaks hold.
+fn wanted_ads(blocks: &[Value], today: NaiveDate) -> std::collections::HashSet<u64> {
+    let dates = [today.to_string(), (today + chrono::Duration::days(1)).to_string()];
+    blocks
+        .iter()
+        .filter(|b| b["date"].as_str().is_some_and(|d| dates.iter().any(|x| x == d)))
+        .flat_map(|b| b["events"].as_array().cloned().unwrap_or_default())
+        .filter_map(|e| number(&e["ad_id"]))
+        .collect()
+}
+
+fn number(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.trim().to_string(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// "09:30" or "09:30:15" -> "HH:MM:SS".
+fn clock_time(text: &str) -> Option<String> {
+    crate::schedule::parse_time(text).map(|t| t.format("%H:%M:%S").to_string())
+}
+
+/// The file name a download is kept under (the URL's last part, made safe).
+fn file_name(url: &str) -> Option<String> {
+    let last = url.split(['?', '#']).next()?.rsplit('/').next()?;
+    let decoded = percent_decode(last);
+    let clean: String = decoded.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).collect();
+    let clean = clean.trim().trim_matches('.').to_string();
+    (!clean.is_empty()).then_some(clean)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// A downloaded file is usable: audio that decodes, or a PDF script (a mention).
+fn check_file(path: &Path) -> Result<(), String> {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size == 0 {
+        return Err("the download is empty".into());
+    }
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        let mut head = [0u8; 5];
+        use std::io::Read;
+        let ok = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"%PDF-";
+        return if ok { Ok(()) } else { Err("the download isn't a PDF".into()) };
+    }
+    let info = crate::deck::probe(&path.to_string_lossy()).map_err(|e| format!("the download isn't audio that plays ({e})"))?;
+    if info.frames == Some(0) {
+        return Err("the download has no sound".into());
+    }
+    Ok(())
+}
+
+/// Downloads an ad's file into online/ads (a temporary name until it is checked).
+fn download(url: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = dir.join(name);
+    let temp = dir.join(format!("{name}.part"));
+    let out = curl()
+        .args(["-s", "-S", "-f", "-L", "--retry", "2", "-m", "600", "-o"])
+        .arg(&temp)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("can't run curl: {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&temp);
+        let error = String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("curl: ").to_string();
+        return Err(format!("download failed: {error}"));
+    }
+    // checked under its own name (the decoder goes by the extension)
+    let checking = dir.join(format!("checking-{name}"));
+    let _ = std::fs::rename(&temp, &checking);
+    match check_file(&checking) {
+        Ok(()) => {
+            std::fs::rename(&checking, &path).map_err(|e| e.to_string())?;
+            Ok(path)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&checking);
+            Err(e)
+        }
+    }
+}
+
+/// The events today's and tomorrow's breaks make (`key` set), with what each plays for the proof of play.
+fn desired(stored: &Stored, today: NaiveDate, hard: bool) -> (Vec<Event>, HashMap<String, Link>, [usize; 2]) {
+    let mut events = Vec::new();
+    let mut links = HashMap::new();
+    let mut breaks = [0usize; 2];
+    for (n, date) in [today, today + chrono::Duration::days(1)].into_iter().enumerate() {
+        let day = date.to_string();
+        let weekday = date.weekday().number_from_monday();
+        for block in stored.blocks.iter().filter(|b| b["date"].as_str() == Some(day.as_str())) {
+            let Some(time) = clock_time(&text(&block["time"])) else { continue };
+            let block_id = text(&block["id"]);
+            let mut jingles = Vec::new();
+            for e in block["events"].as_array().cloned().unwrap_or_default() {
+                let Some(ad) = number(&e["ad_id"]).and_then(|id| stored.ads.get(&id)) else { continue };
+                let entry = Entry {
+                    file: ad.file.clone().unwrap_or_default(),
+                    ad_id: ad.id,
+                    title: if ad.title.is_empty() { text(&e["ad_title"]) } else { ad.title.clone() },
+                    category: ad.category.clone(),
+                    detail: number(&e["transaction_detail_id"]),
+                    claimed: false,
+                };
+                match ad.category.as_str() {
+                    // a program from its recording on this PC, at its own time in the break
+                    "program" => {
+                        let Some(file) = ad.file.clone() else { continue };
+                        let at = clock_time(&text(&e["start_time"])).unwrap_or_else(|| time.clone());
+                        let key = format!("{day} {block_id} program {} {at}", ad.id);
+                        links.insert(key.clone(), Link { break_time: time[..5].to_string(), entries: vec![entry] });
+                        events.push(event(&key, &ad.title, &at, weekday, &day, vec![file], true, "program"));
+                    }
+                    // a mention is read by the presenter (its script): later (phase 2)
+                    "mention" => {}
+                    _ => {
+                        if ad.file.is_some() {
+                            jingles.push(entry);
+                        }
+                    }
+                }
+            }
+            if !jingles.is_empty() {
+                let key = format!("{day} {block_id} break {time}");
+                let files = jingles.iter().map(|e| e.file.clone()).collect();
+                events.push(event(&key, &format!("Ad break {}", &time[..5]), &time, weekday, &day, files, hard, "jingle"));
+                links.insert(key, Link { break_time: time[..5].to_string(), entries: jingles });
+                breaks[n] += 1;
+            }
+        }
+    }
+    (events, links, breaks)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn event(key: &str, name: &str, time: &str, weekday: u32, day: &str, files: Vec<String>, hard: bool, category: &str) -> Event {
+    Event {
+        id: 0,
+        name: name.to_string(),
+        time: time.to_string(),
+        days: vec![weekday],
+        more_times: Vec::new(),
+        start_date: Some(day.to_string()),
+        end_date: Some(day.to_string()),
+        files,
+        hard,
+        enabled: true,
+        category: Some(category.to_string()),
+        source: Some(SOURCE.to_string()),
+        key: Some(key.to_string()),
+    }
+}
+
+/// The thread: syncs every `sync_minutes` (or when asked), sends the proof of play, and rolls the breaks on
+/// after midnight.
+pub fn run(engine: Arc<crate::player::Engine>) {
+    let online = &engine.online;
+    let mut next_sync = Instant::now();
+    let mut next_status = Instant::now();
+    loop {
+        let (sync_asked, send_asked) = {
+            let guard = online.wake.0.lock().unwrap();
+            let (mut guard, _) = online.wake.1.wait_timeout_while(guard, Duration::from_secs(10), |w| !w.0 && !w.1).unwrap();
+            std::mem::take(&mut *guard)
+        };
+        let config = engine.config.lock().unwrap().online.clone();
+        if !config.enabled {
+            next_sync = Instant::now();
+            continue;
+        }
+        let today = Local::now().date_naive();
+        if sync_asked || Instant::now() >= next_sync {
+            sync(&engine, &config);
+            next_sync = Instant::now() + Duration::from_secs(config.sync_minutes as u64 * 60);
+        } else if online.status.lock().unwrap().applied_for != Some(today) {
+            apply(&engine, &config); // after midnight: tomorrow's breaks from the copy here
+        }
+        if send_asked {
+            std::thread::sleep(SEND_AFTER); // a few plays go together
+        }
+        if !online.outbox.lock().unwrap().is_empty() && (send_asked || sync_asked || Instant::now() >= next_status) {
+            send_plays(&engine, &config);
+        }
+        if Instant::now() >= next_status {
+            next_status = Instant::now() + Duration::from_secs(60);
+            post_status(&engine, &config);
+        }
+    }
+}
+
+fn set_error(engine: &crate::player::Engine, error: Option<String>, connected: Option<bool>) {
+    let mut status = engine.online.status.lock().unwrap();
+    if error.is_some() && status.error != error {
+        engine.log(&format!("RadiQ Online: {}", error.as_deref().unwrap_or("")));
+    }
+    status.error = error;
+    if connected.is_some() {
+        status.connected = connected;
+    }
+}
+
+/// Fetches the ads and the week, downloads what's missing, and makes the events.
+pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
+    let online = &engine.online;
+    online.status.lock().unwrap().syncing = true;
+    let result = fetch(engine, config);
+    online.status.lock().unwrap().syncing = false;
+    match result {
+        Ok(message) => {
+            online.stored.lock().unwrap().last_sync = Some(iso_now());
+            online.save();
+            online.status.lock().unwrap().message = Some(message);
+            set_error(engine, None, Some(true));
+        }
+        Err(e) => {
+            let reached = !e.starts_with("can't reach");
+            set_error(engine, Some(e), Some(reached));
+        }
+    }
+    apply(engine, config); // from the copy here, synced or not
+    post_status(engine, config);
+}
+
+fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String, String> {
+    let online = &engine.online;
+    // the ads
+    let answer = get_json(config, "ads/desktop_api?recordings=1", 60)?;
+    let list = answer["ads"].as_array().ok_or("RadiQ Online sent no ads list")?;
+    {
+        let mut stored = online.stored.lock().unwrap();
+        let mut ads = BTreeMap::new();
+        for a in list {
+            let Some(id) = number(&a["id"]) else { continue };
+            let old = stored.ads.remove(&id);
+            let file_url = Some(text(&a["file_url"])).filter(|u| !u.is_empty());
+            let studio_path = Some(text(&a["studio_path"])).filter(|p| !p.is_empty());
+            let mut ad = Ad { id, title: text(&a["title"]), category: text(&a["category"]).to_lowercase(), file_url, studio_path, file: None, problem: None };
+            if let Some(path) = &ad.studio_path {
+                if Path::new(path).is_file() { ad.file = Some(path.clone()) } else { ad.problem = Some(format!("the recording isn't on this PC: {path}")) }
+            } else if let Some(old) = old.filter(|o| o.file_url == ad.file_url && o.file.as_deref().is_some_and(|f| Path::new(f).is_file())) {
+                ad.file = old.file;
+            }
+            ads.insert(id, ad);
+        }
+        stored.ads = ads;
+    }
+    // the week of breaks (only what changed since the version held)
+    let version = online.stored.lock().unwrap().version.clone();
+    let path = format!("event/desktop_api/blocks?scope=week&recordings=1{}", version.as_ref().map(|v| format!("&version={v}")).unwrap_or_default());
+    let week = get_json(config, &path, 60)?;
+    let changed = !week["unchanged"].as_bool().unwrap_or(false);
+    if changed {
+        let blocks = week["blocks"].as_array().cloned().ok_or("RadiQ Online sent no breaks")?;
+        let mut stored = online.stored.lock().unwrap();
+        stored.blocks = blocks;
+        stored.version = week["version"].as_str().map(String::from);
+    }
+    online.save();
+    // the files today's and tomorrow's breaks need, then the rest of the week's
+    let today = Local::now().date_naive();
+    let (soon, later): (Vec<Ad>, Vec<Ad>) = {
+        let stored = online.stored.lock().unwrap();
+        let wanted = wanted_ads(&stored.blocks, today);
+        let week: std::collections::HashSet<u64> = stored.blocks.iter().flat_map(|b| b["events"].as_array().cloned().unwrap_or_default()).filter_map(|e| number(&e["ad_id"])).collect();
+        stored.ads.values().filter(|a| a.file.is_none() && a.file_url.is_some() && a.studio_path.is_none() && week.contains(&a.id)).cloned().partition(|a| wanted.contains(&a.id))
+    };
+    let mut failed = 0;
+    let mut fetched = 0;
+    for ad in soon.into_iter().chain(later) {
+        let url = ad.file_url.clone().unwrap_or_default();
+        let Some(name) = file_name(&url) else { continue };
+        let name = format!("{}-{name}", ad.id); // two ads with one file name stay apart
+        let result = download(&url, &online.dir.join("ads"), &name);
+        let mut stored = online.stored.lock().unwrap();
+        if let Some(entry) = stored.ads.get_mut(&ad.id) {
+            match result {
+                Ok(path) => {
+                    entry.file = Some(path.to_string_lossy().to_string());
+                    entry.problem = None;
+                    fetched += 1;
+                }
+                Err(e) => {
+                    engine.log(&format!("RadiQ Online: {} ({}): {e}", ad.title, url));
+                    entry.problem = Some(e);
+                    failed += 1;
+                }
+            }
+        }
+    }
+    online.save();
+    let stored = online.stored.lock().unwrap();
+    let mut message = format!("{} ads, {} breaks this week{}", stored.ads.len(), stored.blocks.len(), if changed { "" } else { " (unchanged)" });
+    if fetched > 0 {
+        message.push_str(&format!(", {fetched} downloaded"));
+    }
+    if failed > 0 {
+        message.push_str(&format!(", {failed} couldn't be downloaded (tried again next sync)"));
+    }
+    Ok(message)
+}
+
+/// Makes today's and tomorrow's breaks the engine's events (only what changed), from the copy on this PC.
+pub fn apply(engine: &crate::player::Engine, config: &OnlineConfig) {
+    let online = &engine.online;
+    let today = Local::now().date_naive();
+    let (events, links, breaks) = desired(&online.stored.lock().unwrap(), today, config.hard_breaks);
+    {
+        let mut kept = online.links.lock().unwrap();
+        // what was already reported stays claimed
+        let mut links = links;
+        for (key, link) in links.iter_mut() {
+            if let Some(old) = kept.get(key) {
+                for (entry, was) in link.entries.iter_mut().zip(old.entries.iter()) {
+                    entry.claimed = was.claimed && was.file == entry.file;
+                }
+            }
+        }
+        *kept = links;
+    }
+    let desktop_off = engine.set_online_events(events);
+    let mut status = online.status.lock().unwrap();
+    status.applied_for = Some(today);
+    status.breaks = breaks;
+    status.desktop_off += desktop_off;
+}
+
+/// Sends the proof of play waiting (oldest first); a row leaves once RadiQ Online accepts or rejects it.
+pub fn send_plays(engine: &crate::player::Engine, config: &OnlineConfig) {
+    let online = &engine.online;
+    loop {
+        let batch: Vec<Value> = online.outbox.lock().unwrap().iter().take(BATCH).cloned().collect();
+        if batch.is_empty() {
+            return;
+        }
+        let answer = match request(config, "POST", "played/ads", Some(&json!({"plays": batch})), 60) {
+            Ok((200..=299, body)) => serde_json::from_str::<Value>(&body).unwrap_or(Value::Null),
+            Ok((code, _)) => {
+                set_error(engine, Some(format!("RadiQ Online refused the proof of play ({code})")), Some(true));
+                return;
+            }
+            Err(e) => {
+                set_error(engine, Some(e), Some(false));
+                return;
+            }
+        };
+        let mut done: std::collections::HashSet<String> = answer["accepted"].as_array().into_iter().flatten().filter_map(|u| u.as_str().map(String::from)).collect();
+        for r in answer["rejected"].as_array().into_iter().flatten() {
+            if let Some(uuid) = r["uuid"].as_str() {
+                engine.log(&format!("RadiQ Online refused a play ({uuid}): {}", text(&r["error"])));
+                done.insert(uuid.to_string());
+            }
+        }
+        let mut outbox = online.outbox.lock().unwrap();
+        let before = outbox.len();
+        outbox.retain(|row| !row["uuid"].as_str().is_some_and(|u| done.contains(u)));
+        let sent = before - outbox.len();
+        online.save_outbox(&outbox);
+        drop(outbox);
+        if sent == 0 {
+            return; // answered for none: sending again now would get the same answer
+        }
+        online.status.lock().unwrap().last_sent = Some(iso_now());
+        set_error(engine, None, Some(true));
+    }
+}
+
+/// This PC and its player, for RadiQ Online's support view (like RadiQ Desktop's report).
+pub fn post_status(engine: &crate::player::Engine, config: &OnlineConfig) {
+    let online = &engine.online;
+    let (recordings, last_sync) = {
+        let stored = online.stored.lock().unwrap();
+        let recordings: Vec<Value> = stored
+            .ads
+            .values()
+            .filter_map(|a| {
+                let path = a.studio_path.as_ref()?;
+                let found = Path::new(path).is_file();
+                let seconds = found.then(|| crate::deck::read_tags(path).ok().and_then(|(_, s)| s)).flatten().map(|s| s.round() as u64);
+                Some(json!({"ad_id": a.id, "path": path, "found": found, "seconds": seconds}))
+            })
+            .collect();
+        (recordings, stored.last_sync.clone())
+    };
+    let body = json!({
+        "device": device(),
+        "app_version": format!("RadiQ Player {}", crate::player::VERSION),
+        "os": std::env::consts::OS,
+        "player": {"name": "radiqplayer", "version": crate::player::VERSION, "connected": true},
+        "last_ad_sync": last_sync,
+        "plays_waiting": online.outbox.lock().unwrap().len(),
+        "send_play_logs": true,
+        "recordings": recordings,
+    });
+    match request(config, "POST", "desktop/status", Some(&body), 30) {
+        Ok((200..=299, _)) => {}
+        Ok((401 | 403, _)) => set_error(engine, Some("RadiQ Online refused the API key".into()), Some(true)),
+        Ok(_) | Err(_) => {} // the sync says what's wrong
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breaks_become_events() {
+        let mut stored = Stored::default();
+        let file = |n: &str| Some(format!("C:/ads/{n}.mp3"));
+        stored.ads.insert(1, Ad { id: 1, title: "Soda".into(), category: "jingle".into(), file: file("soda"), ..Default::default() });
+        stored.ads.insert(2, Ad { id: 2, title: "Bank".into(), category: "jingle".into(), file: file("bank"), ..Default::default() });
+        stored.ads.insert(3, Ad { id: 3, title: "Not here".into(), category: "jingle".into(), ..Default::default() });
+        stored.ads.insert(4, Ad { id: 4, title: "Show".into(), category: "program".into(), file: file("show"), ..Default::default() });
+        stored.ads.insert(5, Ad { id: 5, title: "Read me".into(), category: "mention".into(), file: Some("C:/ads/m.pdf".into()), ..Default::default() });
+        let today = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        stored.blocks = vec![
+            json!({"id": 7, "day": "Tue", "date": "2026-11-17", "time": "09:30", "events": [
+                {"ad_id": 2, "transaction_detail_id": 21}, {"ad_id": "1", "transaction_detail_id": 11}, {"ad_id": 3},
+                {"ad_id": 5}, {"ad_id": 4, "start_time": "09:31:00"}]}),
+            json!({"id": 8, "day": "Wed", "date": "2026-11-18", "time": "10:00:00", "events": [{"ad_id": 1}]}),
+            json!({"id": 9, "day": "Thu", "date": "2026-11-19", "time": "10:00", "events": [{"ad_id": 1}]}),
+        ];
+        let (events, links, breaks) = desired(&stored, today, true);
+        assert_eq!(breaks, [1, 1]);
+        assert_eq!(events.len(), 3, "{events:?}");
+        let first = events.iter().find(|e| e.category.as_deref() == Some("jingle")).unwrap();
+        assert_eq!((first.name.as_str(), first.time.as_str(), first.days.clone()), ("Ad break 09:30", "09:30:00", vec![2]));
+        assert_eq!(first.files, vec!["C:/ads/bank.mp3".to_string(), "C:/ads/soda.mp3".to_string()], "in the break's order; one not downloaded left out");
+        assert_eq!((first.start_date.as_deref(), first.end_date.as_deref(), first.source.as_deref()), (Some("2026-11-17"), Some("2026-11-17"), Some(SOURCE)));
+        let program = events.iter().find(|e| e.category.as_deref() == Some("program")).unwrap();
+        assert_eq!((program.time.as_str(), program.files.clone()), ("09:31:00", vec!["C:/ads/show.mp3".to_string()]));
+        let link = &links[first.key.as_ref().unwrap()];
+        assert_eq!((link.break_time.as_str(), link.entries[0].detail, link.entries[1].ad_id), ("09:30", Some(21), 1));
+        assert_eq!(events[2].days, vec![3]);
+    }
+
+    #[test]
+    fn names_and_checks() {
+        assert_eq!(file_name("https://s3.x/ads/My%20Ad%2B1.mp3?sig=1").as_deref(), Some("My Ad_1.mp3"));
+        assert_eq!(file_name("https://s3.x/").as_deref(), None);
+        assert_eq!(clock_time("9:05").as_deref(), Some("09:05:00"));
+        let mut c = OnlineConfig { enabled: true, station: "abc".into(), api_key: "k".into(), ..Default::default() };
+        assert!(c.validate().is_ok());
+        assert_eq!(c.url("ads/desktop_api"), "https://api.radiq.io/api/abc/ads/desktop_api");
+        c.station = "a/b".into();
+        assert!(c.validate().is_err());
+        c.station = "abc".into();
+        c.api_key = String::new();
+        assert!(c.validate().is_err());
+    }
+}

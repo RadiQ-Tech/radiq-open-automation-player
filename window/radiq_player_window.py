@@ -4576,9 +4576,42 @@ class StudioWindow(QMainWindow):
         self.update_button.setStyleSheet(f"color: {theme.CYAN}; padding: 0 4px; border: none;")
         self.update_button.clicked.connect(lambda: self.show_update(self.update_found))
         self.update_button.hide()
-        for widget in (self.stream_label, divider(), self.mic_label, divider(), self.output_label, divider(),
-                       self.engine_label, divider(), self.version_label, self.update_button):
+        # RadiQ Online's light (only when linked); a click opens its page in Options
+        self.online_button = QPushButton("")
+        self.online_button.setFlat(True)
+        self.online_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.online_button.clicked.connect(lambda: self.show_options("RadiQ Online"))
+        self.online_button.hide()
+        self.online_divider = divider()
+        self.online_divider.hide()
+        for widget in (self.online_button, self.online_divider, self.stream_label, divider(), self.mic_label, divider(),
+                       self.output_label, divider(), self.engine_label, divider(), self.version_label, self.update_button):
             bar.addPermanentWidget(widget)
+        self.online_timer = QTimer(self)
+        self.online_timer.timeout.connect(lambda: self.api.call("GET", "/online", done=self.show_online))
+        self.online_timer.start(10000)
+        QTimer.singleShot(1500, lambda: self.api.call("GET", "/online", done=self.show_online))
+
+    def show_online(self, answer, error):
+        """The bottom bar's RadiQ Online light: green linked, amber a problem (the breaks kept here still air)."""
+        state = (answer or {}).get("state") if isinstance(answer, dict) else None
+        linked = bool(not error and state and state.get("enabled"))
+        self.online_button.setVisible(linked)
+        self.online_divider.setVisible(linked)
+        if not linked:
+            return
+        if state.get("error"):
+            text, colour = "⚠ RadiQ Online", theme.AMBER
+        elif state.get("syncing"):
+            text, colour = "⟳ RadiQ Online", theme.CYAN
+        elif state.get("connected"):
+            text, colour = "● RadiQ Online", theme.GREEN
+        else:
+            text, colour = "○ RadiQ Online", theme.TEXT_DIM
+        self.online_button.setText(text)
+        self.online_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
+        tip = options.online_status_text(state).replace("<br>", chr(10))
+        self.online_button.setToolTip(re.sub(r"<[^>]+>", "", tip))
 
     # --- updates ---
 
