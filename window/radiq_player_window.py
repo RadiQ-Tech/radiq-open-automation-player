@@ -4719,6 +4719,51 @@ class StudioWindow(QMainWindow):
         self.online_timer.start(10000)
         QTimer.singleShot(1500, lambda: self.api.call("GET", "/online", done=self.show_online))
 
+    def await_restore(self, name):
+        """Options › Backup › Restore… staged `name` and the engine restarts: asked every 2 s (for a minute) until it
+        says the restore is done."""
+        self.restore_asked = name
+        self.restore_since = datetime.now().astimezone()
+        self.restore_tries = 0
+        self.restart_engine(ask=False)
+        QTimer.singleShot(2000, self.check_restore)
+
+    def check_restore(self):
+        self.restore_tries += 1
+        self.api.call("GET", "/backups", done=self.restore_done)
+
+    def restore_done(self, answer, error):
+        """The engine is back after a restore: what it says, and the window opened again for its own settings
+        (window.json came back too)."""
+        asked = getattr(self, "restore_asked", None)
+        if not asked:
+            return
+        result = (answer or {}).get("last_restore") or {}
+        at = None
+        try:
+            at = datetime.fromisoformat(result["at"][:26] + result["at"][-6:]) if result.get("at") else None
+        except ValueError:
+            at = None
+        done = not error and result.get("name") == asked and (at is None or at >= self.restore_since - timedelta(seconds=5))
+        if not done:
+            if self.restore_tries < 30:
+                QTimer.singleShot(2000, self.check_restore)
+            else:
+                self.restore_asked = None
+                QMessageBox.warning(self, "Restore", f"The engine didn't say it restored {asked}: {error or 'see the engine log'}")
+            return
+        self.restore_asked = None
+        if not result.get("ok"):
+            QMessageBox.warning(self, "Restore", f"The restore failed: {result.get('error')}. The engine started from how "
+                                "things were; a backup of them was made first.")
+            return
+        self.footer.setText(f"Restored: {result.get('files')} files from {asked}")
+        answer = QMessageBox.question(self, "Restore", f"Restored ({result.get('files')} files). Open the window again for "
+                                      "its own settings from the backup? The music doesn't stop.",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.reopen()
+
     def show_onair_phone(self):
         """Tools › OnAir Phone (one window; brought forward if open)."""
         if getattr(self, "phone_window", None) is None or not self.phone_window.isVisible():
@@ -4838,6 +4883,8 @@ class StudioWindow(QMainWindow):
             text, colour = "○ RadiQ Online", theme.TEXT_DIM
         self.online_button.setText(text)
         self.online_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
+        station = state.get("station")
+        self.setWindowTitle(f"RadiQ Player {APP_VERSION} — {station}" if station else f"RadiQ Player {APP_VERSION}")
         self.watch_phone()
         tip = options.online_status_text(state).replace("<br>", chr(10))
         self.online_button.setToolTip(re.sub(r"<[^>]+>", "", tip))

@@ -96,6 +96,9 @@ pub struct Config {
     /// RadiQ Online, linked directly (no RadiQ Desktop needed).
     #[serde(default)]
     pub online: crate::online::OnlineConfig,
+    /// Backups of the data folder (backup.rs).
+    #[serde(default)]
+    pub backup: crate::backup::BackupConfig,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -277,7 +280,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), intro_overlap: default_intro_overlap(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), processor: default_processor(), repeat: default_repeat(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new(), online: crate::online::OnlineConfig::default() }
+        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), intro_overlap: default_intro_overlap(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), processor: default_processor(), repeat: default_repeat(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new(), online: crate::online::OnlineConfig::default(), backup: crate::backup::BackupConfig::default() }
     }
 }
 

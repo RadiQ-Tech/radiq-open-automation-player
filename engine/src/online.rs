@@ -133,6 +133,10 @@ struct Stored {
     /// The programs timetable.
     #[serde(default)]
     programs: Vec<Program>,
+    /// The station's profile (radiostation/desktop_api): name, slogan, address, e-mail, phone, logo (its URL and
+    /// the copy here).
+    #[serde(default)]
+    profile: Option<Value>,
 }
 
 /// A program of the timetable (RadiQ Online's: days "monday,tuesday,...", start/end "HH:MM"; an end not after the
@@ -347,8 +351,14 @@ impl Online {
             "plays_waiting": self.outbox.lock().unwrap().len(),
             "desktop_events_off": status.desktop_off,
             "programs": stored.programs.len(),
+            "station": stored.profile.as_ref().map(|p| p["name"].clone()),
             "program_now": on_air(&stored.programs, Local::now().naive_local()).map(|p| json!({"name": p.name, "start": p.start, "end": p.end, "presenters": p.presenters})),
         })
+    }
+
+    /// GET /api/online/profile: the station's profile as synced (null before the first sync).
+    pub fn profile_json(&self) -> Value {
+        self.stored.lock().unwrap().profile.clone().unwrap_or(Value::Null)
     }
 
     /// GET /api/online/programs: the timetable as synced, and the one on air now.
@@ -697,6 +707,24 @@ fn check_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The station's logo into online/ (an image, else nothing).
+fn fetch_logo(url: &str, dir: &Path, name: &str) -> Result<String, String> {
+    let temp = dir.join(format!("{name}.part"));
+    let out = curl().args(["-s", "-f", "-L", "-m", "60", "-o"]).arg(&temp).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map_err(|e| e.to_string())?;
+    let mut head = [0u8; 12];
+    let image = out.success() && std::fs::File::open(&temp).and_then(|mut f| { use std::io::Read; f.read(&mut head) }).is_ok()
+        && (head.starts_with(&[0x89, b'P', b'N', b'G']) || head.starts_with(&[0xFF, 0xD8]) || head.starts_with(b"GIF8")
+            || (head.starts_with(b"RIFF") && &head[8..12] == b"WEBP") || head.starts_with(b"<svg") || head.starts_with(b"<?xml"));
+    if !image {
+        let _ = std::fs::remove_file(&temp);
+        return Err("not an image".into());
+    }
+    let path = dir.join(name);
+    std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 /// Downloads an ad's file into online/ads (a temporary name until it is checked).
 fn download(url: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
     let path = dir.join(name);
@@ -912,6 +940,29 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
         }
         stored.ads = ads;
     }
+    // the station's profile, and its logo when it changed
+    match get_json(config, "radiostation/desktop_api", 30) {
+        Ok(answer) => {
+            let p = &answer["radio_station"];
+            if p.is_object() {
+                let logo_url = Some(text(&p["logo"])).filter(|u| u.starts_with("http"));
+                let old = online.stored.lock().unwrap().profile.clone().unwrap_or_default();
+                let mut logo_file = old["logo_file"].as_str().filter(|f| Path::new(f).is_file() && old["logo"] == json!(logo_url)).map(String::from);
+                if logo_file.is_none() {
+                    if let Some(url) = &logo_url {
+                        let name = format!("logo.{}", file_name(url).and_then(|n| Path::new(&n).extension().map(|e| e.to_string_lossy().to_lowercase()))
+                            .filter(|e| ["png", "jpg", "jpeg", "gif", "webp", "svg"].contains(&e.as_str())).unwrap_or_else(|| "png".into()));
+                        logo_file = fetch_logo(url, &online.dir, &name).ok();
+                    }
+                }
+                online.stored.lock().unwrap().profile = Some(json!({
+                    "name": text(&p["radio_station"]), "slogan": text(&p["slogan"]), "address": text(&p["address"]),
+                    "email": text(&p["email"]), "phone_number": text(&p["phone_number"]), "logo": logo_url, "logo_file": logo_file,
+                }));
+            }
+        }
+        Err(e) => engine.log(&format!("RadiQ Online: the station's profile: {e}")),
+    }
     // the programs timetable (the ads go on without it)
     match get_json(config, "program/desktop_api", 60) {
         Ok(answer) => {
@@ -1064,6 +1115,7 @@ pub fn post_status(engine: &crate::player::Engine, config: &OnlineConfig) {
         "os": std::env::consts::OS,
         "player": {"name": "radiqplayer", "version": crate::player::VERSION, "connected": true},
         "last_ad_sync": last_sync,
+        "last_backup": crate::backup::last(&engine.config.lock().unwrap().backup.clone(), &engine.data_dir),
         "plays_waiting": online.outbox.lock().unwrap().len(),
         "send_play_logs": true,
         "recordings": recordings,

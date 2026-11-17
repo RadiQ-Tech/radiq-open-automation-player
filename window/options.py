@@ -12,11 +12,11 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QGuiApplication
+from PyQt6.QtGui import QColor, QGuiApplication, QPixmap
 from PyQt6.QtNetwork import QAbstractSocket, QNetworkInterface
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QScrollArea, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QScrollArea, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
-                             QStackedWidget, QVBoxLayout, QWidget)
+                             QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 import theme
 import updates
@@ -122,6 +122,8 @@ class OptionsDialog(QDialog):
         self.window.api.call("GET", "/connection", done=self.connection_loaded)
         self.online = None        # RadiQ Online's settings (GET /api/online)
         self.window.api.call("GET", "/online", done=self.online_loaded)
+        self.backups = None       # GET /api/backups
+        self.window.api.call("GET", "/backups", done=self.backups_loaded)
         self.contact_timer = QTimer(self)   # RadiQ's last contact and the link's state, kept up to date while Options is open
         self.contact_timer.timeout.connect(lambda: self.window.api.call("GET", "/connection", done=self.contact_loaded))
         self.contact_timer.timeout.connect(lambda: self.window.api.call("GET", "/online", done=self.online_state_loaded))
@@ -199,6 +201,8 @@ class OptionsDialog(QDialog):
                 ("General", "How RadiQ Player starts and closes.", "power", self.build_general()),
                 ("Appearance", "The window's theme.", "palette", self.build_appearance()),
                 ("Events", "Timed events: the reminder before one starts.", "calendar", self.build_events()),
+                ("Backup", "Copies of what exists only on this PC (settings, schedules, play log, RadiQ Online's copy and "
+                 "the proof of play waiting), and putting one back.", "folder", self.build_backup()),
             ]),
             ("Connections", [
                 ("RadiQ Online", "The station's RadiQ Online account, linked directly: the ads and the week of breaks come "
@@ -411,8 +415,23 @@ class OptionsDialog(QDialog):
                                self.online_hard, self.online_test, self.online_sync_now)
         for widget in self.online_widgets:
             widget.setEnabled(False)   # until the engine answers
+        self.station_logo = QLabel()
+        self.station_logo.setFixedSize(72, 72)
+        self.station_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.station_text = QLabel("")
+        self.station_text.setWordWrap(True)
+        self.station_text.setTextFormat(Qt.TextFormat.RichText)
+        self.station_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        station_row = QWidget()
+        row = QHBoxLayout(station_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.station_logo)
+        row.addWidget(self.station_text, 1)
+        self.station_group = group("Station", station_row)
+        self.station_group.hide()
         return page(
             group("Status", self.online_status),
+            self.station_group,
             group("Account", self.online_enabled, ("Address", self.online_api), ("Account id", self.online_station),
                   ("API key", key_row), buttons, self.online_test_result,
                   hint("The account id and the API key are the ones RadiQ Desktop's Settings › RadiQ Online uses (RadiQ "
@@ -448,6 +467,25 @@ class OptionsDialog(QDialog):
         if error or not isinstance(answer, dict):
             return
         self.online_status.setText(online_status_text(answer.get("state") or {}))
+        if (answer.get("state") or {}).get("station") and not getattr(self, "profile_asked", False):
+            self.profile_asked = True
+            self.window.api.call("GET", "/online/profile", done=self.profile_loaded)
+
+    def profile_loaded(self, profile, error):
+        """The station as RadiQ Online has it (name, slogan, contacts, logo)."""
+        if error or not isinstance(profile, dict) or not profile.get("name"):
+            return
+        lines = [f"<b style='font-size:13pt'>{profile['name']}</b>"]
+        if profile.get("slogan"):
+            lines.append(f"<i>{profile['slogan']}</i>")
+        contact = " · ".join(x for x in (profile.get("phone_number"), profile.get("email"), profile.get("address")) if x)
+        if contact:
+            lines.append(contact)
+        self.station_text.setText("<br>".join(lines))
+        logo = QPixmap(profile.get("logo_file") or "")
+        if not logo.isNull():
+            self.station_logo.setPixmap(logo.scaled(72, 72, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.station_group.show()
 
     def test_online(self):
         self.online_test_result.setText("Testing…")
@@ -485,6 +523,145 @@ class OptionsDialog(QDialog):
             self.online_loaded(answer, None)
 
         self.window.api.call("POST", "/online", body, done)
+
+    def build_backup(self):
+        self.backup_folder = QLineEdit()
+        self.backup_folder.setPlaceholderText("The data folder's backups folder")
+        browse = QPushButton("Choose…")
+        browse.clicked.connect(self.choose_backup_folder)
+        folder_row = QWidget()
+        row = QHBoxLayout(folder_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.backup_folder, 1)
+        row.addWidget(browse)
+        self.backup_daily = QCheckBox("Back up every day by itself")
+        self.backup_media = QCheckBox("Also the voice tracks, downloaded ads and call recordings (bigger)")
+        self.backup_table = QTableWidget(0, 4)
+        self.backup_table.setHorizontalHeaderLabels(["Made", "Why", "Files", "Size"])
+        self.backup_table.verticalHeader().hide()
+        self.backup_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.backup_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.backup_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.backup_table.horizontalHeader().setStretchLastSection(True)
+        self.backup_table.setMinimumHeight(180)
+        self.backup_table.itemSelectionChanged.connect(lambda: self.restore_button.setEnabled(self.backup_table.currentRow() >= 0))
+        make = QPushButton("Back up now")
+        make.setObjectName("primary")
+        make.clicked.connect(self.make_backup)
+        self.restore_button = QPushButton("Restore…")
+        self.restore_button.setEnabled(False)
+        self.restore_button.clicked.connect(self.restore_backup)
+        open_folder = QPushButton("Open the folder")
+        open_folder.clicked.connect(self.open_backup_folder)
+        buttons = QWidget()
+        row = QHBoxLayout(buttons)
+        row.setContentsMargins(0, 0, 0, 0)
+        for button in (make, self.restore_button, open_folder):
+            row.addWidget(button)
+        row.addStretch()
+        self.backup_note = hint("")
+        return page(
+            group("Where and when", ("Folder", folder_row), self.backup_daily, self.backup_media,
+                  hint("Better on another drive or a USB disk: if this PC's disk fails, the backups are elsewhere. Kept: "
+                       "a backup of each of the last 7 days, of each of the 4 weeks before, and 5 others.")),
+            group("Backups", self.backup_table, buttons, self.backup_note,
+                  hint("Restore puts a backup's files back: the engine restarts (a few seconds of silence) and starts from "
+                       "them. A backup of how things are now is made first, so a restore can be undone.")))
+
+    def backups_loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.backup_note.setText(f"⚠ {error or 'no answer'}")
+            return
+        self.backups = answer
+        self.backup_folder.setText(answer.get("custom_folder") or "")
+        self.backup_folder.setPlaceholderText(answer.get("folder") or "")
+        self.backup_daily.setChecked(bool(answer.get("daily")))
+        self.backup_media.setChecked(bool(answer.get("include_media")))
+        self.show_backups(answer.get("backups") or [])
+
+    def show_backups(self, backups):
+        why = {"daily": "Daily", "manual": "By hand", "before restore": "Before a restore"}
+        self.backup_table.setRowCount(len(backups))
+        for r, b in enumerate(backups):
+            made = (b.get("made_at") or "").replace("T", " ")[:16]
+            size = b.get("size") or 0
+            cells = [made, why.get(b.get("reason"), b.get("reason") or "") + (" (with media)" if b.get("include_media") else ""),
+                     str(b.get("files") or 0), f"{size / 1048576:.1f} MB" if size >= 1048576 else f"{max(1, size // 1024)} KB"]
+            for c, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, b.get("name"))
+                self.backup_table.setItem(r, c, item)
+        self.backup_table.resizeColumnsToContents()
+        self.restore_button.setEnabled(False)
+        if not backups:
+            self.backup_note.setText("No backups yet")
+
+    def choose_backup_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Backup folder", self.backup_folder.text() or self.backup_folder.placeholderText())
+        if folder:
+            self.backup_folder.setText(str(Path(folder)))
+
+    def backup_body(self):
+        return {"folder": self.backup_folder.text().strip() or None, "daily": self.backup_daily.isChecked(),
+                "include_media": self.backup_media.isChecked()}
+
+    def apply_backup(self, then=None):
+        """Sends the backup settings when they changed; `then` runs after (or at once)."""
+        if self.backups is None:
+            return then and then()
+        old = {"folder": self.backups.get("custom_folder"), "daily": bool(self.backups.get("daily")),
+               "include_media": bool(self.backups.get("include_media"))}
+        if self.backup_body() == old:
+            return then and then()
+
+        def done(answer, error):
+            if error:
+                QMessageBox.warning(self, "Backup", f"The backup settings weren't saved: {error}")
+                return
+            self.backups_loaded(answer, None)
+            if then:
+                then()
+
+        self.window.api.call("POST", "/backups", self.backup_body(), done)
+
+    def make_backup(self):
+        self.backup_note.setText("Backing up…")
+
+        def made(answer, error):
+            if error:
+                self.backup_note.setText(f"⚠ {error}")
+                return
+            self.backup_note.setText(f"Backed up: {answer.get('files')} files")
+            self.window.api.call("GET", "/backups", done=self.backups_loaded)
+
+        self.apply_backup(lambda: self.window.api.call("POST", "/backups/make", {}, made, timeout=120000))
+
+    def restore_backup(self):
+        row = self.backup_table.currentRow()
+        item = self.backup_table.item(row, 0) if row >= 0 else None
+        if not item:
+            return
+        name = item.data(Qt.ItemDataRole.UserRole)
+        if QMessageBox.question(self, "Restore", f"Put back the backup of {item.text()}? The engine restarts (a few "
+                                "seconds of silence) with its settings, schedule and play log. A backup of how things "
+                                "are now is made first.") != QMessageBox.StandardButton.Yes:
+            return
+
+        def staged(answer, error):
+            if error:
+                QMessageBox.warning(self, "Restore", f"It can't be restored: {error}")
+                return
+            self.window.await_restore(name)
+            self.accept()
+
+        self.window.api.call("POST", "/backups/restore", {"name": name}, staged, timeout=120000)
+
+    def open_backup_folder(self):
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        folder = self.backup_folder.text().strip() or self.backup_folder.placeholderText()
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
     def this_pc_addresses(self):
         """This PC's network (IPv4) addresses, for RadiQ Desktop on another PC."""
@@ -817,6 +994,7 @@ class OptionsDialog(QDialog):
         self.apply_start_with_windows()
         self.apply_connection()
         self.apply_online()
+        self.apply_backup()
 
         def after(answer, error):
             if error:

@@ -226,7 +226,13 @@ code: +255712345678. The line beside <b>Send a test alert</b> says who is told (
 <li><b>General</b>: start with Windows, restart the player if it crashes, resume playback, the splash, closing the engine with the window, asking before closing, <i>Ask first</i> (a Yes/No question before Stop, clearing the queue or deleting a timed event; off at first), and
 checking for a new version once a day (shown at the bottom right; also <i>Help › Check for updates…</i>, and turned on or off with <i>Help › Check for updates automatically</i>).</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
-<li><b>Events</b>: the reminder before a timed event.</li>
+<li><b>Events</b>: the reminder before a timed event, and scripts shown on screen.</li>
+<li><b>Backup</b>: a copy of what exists only on this PC (settings, schedules, the play log, RadiQ Online's copy and
+the proof of play waiting), made every day by itself and with <i>Back up now</i>. Choose a folder on another drive or
+a USB disk. <i>Restore…</i> puts a backup back: the engine restarts from it, and a backup of how things were is made
+first, so it can be undone.</li>
+<li><b>RadiQ Online</b>: the direct link (see <a href="page:online">RadiQ Online</a>), and the station as RadiQ
+Online has it (name, slogan, contacts, logo).</li>
 <li><b>RadiQ connection</b>: what to enter in RadiQ Desktop's player settings (choose RadiQ Player; the IP
 address, with <i>Copy</i>, the port and the password), whether RadiQ Desktop is connected and when it was last
 in touch (or refused: a wrong password). The password is optional on a PC of its own and applies at once;

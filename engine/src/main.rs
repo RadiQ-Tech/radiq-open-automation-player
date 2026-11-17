@@ -15,6 +15,7 @@
 mod alerts;
 mod api;
 mod audio;
+mod backup;
 mod config;
 mod cues;
 mod deck;
@@ -105,6 +106,8 @@ fn main() {
         }
         std::process::exit(101);
     }));
+    // a restore asked for (Options › Backup) is put in place before anything is read
+    backup::apply_pending(&data_dir);
     let mut config = config::Config::load(&data_dir);
     if let Some(device) = value("--device") {
         config.device = Some(device);
@@ -166,6 +169,10 @@ fn main() {
     {
         let engine = engine.clone();
         let _ = std::thread::Builder::new().name("radiq-online".into()).spawn(move || online::run(engine));
+    }
+    {
+        let engine = engine.clone();
+        let _ = std::thread::Builder::new().name("radiq-backup".into()).spawn(move || backup::run(engine));
     }
     if let Err(error) = api::serve(engine.clone(), &listen, debug) {
         engine.log(&error);
