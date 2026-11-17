@@ -160,7 +160,7 @@ def release_table(info):
     rows = [["Release", f"RadiQ Player {info['version']}, {long_date(info['date'])} (commit {info['commit']})"],
             ["Runs on", info["runs_on"]],
             ["Updates", info["metadata_url"]],
-            ["Works with", "RadiQ Desktop (as its RadiQ Player player) · any Icecast or Shoutcast server"]]
+            ["Works with", "RadiQ Bridge (as its RadiQ Player player) · any Icecast or Shoutcast server"]]
     return table(rows, [32, 148], head=False)
 
 
@@ -185,7 +185,7 @@ def technical(path, info):
     story += [p("1. What RadiQ Player is", "h2"),
               p("RadiQ Player is an automation player for radio stations. It plays the station's music and "
                 "programs, puts ad breaks on air exactly on time and logs every play to the millisecond, which is "
-                "RadiQ's proof of play. RadiQ Desktop drives it like the other players it supports (RadioBOSS, mAirList, "
+                "RadiQ's proof of play. RadiQ Bridge drives it like the other players it supports (RadioBOSS, mAirList, "
                 "ZaraRadio, Jazler, PlayIt Live): it adds each ad break as a timed event whose file is a .m3u playlist, "
                 "and confirms each play from the player's play log."),
               p("It is two programs: the **engine**, which plays the audio and keeps the schedule with no window at all, "
@@ -203,7 +203,7 @@ def technical(path, info):
          "tracking, options, the User Guide (English and Kiswahili). It only talks to the engine's API."],
         ["Window watchdog", "Python (no Qt), runs before the window", "One window per PC; opens the window again "
          "after a crash or a 45 s freeze if Options says so; a second start brings the open window forward."],
-        ["RadiQ Desktop adapter", "Python (integration/radiq_desktop/RadiqPlayer)", "The player RadiQ Desktop uses "
+        ["RadiQ Bridge adapter", "Python (integration/radiq_desktop/RadiqPlayer)", "The player RadiQ Bridge uses "
          "to add, run and delete events and read the play log through the engine's API."],
     ], [38, 52, 90])]
     story += [p("3. How the sound goes", "h2"), bullets([
@@ -249,7 +249,7 @@ def technical(path, info):
               Paragraph(", ".join(f'<font face="Courier" size="7.5">{html.escape(c)}</font>' for c in calls), S["small"])]
     story += [p("7. Network", "h2"), table([
         ["Where to", "Why"],
-        ["127.0.0.1:9310 (in)", "the window, RadiQ Desktop and the engine's watchdog talk to the engine"],
+        ["127.0.0.1:9310 (in)", "the window, RadiQ Bridge and the engine's watchdog talk to the engine"],
         ["Icecast / Shoutcast servers (out)", "streaming, up to 4 servers at once (MP3 or Ogg Vorbis)"],
         ["SMTP server, Africa's Talking, a webhook (out)", "silence alarm alerts by e-mail, SMS and webhook (only if set up)"],
         ["The station's stream (out)", "listening to the station's own stream to raise an alarm when it goes silent (if set up)"],
@@ -261,7 +261,7 @@ def technical(path, info):
         "`python tools/deploy.py` (this folder and its PDFs; `--upload` publishes it).",
         "Tests: `cargo test` and about 20 test programs in tools/ that run the real engine with no sound card "
         "(timing, crossfades, events, library, loudness, limiter, jingles, mics, voice tracks, streaming, alarms, "
-        "music scheduling, the window hidden, the watchdogs, the RadiQ Desktop adapter).",
+        "music scheduling, the window hidden, the watchdogs, the RadiQ Bridge adapter).",
         "GitHub Actions builds and tests it on Windows, Linux and macOS.",
     ])]
     story += [p(f"9. What's new in {info['version']}", "h2"), notes(info)]
@@ -357,9 +357,9 @@ def deployment(path, info):
         ["Memory and disk", "4 GB RAM or more; about 300 MB for the player, plus the station's music."],
         ["Folder", "A folder the station's Windows user can write to, e.g. C:\\RadiQ Player. Not Program Files."],
         ["Sound card", "The on-air output; optionally a second one for headphones (listening ahead, voice tracks)."],
-        ["Internet", "Only for streaming, alerts, updates and RadiQ Online through RadiQ Desktop. The music, events and "
+        ["Internet", "Only for streaming, alerts, updates and RadiQ Online through RadiQ Bridge. The music, events and "
          "the play log work offline."],
-        ["RadiQ Desktop", "Optional: to put RadiQ's ad breaks and programs on air (see section 4)."],
+        ["RadiQ Bridge", "Optional: to put RadiQ's ad breaks and programs on air (see section 4)."],
     ], [38, 142])]
     story += [p("3. Installing on a new PC", "h2"), bullets([
         f"Download {info['download_url']} (or copy the zip from this folder).",
@@ -393,8 +393,8 @@ def deployment(path, info):
                 "libxcb-xinerama0 libegl1 libasound2`. Sound goes through ALSA (PulseAudio / PipeWire's ALSA plugin). "
                 "Data: ~/.local/share/radiq-player.",
             ]))
-    story += [p("4. With RadiQ Desktop", "h2"),
-              p("In RadiQ Desktop choose RadiQ Player as the station's player: address 127.0.0.1, port 9310, and the "
+    story += [p("4. With RadiQ Bridge", "h2"),
+              p("In RadiQ Bridge choose RadiQ Player as the station's player: address 127.0.0.1, port 9310, and the "
                 "password if one is set in the player (config.json `password`). RadiQ then adds each ad break and "
                 "program as a timed event and confirms the plays from the player's play log. The player must be "
                 "running (the engine; the window may be closed) whenever RadiQ should put breaks on air.")]
@@ -416,7 +416,7 @@ def deployment(path, info):
         f"{info['prefix']}/, public read: the zips first, update_metadata.json last (so no player is told about a zip "
         "that isn't there yet). It then downloads both again and checks the version and the SHA-512, and writes "
         "this guide again as published. It uses RadiQ's AWS access key (D:\\TheCoverage\\abbas_accessKeys.csv, as "
-        "RadiQ Desktop's upload does); over a weak connection it retries, and a zip already uploaded isn't sent again.",
+        "RadiQ Bridge's upload does); over a weak connection it retries, and a zip already uploaded isn't sent again.",
         "Without the tool: upload the same two files in that order in the S3 console, with public read access.",
         f"Check {info['metadata_url']} shows version {info['version']} and the zip link downloads.",
     ], numbered=True)]
@@ -426,7 +426,7 @@ def deployment(path, info):
         ["Help › Check for updates…", f"\"RadiQ Player {info['version']} is the latest version.\""],
         ["Play a song", "It plays on the station's output; the Log tab's Played lists it with its start time"],
         ["A timed event", "Starts on time (hard events to the second); it is in the play log"],
-        ["RadiQ Desktop (if used)", "Its player light is green; a test ad break is confirmed as played"],
+        ["RadiQ Bridge (if used)", "Its player light is green; a test ad break is confirmed as played"],
         ["Start with Windows (if on)", "After a restart of the PC the player opens and plays by itself"],
     ], [55, 125])]
     build(path, "Deployment guide", "Deployment guide: installing, updating and publishing RadiQ Player", story, info)

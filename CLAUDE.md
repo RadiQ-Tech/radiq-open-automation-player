@@ -14,6 +14,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - The adapter for RadiQ Desktop is kept in `integration/radiq_desktop/RadiqPlayer/` (README there). The user
   asked (2026-11-11) not to edit RadiQ Desktop until the player is finished; the test only reads its
   `Players/base.py`.
+- Name (the user, 2026-11-17): in everything a user reads (the window, guide in both languages, engine messages, PDFs,
+  README) RadiQ Desktop is called **RadiQ Bridge** (the link for stations on other players); the Options page is
+  "RadiQ Bridge" (was "RadiQ connection"). Code, comments, paths, the `X-RadiQ-Client: RadiQ Desktop` header value and
+  past release notes keep the old name; the app itself is not renamed here.
 - RadiQ Online backend (Laravel): `D:\TheCoverage\radiq_backend\radiq_backend_version_2`.
 
 ## Build

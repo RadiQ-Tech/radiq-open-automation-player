@@ -5352,7 +5352,7 @@ class StudioWindow(QMainWindow):
         # timing: the songs before timed events (and the top of the hour) are picked to reach them on time
         box, grid = grid_box("Timing")
         self.time_events = QCheckBox("Time the music to timed events")
-        self.time_events.setToolTip("Near a timed event (RadiQ Desktop's ads and programs too), the songs are picked so the music reaches it on time "
+        self.time_events.setToolTip("Near a timed event (RadiQ Bridge's ads and programs too), the songs are picked so the music reaches it on time "
                                     "(a hard event doesn't cut a song in the middle; a soft one doesn't wait).")
         self.time_hour = QCheckBox("and to the top of every hour")
         self.time_hour.setToolTip("The hour's clock then starts at :00")
@@ -5613,7 +5613,7 @@ class StudioWindow(QMainWindow):
         self.footer.setText("Restarting the engine…")
 
         def started_again(*_):
-            # the address it will answer on (Options › RadiQ connection may have changed the port)
+            # the address it will answer on (Options › RadiQ Bridge may have changed the port)
             if "--api" not in sys.argv and not os.environ.get("RADIQ_PLAYER_API"):
                 self.api.base = configured_api() + "/api"
             QTimer.singleShot(2500, self.start_engine)

@@ -3,7 +3,7 @@ sections, the page's title and description, and Save / Apply / Cancel for every 
 
 The window's own settings (theme, splash, asking before closing) are kept in window.json in the engine's
 data folder; the engine's (output, delay, playing on after a restart, trimming, loudness) go through
-GET/POST /api/settings; RadiQ connection (port, password, other PCs, RadiQ's last contact) through
+GET/POST /api/settings; RadiQ Bridge (port, password, other PCs, RadiQ's last contact) through
 GET/POST /api/connection; RadiQ Online (the direct link: address, account id, key, sync) through GET/POST
 /api/online. "Start with Windows" is the window's Run entry on Windows (the engine's elsewhere).
 """
@@ -206,10 +206,11 @@ class OptionsDialog(QDialog):
             ]),
             ("Connections", [
                 ("RadiQ Online", "The station's RadiQ Online account, linked directly: the ads and the week of breaks come "
-                 "to this player and air as timed events, and what aired goes back as proof of play. No RadiQ Desktop "
+                 "to this player and air as timed events, and what aired goes back as proof of play. No RadiQ Bridge "
                  "needed.", "cloud", self.build_online()),
-                ("RadiQ connection", "How RadiQ Desktop reaches this player: it puts its ad breaks and programs here as "
-                 "timed events and reads the play log to confirm them.", "link", self.build_connection()),
+                ("RadiQ Bridge", "How RadiQ Bridge reaches this player: it puts its ad breaks and programs here as "
+                 "timed events and reads the play log to confirm them. Only for a station that keeps RadiQ Bridge: "
+                 "not needed when RadiQ Online is linked directly.", "link", self.build_connection()),
             ]),
             ("Sound", [
                 ("Output", "The sound card the station plays on, its delay and the crossfade.", "volume",
@@ -335,7 +336,7 @@ class OptionsDialog(QDialog):
         self.radiq_port.setRange(1024, 65535)
         self.radiq_port.setValue(9310)
         self.radiq_port.setMaximumWidth(140)
-        self.radiq_port.setToolTip("9310 at first. Change it only if another program uses it; RadiQ Desktop must "
+        self.radiq_port.setToolTip("9310 at first. Change it only if another program uses it; RadiQ Bridge must "
                                    "be given the same port")
         self.radiq_port.valueChanged.connect(lambda _v: self.show_address())
         self.radiq_password = QLineEdit()
@@ -356,18 +357,18 @@ class OptionsDialog(QDialog):
         row.addWidget(self.radiq_password, 1)
         row.addWidget(show)
         row.addWidget(self.remove_password)
-        self.radiq_network = QCheckBox("Allow other PCs on the network (RadiQ Desktop on another PC)")
+        self.radiq_network = QCheckBox("Allow other PCs on the network (RadiQ Bridge on another PC)")
         self.radiq_network.toggled.connect(lambda _on: self.show_address())
         for widget in (self.radiq_port, self.radiq_password, self.radiq_network, self.remove_password):
             widget.setEnabled(False)   # until the engine answers
         return page(
             group("Status", self.radiq_status),
-            group("In RadiQ Desktop", hint("In RadiQ Desktop's player settings choose RadiQ Player and enter:"),
+            group("In RadiQ Bridge", hint("In RadiQ Bridge's player settings choose RadiQ Player and enter:"),
                   ("IP address", address_row), ("Port", self.radiq_port), ("Password", password_row),
-                  hint("The password is optional on a PC of its own; RadiQ Desktop must be given the same one. "
+                  hint("The password is optional on a PC of its own; RadiQ Bridge must be given the same one. "
                        "It applies at once.")),
             group("Other PCs", self.radiq_network,
-                  hint("Off (the default): only programs on this PC can connect. On: RadiQ Desktop on another PC "
+                  hint("Off (the default): only programs on this PC can connect. On: RadiQ Bridge on another PC "
                        "of the station's network can connect, at this PC's address; set a password then. Changing "
                        "the port or this restarts the engine (a few seconds of silence).")))
 
@@ -434,12 +435,12 @@ class OptionsDialog(QDialog):
             self.station_group,
             group("Account", self.online_enabled, ("Address", self.online_api), ("Account id", self.online_station),
                   ("API key", key_row), buttons, self.online_test_result,
-                  hint("The account id and the API key are the ones RadiQ Desktop's Settings › RadiQ Online uses (RadiQ "
+                  hint("The account id and the API key are the ones RadiQ Bridge's Settings › RadiQ Online uses (RadiQ "
                        "Online › Settings › API keys). The key is kept on this PC and never shown again.")),
             group("Ad breaks", ("Sync every", self.online_sync), self.online_hard,
                   hint("Today's and tomorrow's breaks are kept on this PC: they air even when the internet is down, and "
                        "the proof of play waits here until RadiQ Online is back. They show in Events (made by RadiQ "
-                       "Online: change them there). While linked, RadiQ Desktop's own events in this player are turned "
+                       "Online: change them there). While linked, RadiQ Bridge's own events in this player are turned "
                        "off, or every ad would air twice.")))
 
     def online_body(self):
@@ -664,7 +665,7 @@ class OptionsDialog(QDialog):
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
     def this_pc_addresses(self):
-        """This PC's network (IPv4) addresses, for RadiQ Desktop on another PC."""
+        """This PC's network (IPv4) addresses, for RadiQ Bridge on another PC."""
         found = []
         for address in QNetworkInterface.allAddresses():
             if address.protocol() == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol and not address.isLoopback():
@@ -712,24 +713,24 @@ class OptionsDialog(QDialog):
         self.contact_loaded(answer, None)
 
     def contact_loaded(self, answer, error):
-        """The status line: RadiQ Desktop's last contact (from the engine since it started)."""
+        """The status line: RadiQ Bridge's last contact (from the engine since it started)."""
         if error or not isinstance(answer, dict):
             return
         radiq = answer.get("radiq")
         if not radiq:
-            text = (f"<span style='color:{theme.TEXT_DIM}'>○ Not connected yet: RadiQ Desktop hasn't been in touch "
+            text = (f"<span style='color:{theme.TEXT_DIM}'>○ Not connected yet: RadiQ Bridge hasn't been in touch "
                     "since the engine started.</span>")
         else:
             at = (radiq.get("at") or "")[11:19]
             ago = float(radiq.get("seconds_ago") or 0)
             where = "this PC" if radiq.get("from") in ("127.0.0.1", "::1") else radiq.get("from")
             if radiq.get("refused"):
-                text = (f"<span style='color:{theme.AMBER}'>⚠ RadiQ Desktop was refused at {at} (from {where}): its "
+                text = (f"<span style='color:{theme.AMBER}'>⚠ RadiQ Bridge was refused at {at} (from {where}): its "
                         "password is wrong or missing. Give it the same password as here.</span>")
             elif ago <= 120:
-                text = f"<span style='color:{theme.GREEN}'>● Connected: RadiQ Desktop, last contact {at} (from {where})</span>"
+                text = f"<span style='color:{theme.GREEN}'>● Connected: RadiQ Bridge, last contact {at} (from {where})</span>"
             else:
-                text = (f"<span style='color:{theme.TEXT_DIM}'>○ RadiQ Desktop was last in touch at {at} "
+                text = (f"<span style='color:{theme.TEXT_DIM}'>○ RadiQ Bridge was last in touch at {at} "
                         f"(from {where}), {int(ago // 60)} min ago</span>")
         self.radiq_status.setText(text)
 
@@ -745,7 +746,7 @@ class OptionsDialog(QDialog):
                  or self.radiq_network.isChecked() != bool(self.connection.get("allow_network")))
         if moved:
             answer = QMessageBox.question(
-                self, "RadiQ connection", "The new port or address needs the engine to restart: the station is silent "
+                self, "RadiQ Bridge", "The new port or address needs the engine to restart: the station is silent "
                 "for a few seconds (if it was playing it plays on). Restart it now?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
             if answer == QMessageBox.StandardButton.Yes:
@@ -759,7 +760,7 @@ class OptionsDialog(QDialog):
 
         def done(answer, error):
             if error:
-                QMessageBox.warning(self, "RadiQ connection", f"It wasn't changed: {error}")
+                QMessageBox.warning(self, "RadiQ Bridge", f"It wasn't changed: {error}")
                 return
             if "password" in body:
                 self.window.api.key = new_key or None   # the window's own calls use it from now on
@@ -1027,7 +1028,7 @@ class OptionsDialog(QDialog):
 def online_status_text(state):
     """RadiQ Online's link in a line or two (Options and the main window's light share it)."""
     if not state.get("enabled"):
-        return f"<span style='color:{theme.TEXT_DIM}'>○ Not linked: the ads come from RadiQ Desktop, if it is used.</span>"
+        return f"<span style='color:{theme.TEXT_DIM}'>○ Not linked: the ads come from RadiQ Bridge, if it is used.</span>"
     when = (state.get("last_sync") or "")[11:16]
     lines = []
     if state.get("syncing"):
@@ -1053,5 +1054,5 @@ def online_status_text(state):
     if state.get("plays_waiting"):
         lines.append(f"{state['plays_waiting']} plays waiting to be sent")
     if state.get("desktop_events_off"):
-        lines.append(f"RadiQ Desktop's events turned off: {state['desktop_events_off']}")
+        lines.append(f"RadiQ Bridge's events turned off: {state['desktop_events_off']}")
     return "<br>".join(lines)

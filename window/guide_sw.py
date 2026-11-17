@@ -148,7 +148,7 @@ alama. Kwa saa iliyo kati ya mistari (mfano 6:05 PM, au hadi sekunde), iweke kwe
 alama. Chini ya jedwali, mstari mmoja unafupisha vilivyowekewa alama. Kisha, ukipenda, <b>From</b> (siku yake ya kwanza) na <b>Until</b> (siku yake ya
 mwisho): baada ya siku yake ya mwisho limeisha muda, linabaki kwenye orodha kwa rangi hafifu na "(expired)"
 na halipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
-<p>RadiQ Desktop inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
+<p>RadiQ Bridge inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
 inasoma kumbukumbu ya vilivyopigwa (play log) kuthibitisha vimeenda hewani. <i>Run now</i> inapiga tukio
 papo hapo. <i>Edit…</i> (au kubofya mara mbili juu yake) inabadilisha tukio: jina, muda, siku,
 tarehe, faili na jinsi linavyoanza.</p>
@@ -232,10 +232,10 @@ diski nyingine au USB. <i>Restore…</i> inarudisha nakala: engine inaanza upya 
 inatengenezwa kwanza, ili iweze kurudishwa.</li>
 <li><b>RadiQ Online</b>: uunganisho wa moja kwa moja (tazama <a href="page:online">RadiQ Online</a>), na kituo kama
 RadiQ Online inavyokijua (jina, kauli mbiu, mawasiliano, nembo).</li>
-<li><b>RadiQ connection</b>: cha kuweka kwenye mipangilio ya player ya RadiQ Desktop (chagua RadiQ Player; IP
-address, kwa <i>Copy</i>, port na password), kama RadiQ Desktop imeunganishwa na mara ya mwisho ilipowasiliana
+<li><b>RadiQ Bridge</b>: cha kuweka kwenye mipangilio ya player ya RadiQ Bridge (chagua RadiQ Player; IP
+address, kwa <i>Copy</i>, port na password), kama RadiQ Bridge imeunganishwa na mara ya mwisho ilipowasiliana
 (au ilikataliwa: password si sahihi). Password si lazima kwenye kompyuta ya peke yake na inaanza kazi papo hapo;
-<i>Allow other PCs on the network</i> inaruhusu RadiQ Desktop kwenye kompyuta nyingine kuunganisha, kwa anwani
+<i>Allow other PCs on the network</i> inaruhusu RadiQ Bridge kwenye kompyuta nyingine kuunganisha, kwa anwani
 ya kompyuta hii inayoonyeshwa hapo (weka password basi). Port mpya au alama hiyo inawasha engine upya (sekunde
 chache za ukimya).</li>
 <li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo
@@ -244,9 +244,9 @@ unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine iki
 <li><b>Files</b>: kuondoa ukimya, ukubwa wa sauti (loudness), limiter, on-air processor na alama za mix za moja kwa moja.</li>
 </ul>"""),
     ("online", "RadiQ Online", """
-<p>Kituo kinachotumia RadiQ Player hakihitaji RadiQ Desktop: player inaunganishwa yenyewe na akaunti ya kituo ya
+<p>Kituo kinachotumia RadiQ Player hakihitaji RadiQ Bridge: player inaunganishwa yenyewe na akaunti ya kituo ya
 RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> weka alama kwenye <b>Link this player to RadiQ
-Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Desktop), bonyeza
+Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Bridge), bonyeza
 <b>Test the connection</b>, kisha <b>Save</b>.</p>
 <ul>
 <li>Kila baada ya dakika chache (<i>Sync every</i>) inachukua matangazo na ratiba ya wiki ya vipindi vya matangazo,
@@ -265,8 +265,8 @@ Katika <i>Options › Events › Scripts</i> inaweza pia kufungua mic 1 wakati i
 <li><b>Ratiba ya vipindi</b> inakuja pia (<i>Tools › Programs timetable</i>, kipindi kilicho hewani sasa kwa kijani):
 uthibitisho wa kupigwa wa kila tangazo unataja kipindi lilichopigwa ndani yake. Vipindi vinatengenezwa ndani ya RadiQ
 Online.</li>
-<li>Ikiwa imeunganishwa, matukio ya RadiQ Desktop ndani ya player hii yanazimwa, la sivyo kila tangazo
-lingepigwa mara mbili; zima uunganisho wa RadiQ Desktop na player hii.</li>
+<li>Ikiwa imeunganishwa, matukio ya RadiQ Bridge ndani ya player hii yanazimwa, la sivyo kila tangazo
+lingepigwa mara mbili; zima uunganisho wa RadiQ Bridge na player hii.</li>
 </ul>
 <p><b>Ads today</b> (kichupo kwenye safu ya kulia) inaonyesha matangazo ya leo: kila moja lililopigwa au
 mention iliyosomwa, na break yake, na kama RadiQ Online imepata uthibitisho wake (<b>✓ Sent</b>, <b>Waiting</b>
@@ -288,8 +288,8 @@ Online wakati kila kipindi cha matangazo kinatarajiwa hasa, ili SMS iende kwa wa
 <li>Chini ya dirisha: taa ya simu (kijani iko hewani, njano kuna tatizo kama betri ndogo, nyekundu kimya), mstari
 wakati simu ya msikilizaji inaita (pamoja na simu zake za wiki hii), na kila SMS mpya kwa dakika moja.</li>
 </ul>"""),
-    ("radiq", "Pamoja na RadiQ Desktop", """
-<p>RadiQ Desktop inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
+    ("radiq", "Pamoja na RadiQ Bridge", """
+<p>RadiQ Bridge inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
 RadiQ Player katika <i>Settings › Options › Radio player</i> ya RadiQ. RadiQ inaongeza kila kipindi cha
 matangazo na kila kipindi kama <a href="page:events">tukio la muda</a> na inathibitisha vilivyopigwa kutoka
 kwenye play log ya RadiQ Player.</p>"""),

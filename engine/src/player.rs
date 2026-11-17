@@ -2480,8 +2480,8 @@ impl Engine {
     pub fn add_event(&self, mut event: Event) -> ApiResult {
         event.validate().map_err(bad)?;
         if event.source.as_deref() == Some(crate::online::DESKTOP_SOURCE) && self.config.lock().unwrap().online.enabled {
-            return Err((409, "this player gets its ad breaks from RadiQ Online directly (Settings › RadiQ Online): RadiQ Desktop's \
-                              would air every ad twice. Turn off RadiQ Desktop's link to this player".into()));
+            return Err((409, "this player gets its ad breaks from RadiQ Online directly (Settings › RadiQ Online): RadiQ Bridge's \
+                              would air every ad twice. Turn off RadiQ Bridge's link to this player".into()));
         }
         if event.source.as_deref() == Some(crate::online::SOURCE) {
             return Err(bad("events from RadiQ Online are made by the player itself"));
@@ -2600,7 +2600,7 @@ impl Engine {
         }
         if desktop_off > 0 {
             changed = true;
-            self.log(&format!("RadiQ Online is linked directly: {desktop_off} of RadiQ Desktop's events turned off (every ad would air twice)"));
+            self.log(&format!("RadiQ Online is linked directly: {desktop_off} of RadiQ Bridge's events turned off (every ad would air twice)"));
         }
         if changed {
             self.save_events(&st);
@@ -2626,7 +2626,7 @@ impl Engine {
         if !gone.is_empty() || back > 0 {
             self.save_events(&st);
             self.log(&format!("RadiQ Online unlinked: {} of its breaks removed{}", gone.len(),
-                              if back > 0 { format!(", {back} of RadiQ Desktop's events back on") } else { String::new() }));
+                              if back > 0 { format!(", {back} of RadiQ Bridge's events back on") } else { String::new() }));
         }
     }
 
@@ -4403,7 +4403,7 @@ impl Engine {
         let first = self.radiq_contact.lock().unwrap().is_none();
         *self.radiq_contact.lock().unwrap() = Some(RadiqContact { at: Local::now(), from: from.clone(), refused });
         if first {
-            self.log(&format!("RadiQ Desktop connected from {from}{}", if refused { " (refused: wrong or missing password)" } else { "" }));
+            self.log(&format!("RadiQ Bridge connected from {from}{}", if refused { " (refused: wrong or missing password)" } else { "" }));
         }
     }
 
