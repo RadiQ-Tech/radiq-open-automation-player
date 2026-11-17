@@ -46,7 +46,7 @@ jobs:
           python-version: "3.12"
 
       - name: Python packages
-        run: python -m pip install PyQt6 pyinstaller==6.10.0 pillow
+        run: python -m pip install PyQt6 pyinstaller==6.10.0 pillow segno
 
       - name: Engine
         working-directory: engine

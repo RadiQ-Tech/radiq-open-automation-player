@@ -258,6 +258,20 @@ proof of play names the program it aired in. Programs are made in RadiQ Online.<
 <li>While linked, RadiQ Desktop's own events in this player are turned off, or every ad would air twice; turn off
 RadiQ Desktop's link to this player.</li>
 </ul>"""),
+    ("phone", "OnAir Phone", """
+<p>RadiQ OnAir is the studio phone app: listeners' SMS and calls go from the phone to RadiQ Online, and RadiQ Player
+shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools › OnAir Phone…</i>.</p>
+<ul>
+<li><b>Messages and calls</b>: the last day's SMS and calls, newest at the top, kept up to date. A call with a
+recording: select it, then <b>Put the recording next in the queue</b> to play it on air.</li>
+<li><b>Phones</b>: <b>Pair a phone…</b> shows a QR code; scan it with RadiQ OnAir on the phone. The first time,
+the station accepts the OnAir Phone terms in the name of the person at the PC. <b>Unpair</b> a lost or replaced phone.</li>
+<li><b>Client SMS</b>: RadiQ Online can send each client an SMS from the phone a few minutes before their ad. Set
+the minutes and the wording here; today's SMS and how each went are listed. The player tells RadiQ Online when each
+break is really expected, so the SMS goes on time even when a break moves.</li>
+<li>At the bottom of the window: the phone's light (green online, amber a problem such as a low battery, red
+silent), a bar while a listener's call rings (with their calls this week), and each new SMS for a minute.</li>
+</ul>"""),
     ("radiq", "With RadiQ Desktop", """
 <p>RadiQ Desktop drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
 RadiQ Player in RadiQ's <i>Settings › Options › Radio player</i>. RadiQ adds each ad break and program as a

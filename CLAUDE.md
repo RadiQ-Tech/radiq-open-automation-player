@@ -152,7 +152,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   the status report, "unchanged", a changed schedule (ids kept), RadiQ Desktop's events off, plays kept while it's
   down, unlinking, a mention's script shown and reported aired, the programs timetable (the shorter one inside
   another on air, named in each play; presenters' names only kept); Options › RadiQ Online, the bottom bar's light,
-  Tools › Programs timetable and the script window (a .txt and a real PDF; offscreen): 24 checks.
+  Tools › Programs timetable and the script window (a .txt and a real PDF; offscreen); RadiQ OnAir: calls through
+  the engine (the phone's own refused), a recording, the client SMS correction, Tools › OnAir Phone (feed, terms then
+  QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS: 34 checks.
 - `python tools/connection_test.py` - Options › RadiQ connection (port 9347, then 9346): the port, other PCs, the
   password (at once, never given back), RadiQ's last contact (`X-RadiQ-Client`) and a refused one, wrong values,
   the new port after a restart; the window's page (hidden; start-up entries faked): status, password, port: 16 checks.
@@ -272,7 +274,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `Online::aired`); the window's `scripts.ScriptWindow` shows them (QPdfView; its QPdfDocument must not be the
   view's child: Qt 6.7 segfaulted drawing it; a Python error in a Qt callback aborts the window, 0xc0000409).
   Programs timetable: `online::Program`, `online::on_air` (RadiQ Online's `ProgramSchedule::onAir` rule), each
-  play's `program`; the window's `ProgramsDialog` (Tools). Messages, OnAir Phone: still to come.
+  play's `program`; the window's `ProgramsDialog` (Tools). RadiQ OnAir: `online::phone` (a list of allowed calls,
+  `PHONE`), `online::recording`, `online::correct_sms` (each loop of the thread, from `Engine::online_air_times`);
+  the window's `onair_phone.py` (RadiQ Desktop's text helpers, `FeedCursor`, the QR code with segno,
+  `OnAirPhoneDialog`) and the main window's `watch_phone` (light, `call_bar`, `sms_bar`).
 - The API (tiny_http, 4 threads) only calls `Engine` methods; all state is behind one mutex.
 - The output owns the mixer through a `Slot` that sends it back when the output ends. `main.rs` watches
   the output: when it is lost it holds the mixer (nothing plays or is logged) and retries every second;

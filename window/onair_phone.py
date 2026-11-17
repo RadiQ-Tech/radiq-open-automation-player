@@ -1,0 +1,713 @@
+"""RadiQ OnAir, the station's studio phone, as RadiQ Player sees it (like RadiQ Desktop's Tools › OnAir Phone).
+
+The phone and this PC never talk directly: the phone sends listeners' SMS and calls, and a health report, to RadiQ
+Online; the player asks RadiQ Online for them through the engine (/api/online/phone/..., the key stays there).
+Pairing: the station accepts the OnAir Phone terms once, then a QR code holds RadiQ Online's address and a one-time
+code. Client SMS: RadiQ Online sends each client an SMS from the phone a few minutes before their ad; the engine tells
+it when each break is really expected (phone/sms-jobs/correct), so the SMS goes on time.
+
+The text helpers are RadiQ Desktop's (Controllers/studio_phone.py), so both say the same things.
+"""
+from collections import deque
+from datetime import datetime, timedelta
+
+from PyQt6.QtCore import QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
+                             QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QTableWidget,
+                             QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
+
+import theme
+
+LOW_BATTERY = 20
+FEED_OVERLAP = timedelta(seconds=2)
+RING_FRESH = timedelta(seconds=90)
+SMS_REPORTS = ("sms.sent", "sms.delivered", "sms.failed")
+GSM_CHARACTERS = set("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                     "ÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà^{}\\[~]|€")
+
+
+# --- text (as RadiQ Desktop's) ---
+
+def parse_time(text):
+    try:
+        return datetime.fromisoformat(text) if text else None
+    except (TypeError, ValueError):
+        return None
+
+
+def local(text):
+    at = parse_time(text)
+    return at.astimezone() if at and at.tzinfo else at
+
+
+def last_seen_text(device, now=None):
+    seen = parse_time(device.get("last_seen_at"))
+    if not seen:
+        return "never seen"
+    now = now or datetime.now(seen.tzinfo)
+    minutes = int((now - seen).total_seconds() // 60)
+    at = seen.astimezone() if seen.tzinfo else seen
+    if minutes < 1:
+        return "seen just now"
+    if minutes < 60:
+        return f"last seen {minutes} min ago"
+    if at.date() == datetime.now().date():
+        return f"last seen at {at:%H:%M}"
+    return f"last seen {at:%d %b %H:%M}"
+
+
+def problems(device):
+    status = device.get("status") or {}
+    found = []
+    battery, charging = status.get("battery"), status.get("charging")
+    if isinstance(battery, int) and battery <= LOW_BATTERY and not charging:
+        found.append(f"battery low ({battery}%)")
+    elif charging is False:
+        found.append("not charging")
+    found += [str(p).replace("_", " ") for p in status.get("problems") or []]
+    outbox = status.get("outbox")
+    if isinstance(outbox, int) and outbox > 0:
+        found.append(f"{outbox} waiting to send")
+    return found
+
+
+def health_text(device):
+    status = device.get("status") or {}
+    parts = []
+    battery = status.get("battery")
+    if isinstance(battery, int):
+        parts.append(f"battery {battery}%" + (", charging" if status.get("charging") else ""))
+    if isinstance(status.get("signal"), int):
+        parts.append(f"signal {status['signal']}/4")
+    if status.get("network"):
+        parts.append(str(status["network"]))
+    recordings = status.get("recordings") or {}
+    if recordings.get("on"):
+        waiting = recordings.get("waiting") or 0
+        parts.append("recordings on" + (f", {waiting} waiting" if waiting else ""))
+    sms = status.get("sms") or {}
+    if sms.get("waiting"):
+        next_at = local(sms.get("next_at"))
+        parts.append(f"client SMS: {sms['waiting']} waiting" + (f", next {next_at:%H:%M}" if next_at else ""))
+    version = status.get("version") or device.get("app_version")
+    if version:
+        parts.append(f"app {version}")
+    return " · ".join(parts)
+
+
+def phone_name(device):
+    return device.get("name") or (device.get("status") or {}).get("model") or "OnAir Phone"
+
+
+def light(devices):
+    """The bottom bar's light: (kind ok/warn/error, text, tip), or None when no phone is paired."""
+    if not devices:
+        return None
+    online = [d for d in devices if d.get("online")]
+    if not online:
+        newest = devices[0]
+        return ("error", "OnAir Phone: silent",
+                f"{phone_name(newest)}: {last_seen_text(newest)}. Check that RadiQ OnAir runs and has internet.")
+    lines, first = [], None
+    for device in online:
+        found = problems(device)
+        first = first or (found[0] if found else None)
+        health = health_text(device)
+        lines.append(f"{phone_name(device)}: " + (", ".join(found) if found else "online") + (f" ({health})" if health else ""))
+    if first:
+        return "warn", f"OnAir Phone: {first}", "\n".join(lines)
+    return "ok", "OnAir Phone", "\n".join(lines)
+
+
+def caller(event):
+    number = event.get("number") or "unknown number"
+    name = event.get("client") if event.get("type") in SMS_REPORTS else event.get("listener")
+    return f"{name} ({number})" if name else number
+
+
+def sms_report_text(event):
+    ad = event.get("ad") or "their ad"
+    kind = event.get("type")
+    if kind == "sms.delivered":
+        return f"Client SMS delivered: {ad}"
+    if kind == "sms.failed":
+        return f"Client SMS not sent ({event.get('reason') or 'failed'}): {ad}"
+    return f"Client SMS sent: {ad}"
+
+
+def duration_text(seconds):
+    seconds = int(seconds or 0)
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def call_text(event):
+    if event.get("type") == "call.ringing":
+        return "Ringing"
+    if event.get("type") == "call.recording":
+        return f"Recording ({duration_text(event.get('duration_s'))})"
+    direction, answered = event.get("direction"), event.get("answered")
+    if direction == "outgoing":
+        return f"Outgoing call, {duration_text(event.get('duration_s'))}" if answered else "Outgoing call, not answered"
+    if direction == "rejected":
+        return "Rejected call"
+    if direction == "missed" or not answered:
+        return "Missed call"
+    return f"Incoming call, {duration_text(event.get('duration_s'))}"
+
+
+def columns(event):
+    if event.get("type") == "sms.received":
+        return caller(event), (event.get("text") or "").strip()
+    if event.get("type") in SMS_REPORTS:
+        return caller(event), sms_report_text(event)
+    return caller(event), call_text(event)
+
+
+def describe(event):
+    who, what = columns(event)
+    kind = event.get("type")
+    if kind == "sms.received":
+        return f"SMS from {who}: {what}" if what else f"SMS from {who}"
+    if kind == "call.ringing":
+        return f"Phone ringing: {who}"
+    if kind in SMS_REPORTS:
+        return sms_report_text(event).replace("Client SMS", f"SMS to {who}", 1)
+    if kind == "call.recording":
+        return f"Recording of the call with {who} ({duration_text(event.get('duration_s'))})"
+    seconds = duration_text(event.get("duration_s"))
+    return {"Missed call": f"Missed call from {who}", "Rejected call": f"Rejected call from {who}",
+            "Outgoing call, not answered": f"Call to {who}, not answered"}.get(what) or (
+        f"Call to {who}, {seconds}" if event.get("direction") == "outgoing" else f"Call from {who}, {seconds}")
+
+
+def ringing_now(event, now=None):
+    if event.get("type") != "call.ringing":
+        return False
+    at = local(event.get("at"))
+    now = now or datetime.now().astimezone()
+    return at is not None and at.tzinfo is not None and now - at <= RING_FRESH
+
+
+def recent(event, seconds):
+    """It happened in the last `seconds` (by the phone's time)."""
+    at = local(event.get("at"))
+    return at is not None and at.tzinfo is not None and datetime.now().astimezone() - at <= timedelta(seconds=seconds)
+
+
+def times(count):
+    return "once" if count == 1 else "twice" if count == 2 else f"{count} times"
+
+
+def call_history(event):
+    calls, sms = event.get("calls_week"), event.get("sms_week")
+    if calls is None:
+        return ""
+    sms_text = f"sent {sms} SMS" if sms else ""
+    if not calls:
+        return f"First call this week, {sms_text}" if sms_text else "First call this week"
+    return f"Called {times(calls)}{' and ' + sms_text if sms_text else ''} this week"
+
+
+def same_call(ringing, ended):
+    if not ringing or ended.get("type") != "call.ended" or ended.get("number") != ringing.get("number"):
+        return False
+    rang, started = local(ringing.get("at")), local(ended.get("at"))
+    return rang is None or started is None or started >= rang - timedelta(seconds=30)
+
+
+def sms_parts(text):
+    """(characters, SMS it takes): 160 / 153 a part in GSM characters, 70 / 67 in Unicode."""
+    text = text or ""
+    single, part = (160, 153) if all(c in GSM_CHARACTERS for c in text) else (70, 67)
+    length = len(text)
+    if length <= single:
+        return length, 1 if length else 0
+    return length, -(-length // part)
+
+
+def render_sms(template, ad="Vodacom Bundles", client="Vodacom", station="", minutes=2, time="08:30"):
+    text = template or ""
+    for key, value in (("{ad}", ad), ("{client}", client), ("{station}", station), ("{minutes}", str(minutes)), ("{time}", time)):
+        text = text.replace(key, value or "")
+    return text.strip()
+
+
+class FeedCursor:
+    """Where the last feed check got to (RadiQ Online's own time, never this PC's), so each check gets what's new."""
+    LIMIT = 200
+
+    def __init__(self):
+        self.since = None
+        self.seen = deque(maxlen=1000)
+
+    def query(self):
+        if not self.since:
+            return f"limit={self.LIMIT}"
+        since = parse_time(self.since)
+        text = (since - FEED_OVERLAP).isoformat() if since else self.since
+        from urllib.parse import quote
+        return f"limit={self.LIMIT}&since={quote(text)}"
+
+    def take(self, answer):
+        events = [e for e in (answer or {}).get("events") or [] if e.get("id") not in self.seen]
+        for event in events:
+            self.seen.append(event.get("id"))
+        returned = (answer or {}).get("events") or []
+        if len(returned) >= self.LIMIT and returned[-1].get("received_at"):
+            self.since = returned[-1]["received_at"]
+        elif (answer or {}).get("now"):
+            self.since = answer["now"]
+        return events
+
+
+# --- the QR code ---
+
+class QrCode(QWidget):
+    """The pairing link as a QR code (segno), black on white with its quiet zone."""
+
+    def __init__(self, text=""):
+        super().__init__()
+        self.setMinimumSize(240, 240)
+        self.matrix = []
+        self.set_text(text)
+
+    def set_text(self, text):
+        self.matrix = []
+        if text:
+            try:
+                import segno
+                self.matrix = [list(row) for row in segno.make(text, error="m", micro=False).matrix]
+            except Exception:   # noqa: BLE001  (no segno: the code is shown as text below)
+                self.matrix = []
+        self.update()
+
+    def paintEvent(self, _event):
+        if not self.matrix:
+            return
+        painter = QPainter(self)
+        count = len(self.matrix) + 8   # a quiet zone of 4 modules each side
+        side = min(self.width(), self.height())
+        cell = side / count
+        left, top = (self.width() - side) / 2, (self.height() - side) / 2
+        painter.fillRect(QRectF(left, top, side, side), QColor("#FFFFFF"))
+        for y, row in enumerate(self.matrix):
+            for x, dark in enumerate(row):
+                if dark:
+                    painter.fillRect(QRectF(left + (x + 4) * cell, top + (y + 4) * cell, cell + 0.5, cell + 0.5), QColor("#000000"))
+        painter.end()
+
+
+# --- the window ---
+
+def table(headers):
+    widget = QTableWidget(0, len(headers))
+    widget.setHorizontalHeaderLabels(headers)
+    widget.verticalHeader().hide()
+    widget.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    widget.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    widget.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    widget.horizontalHeader().setStretchLastSection(True)
+    widget.setWordWrap(True)
+    return widget
+
+
+def hint(text):
+    label = QLabel(text)
+    label.setObjectName("muted")
+    label.setWordWrap(True)
+    return label
+
+
+class OnAirPhoneDialog(QDialog):
+    """Tools › OnAir Phone: listeners' SMS and calls (live), the paired phones (pair with a QR code, unpair), and
+    the client SMS before their ads (its wording and today's)."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.api = window.api
+        self.setWindowTitle("OnAir Phone")
+        self.resize(900, 620)
+        layout = QVBoxLayout(self)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.build_feed(), "Messages and calls")
+        self.tabs.addTab(self.build_phones(), "Phones")
+        self.tabs.addTab(self.build_sms(), "Client SMS")
+        layout.addWidget(self.tabs, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        row.addWidget(close)
+        layout.addLayout(row)
+        self.cursor = FeedCursor()
+        self.events = []
+        self.pairing_left = 0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(1000)
+        self.ticks = 0
+        self.load_feed()
+        self.load_phones()
+        self.load_sms()
+
+    # --- messages and calls ---
+
+    def build_feed(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.feed_table = table(["Time", "From", "Message or call"])
+        self.feed_table.itemSelectionChanged.connect(self.feed_selected)
+        layout.addWidget(self.feed_table, 1)
+        row = QHBoxLayout()
+        self.feed_note = hint("")
+        row.addWidget(self.feed_note, 1)
+        self.recording_button = QPushButton("Put the recording next in the queue")
+        self.recording_button.setEnabled(False)
+        self.recording_button.clicked.connect(self.queue_recording)
+        row.addWidget(self.recording_button)
+        layout.addLayout(row)
+        return page
+
+    def load_feed(self):
+        self.api.call("GET", "/online/phone/feed?" + self.cursor.query(), done=self.feed_loaded, timeout=30000)
+
+    def feed_loaded(self, answer, error):
+        if error:
+            self.feed_note.setText(f"⚠ {error}")
+            return
+        new = self.cursor.take(answer)
+        if new:
+            self.events.extend(new)
+            self.events = self.events[-500:]
+            self.show_feed()
+        self.feed_note.setText(f"{len(self.events)} in the last day · newest at the top" if self.events
+                               else "No SMS or calls in the last day")
+
+    def show_feed(self):
+        rows = list(reversed(self.events))
+        self.feed_table.setRowCount(len(rows))
+        for r, event in enumerate(rows):
+            at = local(event.get("at"))
+            who, what = columns(event)
+            cells = [at.strftime("%H:%M") if at and at.date() == datetime.now().date() else (at.strftime("%d %b %H:%M") if at else ""), who, what]
+            for c, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, event)
+                if event.get("type") == "call.ringing":
+                    item.setForeground(QColor(theme.AMBER))
+                elif event.get("type") == "sms.failed":
+                    item.setForeground(QColor(theme.RED))
+                self.feed_table.setItem(r, c, item)
+        self.feed_table.resizeColumnToContents(0)
+        self.feed_table.setColumnWidth(1, 220)
+
+    def selected_event(self):
+        item = self.feed_table.item(self.feed_table.currentRow(), 0) if self.feed_table.currentRow() >= 0 else None
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def feed_selected(self):
+        event = self.selected_event() or {}
+        has = (event.get("type") == "call.ended" and event.get("recording")) or (event.get("type") == "call.recording" and event.get("call"))
+        self.recording_button.setEnabled(bool(has))
+
+    def queue_recording(self):
+        event = self.selected_event() or {}
+        call = event.get("call") if event.get("type") == "call.recording" else event.get("id")
+        self.feed_note.setText("Getting the recording from RadiQ Online…")
+
+        def queued(_answer, error):
+            self.feed_note.setText(f"⚠ {error}" if error else "The call's recording is next in the queue")
+
+        def got(answer, error):
+            if error or not (answer or {}).get("path"):
+                self.feed_note.setText(f"⚠ {error or 'no recording'}")
+                return
+            self.api.call("POST", "/queue", {"files": [answer["path"]], "next": True}, queued)
+
+        self.api.call("GET", f"/online/phone/recordings/{call}", done=got, timeout=130000)
+
+    # --- phones ---
+
+    def build_phones(self):
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        left = QVBoxLayout()
+        self.phones_table = table(["Phone", "State", "Health"])
+        left.addWidget(self.phones_table, 1)
+        row = QHBoxLayout()
+        self.pair_button = QPushButton("Pair a phone…")
+        self.pair_button.setObjectName("primary")
+        self.pair_button.clicked.connect(self.pair)
+        self.unpair_button = QPushButton("Unpair")
+        self.unpair_button.setToolTip("A lost or replaced phone stops being accepted by RadiQ Online")
+        self.unpair_button.clicked.connect(self.unpair)
+        row.addWidget(self.pair_button)
+        row.addWidget(self.unpair_button)
+        row.addStretch()
+        left.addLayout(row)
+        self.phones_note = hint("Install RadiQ OnAir on the studio phone, then Pair a phone and scan the code with it. "
+                                "The phone sends listeners' SMS and calls to RadiQ Online; they show here.")
+        left.addWidget(self.phones_note)
+        layout.addLayout(left, 3)
+        self.pairing = QWidget()
+        side = QVBoxLayout(self.pairing)
+        self.qr = QrCode()
+        side.addWidget(self.qr, 1)
+        self.pair_code = QLabel("")
+        self.pair_code.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pair_code.setStyleSheet("font-size: 16pt; font-weight: 700; letter-spacing: 2px;")
+        self.pair_code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        side.addWidget(self.pair_code)
+        self.pair_left = hint("")
+        self.pair_left.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        side.addWidget(self.pair_left)
+        self.pairing.hide()
+        layout.addWidget(self.pairing, 2)
+        # the terms, accepted once by the station before the first pairing
+        self.terms = QWidget()
+        terms = QVBoxLayout(self.terms)
+        self.terms_text = QTextBrowser()
+        terms.addWidget(self.terms_text, 1)
+        form = QFormLayout()
+        self.terms_name = QLineEdit()
+        self.terms_name.setPlaceholderText("Your full name")
+        self.terms_role = QLineEdit()
+        self.terms_role.setPlaceholderText("e.g. Station manager (optional)")
+        form.addRow("Accepted by", self.terms_name)
+        form.addRow("Role", self.terms_role)
+        terms.addLayout(form)
+        accept = QPushButton("I accept these terms for the station")
+        accept.setObjectName("primary")
+        accept.clicked.connect(self.accept_terms)
+        terms.addWidget(accept)
+        self.terms.hide()
+        layout.addWidget(self.terms, 3)
+        self.terms_version = None
+        return page
+
+    def load_phones(self):
+        self.api.call("GET", "/online/phone/status", done=self.phones_loaded, timeout=30000)
+
+    def phones_loaded(self, answer, error):
+        if error:
+            self.status.setText(f"<span style='color:{theme.AMBER}'>⚠ {error}</span>")
+            return
+        devices = (answer or {}).get("devices") or []
+        self.devices = devices
+        self.phones_table.setRowCount(len(devices))
+        for r, d in enumerate(devices):
+            found = problems(d) if d.get("online") else []
+            state = ("online" if not found else ", ".join(found)) if d.get("online") else last_seen_text(d)
+            for c, text in enumerate([phone_name(d), state, health_text(d)]):
+                item = QTableWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, d.get("device_id"))
+                item.setForeground(QColor(theme.GREEN if d.get("online") and not found else theme.AMBER if d.get("online") else theme.RED))
+                self.phones_table.setItem(r, c, item)
+        self.phones_table.resizeColumnsToContents()
+        self.unpair_button.setEnabled(bool(devices))
+        shown = light(devices)
+        colour = {"ok": theme.GREEN, "warn": theme.AMBER, "error": theme.RED}.get(shown[0]) if shown else theme.TEXT_DIM
+        self.status.setText(f"<span style='color:{colour}'>● {shown[1]}</span>" if shown else
+                            f"<span style='color:{theme.TEXT_DIM}'>○ No phone paired yet</span>")
+        if self.pairing.isVisible() and any(parse_time(d.get("paired_at")) and parse_time(d.get("paired_at")) > self.pairing_started for d in devices):
+            self.pairing.hide()
+            self.phones_note.setText("✓ The phone is paired")
+
+    def pair(self):
+        self.tabs.setCurrentIndex(1)   # the Phones tab: the terms or the code show there
+
+        def got(answer, error):
+            if error:
+                if "terms" in str(error).lower():
+                    self.show_terms()
+                else:
+                    QMessageBox.warning(self, "OnAir Phone", f"No pairing code: {error}")
+                return
+            self.terms.hide()
+            self.pairing.show()
+            self.qr.set_text(answer.get("link") or "")
+            self.pair_code.setText(answer.get("code") or "")
+            self.pairing_left = int(answer.get("expires_in") or 600)
+            self.pairing_started = datetime.now().astimezone()
+            self.phones_note.setText("Open RadiQ OnAir on the phone and scan the code (or type the code shown under it).")
+
+        self.api.call("POST", "/online/phone/pairing", {}, got, timeout=30000)
+
+    def show_terms(self):
+        def got(answer, error):
+            if error or not isinstance(answer, dict):
+                QMessageBox.warning(self, "OnAir Phone", f"The terms didn't come: {error}")
+                return
+            self.terms_version = answer.get("version")
+            parts = [f"<h3>{answer.get('title') or 'OnAir Phone terms'}</h3>"]
+            for section in answer.get("sections") or []:
+                parts.append(f"<h4>{section.get('heading') or ''}</h4>")
+                parts += [f"<p>{line}</p>" for line in section.get("body") or []]
+            self.terms_text.setHtml("".join(parts))
+            self.pairing.hide()
+            self.terms.show()
+            self.phones_note.setText("Before the first phone, the station accepts the OnAir Phone terms (once).")
+
+        self.api.call("GET", "/online/phone/station-terms", done=got, timeout=30000)
+
+    def accept_terms(self):
+        name = self.terms_name.text().strip()
+        if len(name) < 2:
+            QMessageBox.information(self, "OnAir Phone", "Type your name: the station accepts the terms in it.")
+            return
+
+        def done(_answer, error):
+            if error:
+                QMessageBox.warning(self, "OnAir Phone", f"Not accepted: {error}")
+                return
+            self.terms.hide()
+            self.pair()
+
+        self.api.call("POST", "/online/phone/station-terms", {"version": self.terms_version, "accepted_by": name,
+                                                             "role": self.terms_role.text().strip() or None}, done, timeout=30000)
+
+    def unpair(self):
+        row = self.phones_table.currentRow()
+        item = self.phones_table.item(row if row >= 0 else 0, 0)
+        if not item:
+            return
+        name, device = item.text(), item.data(Qt.ItemDataRole.UserRole)
+        if QMessageBox.question(self, "OnAir Phone", f"Unpair {name}? RadiQ Online stops accepting it; to use it again, "
+                                "pair it again.") != QMessageBox.StandardButton.Yes:
+            return
+        self.api.call("DELETE", f"/online/phone/devices/{device}", None,
+                      lambda _a, e: (QMessageBox.warning(self, "OnAir Phone", f"Not unpaired: {e}") if e else self.load_phones()))
+
+    # --- client SMS ---
+
+    def build_sms(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        form = QFormLayout()
+        self.sms_enabled = QCheckBox("Send each client an SMS from the phone before their ad airs")
+        self.sms_minutes = QSpinBox()
+        self.sms_minutes.setRange(1, 60)
+        self.sms_minutes.setSuffix(" min before")
+        self.sms_minutes.setMaximumWidth(160)
+        self.sms_language = QComboBox()
+        self.sms_language.currentIndexChanged.connect(self.language_changed)
+        self.sms_template = QPlainTextEdit()
+        self.sms_template.setMaximumHeight(90)
+        self.sms_template.textChanged.connect(self.show_preview)
+        self.sms_preview = hint("")
+        layout.addWidget(self.sms_enabled)
+        form.addRow("Notice", self.sms_minutes)
+        form.addRow("Language", self.sms_language)
+        form.addRow("Message", self.sms_template)
+        form.addRow("", self.sms_preview)
+        layout.addLayout(form)
+        layout.addWidget(hint("{ad} the ad, {client} the client, {station} the station, {minutes} the notice, {time} when "
+                              "it airs. Empty: RadiQ's wording. The player tells RadiQ Online when each break is really "
+                              "expected, so the SMS goes the set minutes before it."))
+        row = QHBoxLayout()
+        self.sms_note = hint("")
+        row.addWidget(self.sms_note, 1)
+        save = QPushButton("Save")
+        save.setObjectName("primary")
+        save.clicked.connect(self.save_sms)
+        row.addWidget(save)
+        layout.addLayout(row)
+        layout.addWidget(QLabel("Today's client SMS"))
+        self.jobs_table = table(["Airs", "Client", "Ad", "Number", "How it went"])
+        layout.addWidget(self.jobs_table, 1)
+        self.sms_settings = None
+        return page
+
+    def load_sms(self):
+        self.api.call("GET", "/online/phone/sms-settings", done=self.sms_loaded, timeout=30000)
+        self.api.call("GET", "/online/phone/sms-jobs", done=self.jobs_loaded, timeout=30000)
+
+    def sms_loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.sms_note.setText(f"⚠ {error or 'no settings'}")
+            return
+        self.sms_settings = answer
+        self.sms_enabled.setChecked(bool(answer.get("enabled")))
+        self.sms_minutes.setValue(int(answer.get("notice_minutes") or 2))
+        self.sms_language.blockSignals(True)
+        self.sms_language.clear()
+        for code, name in (answer.get("languages") or {"sw": "Kiswahili", "en": "English"}).items():
+            self.sms_language.addItem(str(name), code)
+        self.sms_language.setCurrentIndex(max(0, self.sms_language.findData(answer.get("language"))))
+        self.sms_language.blockSignals(False)
+        self.sms_template.setPlainText(answer.get("template") or "" if answer.get("custom") else "")
+        self.sms_template.setPlaceholderText((answer.get("defaults") or {}).get(answer.get("language"), ""))
+        self.show_preview()
+
+    def language_changed(self, _index):
+        if not self.sms_settings:
+            return
+        code = self.sms_language.currentData()
+        default = (self.sms_settings.get("defaults") or {}).get(code, "")
+        current = (self.sms_settings.get("templates") or {}).get(code, "")
+        self.sms_template.setPlainText(current if current and current != default else "")
+        self.sms_template.setPlaceholderText(default)
+
+    def show_preview(self):
+        if not self.sms_settings:
+            return
+        template = self.sms_template.toPlainText().strip() or self.sms_template.placeholderText()
+        text = render_sms(template, station=self.sms_settings.get("station") or "", minutes=self.sms_minutes.value())
+        length, count = sms_parts(text)
+        self.sms_preview.setText(f"A client gets: “{text}”  ({length} characters, {count} SMS)")
+
+    def save_sms(self):
+        body = {"enabled": self.sms_enabled.isChecked(), "notice_minutes": self.sms_minutes.value(),
+                "language": self.sms_language.currentData() or "sw", "template": self.sms_template.toPlainText().strip() or None}
+
+        def done(answer, error):
+            if error:
+                self.sms_note.setText(f"⚠ {error}")
+                return
+            self.sms_loaded(answer, None)
+            self.sms_note.setText("Saved: the phone follows at once")
+
+        self.api.call("PUT", "/online/phone/sms-settings", body, done, timeout=30000)
+
+    def jobs_loaded(self, answer, error):
+        if error:
+            return
+        jobs = (answer or {}).get("jobs") or []
+        self.jobs_table.setRowCount(len(jobs))
+        for r, j in enumerate(jobs):
+            at = local(j.get("air_at"))
+            state = {"delivered": "Delivered", "sent": "Sent", "failed": f"Not sent ({j.get('reason') or 'failed'})",
+                     "pending": "Waiting", "cancelled": "Cancelled"}.get(j.get("status"), j.get("status") or "")
+            if j.get("corrected"):
+                state += " · time corrected"
+            for c, text in enumerate([at.strftime("%H:%M") if at else "", j.get("client") or "", j.get("ad") or "",
+                                      j.get("number") or "", state]):
+                self.jobs_table.setItem(r, c, QTableWidgetItem(text))
+        self.jobs_table.resizeColumnsToContents()
+
+    # --- each second ---
+
+    def tick(self):
+        self.ticks += 1
+        if self.pairing_left > 0:
+            self.pairing_left -= 1
+            self.pair_left.setText(f"The code works for {self.pairing_left // 60}:{self.pairing_left % 60:02d} more")
+            if self.pairing_left == 0:
+                self.qr.set_text("")
+                self.pair_code.setText("")
+                self.pair_left.setText("The code expired: Pair a phone for a new one")
+        if self.ticks % 5 == 0:
+            self.load_feed()
+        if self.ticks % 15 == 0:
+            self.load_phones()
+        if self.ticks % 60 == 0:
+            self.api.call("GET", "/online/phone/sms-jobs", done=self.jobs_loaded, timeout=30000)
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        super().closeEvent(event)

@@ -6,6 +6,9 @@
 //!   POST desktop/status                                       this PC and player, for RadiQ Online's support view
 //!   GET  desktop/connection/                                  the link test
 //!   GET  program/desktop_api                                  the programs timetable (each play names the program on air)
+//!   phone/...                                                 RadiQ OnAir (the studio phone): passed through for the window
+//!                                                             (`phone`), and phone/sms-jobs/correct from the breaks' expected
+//!                                                             air times (`correct_sms`), as RadiQ Desktop does from its countdown
 //! A thread (`run`) syncs every `sync_minutes`, downloads and checks the ad files, keeps the week on this PC
 //! (online/state.json) and makes today's and tomorrow's breaks the engine's own events (`source` "radiq-online",
 //! `key` the date and break): they air with or without internet, and roll on after midnight from the copy here.
@@ -207,6 +210,18 @@ struct Link {
     entries: Vec<Entry>,
 }
 
+/// RadiQ OnAir's calls the window may make through the engine (the key stays here): (method, path pattern; `*` one part).
+const PHONE: &[(&str, &str)] = &[
+    ("GET", "phone/station-terms"), ("POST", "phone/station-terms"), ("POST", "phone/pairing"), ("GET", "phone/status"),
+    ("GET", "phone/feed"), ("DELETE", "phone/devices/*"), ("GET", "phone/sms-settings"), ("PUT", "phone/sms-settings"),
+    ("GET", "phone/sms-jobs"),
+];
+
+/// A break airs within this: its expected time goes to RadiQ Online (the client SMS goes the set minutes before it)...
+const CORRECT_WINDOW: i64 = 20 * 60;
+/// ...again only when it moves by more than this.
+const CORRECT_DRIFT: i64 = 30;
+
 #[derive(Clone, Debug)]
 struct Entry {
     file: String,
@@ -240,6 +255,8 @@ pub struct Online {
     /// (sync asked, send asked), and the thread's wake-up.
     wake: (Mutex<(bool, bool)>, Condvar),
     counter: AtomicU64,
+    /// The client SMS corrections sent: (block, date) -> the air time told.
+    corrected: Mutex<HashMap<(u64, String), NaiveDateTime>>,
 }
 
 fn read<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
@@ -283,6 +300,7 @@ impl Online {
             status: Mutex::new(Status::default()),
             wake: (Mutex::new((true, true)), Condvar::new()),
             counter: AtomicU64::new(0),
+            corrected: Mutex::new(HashMap::new()),
         }
     }
 
@@ -459,6 +477,134 @@ fn get_json(config: &OnlineConfig, path: &str, seconds: u32) -> Result<Value, St
         401 | 403 => Err("RadiQ Online refused the API key".into()),
         404 => Err("RadiQ Online doesn't know this station (check the account id and address)".into()),
         _ => Err(format!("RadiQ Online answered {code}")),
+    }
+}
+
+/// RadiQ OnAir through the engine (`/api/online/phone/...`): RadiQ Online's answer and its HTTP code, for the calls in
+/// PHONE only. The pairing gets the QR code's link (radiqphone://pair?api=&station=&code=, as RadiQ Desktop's), the
+/// terms' acceptance this PC's name.
+pub fn phone(config: &OnlineConfig, method: &str, path: &str, query: &str, body: Option<&Value>) -> (u16, Value) {
+    if !config.enabled {
+        return (409, json!({"error": "RadiQ Online isn't linked (Settings › Options › RadiQ Online)"}));
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let allowed = PHONE.iter().any(|(m, p)| {
+        let pattern: Vec<&str> = p.split('/').collect();
+        *m == method && pattern.len() == parts.len()
+            && pattern.iter().zip(&parts).all(|(a, b)| *a == "*" && !b.is_empty() && b.chars().all(|c| c.is_alphanumeric() || c == '-') || a == b)
+    });
+    if !allowed {
+        return (404, json!({"error": "not a RadiQ OnAir call"}));
+    }
+    let mut body = body.cloned();
+    if method == "POST" && path == "phone/station-terms" {
+        if let Some(Value::Object(o)) = body.as_mut() {
+            o.insert("computer".into(), json!(device().chars().take(100).collect::<String>()));
+        }
+    }
+    let target = if query.is_empty() { path.to_string() } else { format!("{path}?{query}") };
+    match request(config, method, &target, body.as_ref().or(if method == "GET" || method == "DELETE" { None } else { Some(&Value::Null) }).filter(|b| !b.is_null()), 30) {
+        Err(e) => (502, json!({"error": e})),
+        Ok((code, text)) => {
+            let mut answer: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({"message": format!("RadiQ Online answered {code}")}));
+            if !(200..300).contains(&code) {
+                let message = answer["message"].as_str().map(String::from).unwrap_or_else(|| format!("RadiQ Online answered {code}"));
+                answer["error"] = json!(if code == 401 || code == 403 { "RadiQ Online refused the API key".to_string() } else { message });
+                return (if code == 0 { 502 } else { code }, answer);
+            }
+            if method == "POST" && path == "phone/pairing" {
+                if let Some(code) = answer["code"].as_str() {
+                    answer["link"] = json!(pairing_link(config, code));
+                }
+            }
+            (200, answer)
+        }
+    }
+}
+
+/// What the phone's QR code holds: radiqphone://pair?api=...&station=...&code=... (it pairs at {api}/{station}/phone/pair).
+pub fn pairing_link(config: &OnlineConfig, code: &str) -> String {
+    let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+    format!("radiqphone://pair?api={}&station={}&code={}", enc(config.api_url.trim().trim_end_matches('/')), enc(config.station.trim()), enc(code))
+}
+
+/// A call's recording (GET phone/recordings/{call}), saved in online/recordings: its path.
+pub fn recording(config: &OnlineConfig, dir: &Path, call: &str) -> Result<String, (u16, String)> {
+    if !config.enabled {
+        return Err((409, "RadiQ Online isn't linked".into()));
+    }
+    if call.is_empty() || !call.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+        return Err((400, "not a call".into()));
+    }
+    let folder = dir.join("recordings");
+    let _ = std::fs::create_dir_all(&folder);
+    let temp = folder.join(format!("{call}.part"));
+    let headers = folder.join(format!("{call}.headers"));
+    let out = curl()
+        .args(["-s", "-S", "-L", "-m", "120", "-w", "%{http_code}", "-H", "Accept: application/json", "-H"])
+        .arg(format!("x-api-key: {}", config.api_key.trim()))
+        .arg("-D").arg(&headers).arg("-o").arg(&temp)
+        .arg(config.url(&format!("phone/recordings/{call}")))
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .output()
+        .map_err(|e| (500, format!("can't run curl: {e}")))?;
+    let head = std::fs::read_to_string(&headers).unwrap_or_default();
+    let _ = std::fs::remove_file(&headers);
+    let code: u16 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0);
+    if !out.status.success() || code != 200 {
+        let _ = std::fs::remove_file(&temp);
+        return Err(match code {
+            404 => (404, "This call has no recording".into()),
+            0 => (502, format!("can't reach RadiQ Online: {}", String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("curl: "))),
+            401 | 403 => (502, "RadiQ Online refused the API key".into()),
+            _ => (502, format!("RadiQ Online answered {code}")),
+        });
+    }
+    // its kind from the file name RadiQ Online gives (content-disposition), else .m4a
+    let extension = head.lines().filter(|l| l.to_lowercase().starts_with("content-disposition"))
+        .filter_map(|l| l.split("filename=").nth(1)).map(|n| n.trim().trim_matches(['"', ';']).to_string())
+        .filter_map(|n| Path::new(&n).extension().map(|e| e.to_string_lossy().to_lowercase()))
+        .find(|e| e.chars().all(|c| c.is_ascii_alphanumeric()) && e.len() <= 5)
+        .unwrap_or_else(|| "m4a".into());
+    let path = folder.join(format!("{call}.{extension}"));
+    std::fs::rename(&temp, &path).map_err(|e| (500, e.to_string()))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// The breaks airing in the next 20 minutes: RadiQ Online moves their clients' SMS to the time each is expected now
+/// (phone/sms-jobs/correct {block, date, air_in}); told once, then only when it moves by more than 30 s.
+pub fn correct_sms(engine: &crate::player::Engine, config: &OnlineConfig) {
+    let now = Local::now().naive_local();
+    for (key, air) in engine.online_air_times(now + chrono::Duration::seconds(CORRECT_WINDOW)) {
+        // the key: "{date} {block} break {time}"
+        let mut parts = key.split(' ');
+        let (Some(date), Some(block), Some("break")) = (parts.next(), parts.next().and_then(|b| b.parse::<u64>().ok()), parts.next()) else { continue };
+        let air_in = (air - now).num_seconds();
+        if !(0..=CORRECT_WINDOW).contains(&air_in) {
+            continue;
+        }
+        let id = (block, date.to_string());
+        {
+            let told = engine.online.corrected.lock().unwrap();
+            if told.get(&id).is_some_and(|t| (air - *t).num_seconds().abs() <= CORRECT_DRIFT) {
+                continue;
+            }
+        }
+        match request(config, "POST", "phone/sms-jobs/correct", Some(&json!({"block": block, "date": date, "air_in": air_in})), 20) {
+            Ok((200..=299, _)) => {
+                let mut told = engine.online.corrected.lock().unwrap();
+                told.insert(id, air);
+                if told.len() > 500 {
+                    let day = now.date().to_string();
+                    told.retain(|(_, d), _| *d >= day);
+                }
+            }
+            // RadiQ Online without OnAir Phone (404): nothing to correct; told so it isn't asked every 10 s
+            Ok((404, _)) => {
+                engine.online.corrected.lock().unwrap().insert(id, air);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -706,6 +852,7 @@ pub fn run(engine: Arc<crate::player::Engine>) {
             next_status = Instant::now() + Duration::from_secs(60);
             post_status(&engine, &config);
         }
+        correct_sms(&engine, &config);
     }
 }
 
@@ -980,6 +1127,18 @@ mod tests {
         let from = Program::from_online(&json!({"id": 9, "name": "Breakfast", "code": "", "days": "Monday, friday,xyz", "start_time": "06:00:00",
             "end_time": "10:00", "presenters": [{"display_name": "Asha", "email": "a@x"}, {"display_name": "", "first_name": "Juma", "last_name": "Ali"}]})).unwrap();
         assert_eq!((from.days.clone(), from.presenters.clone(), from.code.clone()), (vec!["monday".to_string(), "friday".to_string()], vec!["Asha".to_string(), "Juma Ali".to_string()], None));
+    }
+
+    #[test]
+    fn phone_calls_allowed() {
+        let off = OnlineConfig::default();
+        assert_eq!(phone(&off, "GET", "phone/status", "", None).0, 409, "not linked");
+        let c = OnlineConfig { enabled: true, station: "st".into(), api_key: "k".into(), api_url: "http://127.0.0.1:1/api".into(), ..Default::default() };
+        assert_eq!(phone(&c, "GET", "phone/pair", "", None).0, 404, "the phone's own calls aren't the station's");
+        assert_eq!(phone(&c, "DELETE", "phone/devices/../x", "", None).0, 404);
+        assert_eq!(phone(&c, "POST", "ads/desktop_api", "", None).0, 404);
+        assert_eq!(phone(&c, "DELETE", "phone/devices/ab-12", "", None).0, 502, "allowed: nothing listens there");
+        assert_eq!(pairing_link(&c, "AB12-CD34"), "radiqphone://pair?api=http%3A%2F%2F127.0.0.1%3A1%2Fapi&station=st&code=AB12-CD34");
     }
 
     #[test]

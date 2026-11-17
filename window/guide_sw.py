@@ -262,6 +262,22 @@ Online.</li>
 <li>Ikiwa imeunganishwa, matukio ya RadiQ Desktop ndani ya player hii yanazimwa, la sivyo kila tangazo
 lingepigwa mara mbili; zima uunganisho wa RadiQ Desktop na player hii.</li>
 </ul>"""),
+    ("phone", "OnAir Phone", """
+<p>RadiQ OnAir ni app ya simu ya studio: SMS na simu za wasikilizaji zinaenda kutoka kwenye simu hadi RadiQ Online,
+na RadiQ Player inazionyesha (<a href="page:online">RadiQ Online</a> ikiwa imeunganishwa).
+Fungua <i>Tools › OnAir Phone…</i>.</p>
+<ul>
+<li><b>Messages and calls</b>: SMS na simu za siku iliyopita, mpya juu kabisa, zinasasishwa zenyewe. Simu yenye
+rekodi: ichague, kisha <b>Put the recording next in the queue</b> ili kuipiga hewani.</li>
+<li><b>Phones</b>: <b>Pair a phone…</b> inaonyesha QR code; iscan kwa RadiQ OnAir kwenye simu. Mara ya kwanza,
+kituo kinakubali masharti ya OnAir Phone kwa jina la mtu aliye kwenye PC. <b>Unpair</b> simu iliyopotea au
+iliyobadilishwa.</li>
+<li><b>Client SMS</b>: RadiQ Online inaweza kumtumia kila mteja SMS kutoka kwenye simu dakika chache kabla ya tangazo
+lake. Weka dakika na maneno hapa; SMS za leo na jinsi kila moja ilivyokwenda zinaorodheshwa. Player inaiambia RadiQ
+Online wakati kila kipindi cha matangazo kinatarajiwa hasa, ili SMS iende kwa wakati hata kipindi kikisogea.</li>
+<li>Chini ya dirisha: taa ya simu (kijani iko hewani, njano kuna tatizo kama betri ndogo, nyekundu kimya), mstari
+wakati simu ya msikilizaji inaita (pamoja na simu zake za wiki hii), na kila SMS mpya kwa dakika moja.</li>
+</ul>"""),
     ("radiq", "Pamoja na RadiQ Desktop", """
 <p>RadiQ Desktop inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
 RadiQ Player katika <i>Settings › Options › Radio player</i> ya RadiQ. RadiQ inaongeza kila kipindi cha
