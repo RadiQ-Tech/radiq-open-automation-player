@@ -253,6 +253,8 @@ it really started) waits here until RadiQ Online is back.</li>
 breaks already here still air). Click it to open the page.</li>
 <li>A <b>mention</b> (a script the presenter reads) opens full-size at its time, a tab each, and is reported as aired
 then. <b>Done reading</b> closes it. In <i>Options › Events › Scripts</i> it can also open mic 1 while it is shown.</li>
+<li>The <b>programs timetable</b> comes too (<i>Tools › Programs timetable</i>, the one on air now in green): each ad's
+proof of play names the program it aired in. Programs are made in RadiQ Online.</li>
 <li>While linked, RadiQ Desktop's own events in this player are turned off, or every ad would air twice; turn off
 RadiQ Desktop's link to this player.</li>
 </ul>"""),

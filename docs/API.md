@@ -348,6 +348,10 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
 - `POST /api/online/test` (settings, or `{}` for the saved ones): `{connected, message}`
   (`GET desktop/connection/`).
 - `POST /api/online/sync`: sync now (409 when not linked).
+- `GET /api/online/programs`: the programs timetable as synced (`GET program/desktop_api`):
+  `{programs: [{id, name, code, days ["monday", ...], start, end, presenters [names]}], now: id}`. The one on air
+  follows RadiQ Online's rule (an end not after the start runs overnight; when two overlap the shorter wins); each
+  play's `program` is the one on air when it started. Only the presenters' names are kept on the PC.
 
 Each sync: `GET ads/desktop_api?recordings=1`, `GET event/desktop_api/blocks?scope=week&recordings=1&version=V`
 ("unchanged" keeps the week held), the files downloaded into `online/ads/` and checked (decodes, or a PDF), then
@@ -358,7 +362,7 @@ one `start_time` as one screen event (their PDFs, `titles` the ads'), reported `
 `online/state.json`; after midnight the next day's breaks come from it, offline too.
 
 Proof of play: each ad of those events that goes on air is sent to `POST played/ads` (`uuid`, `ad_id`, `title`,
-`category`, `played_at` the real start with its offset, `status: "played"`, `device`, `transaction_detail_id`,
+`category`, `program`, `played_at` the real start with its offset, `status: "played"`, `device`, `transaction_detail_id`,
 `break_time`, `player: "radiqplayer"`), kept in `online/plays.json` until RadiQ Online accepts or rejects it.
 `POST desktop/status` every minute (the device, the version, plays waiting, the programs' recordings found).
 

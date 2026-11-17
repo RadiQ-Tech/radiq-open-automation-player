@@ -5,6 +5,7 @@
 //!   POST played/ads                                           proof of play (uuid each; kept until accepted or rejected)
 //!   POST desktop/status                                       this PC and player, for RadiQ Online's support view
 //!   GET  desktop/connection/                                  the link test
+//!   GET  program/desktop_api                                  the programs timetable (each play names the program on air)
 //! A thread (`run`) syncs every `sync_minutes`, downloads and checks the ad files, keeps the week on this PC
 //! (online/state.json) and makes today's and tomorrow's breaks the engine's own events (`source` "radiq-online",
 //! `key` the date and break): they air with or without internet, and roll on after midnight from the copy here.
@@ -18,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -126,6 +127,77 @@ struct Stored {
     /// The last sync that reached RadiQ Online (ISO 8601).
     #[serde(default)]
     last_sync: Option<String>,
+    /// The programs timetable.
+    #[serde(default)]
+    programs: Vec<Program>,
+}
+
+/// A program of the timetable (RadiQ Online's: days "monday,tuesday,...", start/end "HH:MM"; an end not after the
+/// start runs overnight). Only the presenters' names are kept here.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Program {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    pub days: Vec<String>,
+    pub start: String,
+    pub end: String,
+    #[serde(default)]
+    pub presenters: Vec<String>,
+}
+
+const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+fn minutes(time: &str) -> Option<u32> {
+    let mut parts = time.trim().splitn(3, ':');
+    let h: u32 = parts.next()?.trim().parse().ok()?;
+    let m: u32 = parts.next()?.get(..2)?.parse().ok()?;
+    Some(h.min(23) * 60 + m.min(59))
+}
+
+fn length(start: u32, end: u32) -> u32 {
+    if end > start { end - start } else { 1440 - start + end }
+}
+
+impl Program {
+    fn from_online(p: &Value) -> Option<Program> {
+        let days: Vec<String> = text(&p["days"]).split(',').map(|d| d.trim().to_lowercase()).filter(|d| DAYS.contains(&d.as_str())).collect();
+        let presenters = p["presenters"].as_array().into_iter().flatten().filter_map(|u| {
+            let shown = text(&u["display_name"]);
+            let name = if shown.is_empty() { format!("{} {}", text(&u["first_name"]), text(&u["last_name"])).trim().to_string() } else { shown };
+            (!name.is_empty()).then_some(name)
+        }).collect();
+        Some(Program {
+            id: number(&p["id"])?,
+            name: text(&p["name"]),
+            code: Some(text(&p["code"])).filter(|c| !c.is_empty()),
+            days,
+            start: text(&p["start_time"]),
+            end: text(&p["end_time"]),
+            presenters,
+        })
+    }
+}
+
+/// The program on air at `at`, as RadiQ Online works it out (ProgramSchedule::onAir): overnight ones cover the next
+/// morning, and when two overlap the shortest wins (a news bulletin inside a show).
+pub fn on_air(programs: &[Program], at: NaiveDateTime) -> Option<&Program> {
+    let minute = at.hour() * 60 + at.minute();
+    let weekday = at.weekday().num_days_from_monday() as usize;
+    let today = DAYS[weekday];
+    let yesterday = DAYS[(weekday + 6) % 7];
+    let mut best: Option<(&Program, u32)> = None;
+    for p in programs {
+        let (Some(start), Some(end)) = (minutes(&p.start), minutes(&p.end)) else { continue };
+        let has = |d: &str| p.days.iter().any(|x| x == d);
+        let on = if end > start { has(today) && minute >= start && minute < end } else { (has(today) && minute >= start) || (has(yesterday) && minute < end) };
+        let long = length(start, end);
+        if on && best.is_none_or(|(_, b)| long < b) {
+            best = Some((p, long));
+        }
+    }
+    best.map(|(p, _)| p)
 }
 
 /// What an event made from a break plays, to report it: the break's time and its ads in order.
@@ -256,7 +328,23 @@ impl Online {
             "missing": missing,
             "plays_waiting": self.outbox.lock().unwrap().len(),
             "desktop_events_off": status.desktop_off,
+            "programs": stored.programs.len(),
+            "program_now": on_air(&stored.programs, Local::now().naive_local()).map(|p| json!({"name": p.name, "start": p.start, "end": p.end, "presenters": p.presenters})),
         })
+    }
+
+    /// GET /api/online/programs: the timetable as synced, and the one on air now.
+    pub fn programs_json(&self) -> Value {
+        let stored = self.stored.lock().unwrap();
+        json!({
+            "programs": stored.programs,
+            "now": on_air(&stored.programs, Local::now().naive_local()).map(|p| p.id),
+        })
+    }
+
+    /// The program on air at a moment (its name), for the proof of play.
+    fn program_at(&self, at: NaiveDateTime) -> Option<String> {
+        on_air(&self.stored.lock().unwrap().programs, at).map(|p| p.name.clone())
     }
 
     /// Mentions read on air (a script shown at `at`): each reported as aired then, as RadiQ Desktop does.
@@ -266,9 +354,10 @@ impl Online {
             let Some(link) = links.get_mut(key) else { return };
             let when = Local.from_local_datetime(&at).single().map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, false)).unwrap_or_else(iso_now);
             let break_time = link.break_time.clone();
+            let program = self.program_at(at);
             link.entries.iter_mut().filter(|e| !e.claimed).map(|entry| {
                 entry.claimed = true;
-                self.row(entry, &break_time, &when, "aired")
+                self.row(entry, &break_time, &when, "aired", program.clone())
             }).collect()
         };
         if rows.is_empty() {
@@ -281,7 +370,7 @@ impl Online {
         self.send_soon();
     }
 
-    fn row(&self, entry: &Entry, break_time: &str, played_at: &str, status: &str) -> Value {
+    fn row(&self, entry: &Entry, break_time: &str, played_at: &str, status: &str, program: Option<String>) -> Value {
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         json!({
@@ -289,6 +378,7 @@ impl Online {
             "ad_id": entry.ad_id,
             "title": entry.title,
             "category": entry.category,
+            "program": program,
             "played_at": played_at,
             "status": status,
             "device": device(),
@@ -308,13 +398,12 @@ impl Online {
             let Some(index) = index else { return };
             let entry = &mut link.entries[index];
             entry.claimed = true;
-            let played_at = NaiveDateTime::parse_from_str(start, "%Y-%m-%dT%H:%M:%S%.f")
-                .ok()
-                .and_then(|t| Local.from_local_datetime(&t).single())
+            let started = NaiveDateTime::parse_from_str(start, "%Y-%m-%dT%H:%M:%S%.f").unwrap_or_else(|_| Local::now().naive_local());
+            let played_at = Local.from_local_datetime(&started).single()
                 .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
                 .unwrap_or_else(iso_now);
             let entry = entry.clone();
-            self.row(&entry, &link.break_time, &played_at, "played")
+            self.row(&entry, &link.break_time, &played_at, "played", self.program_at(started))
         };
         let mut outbox = self.outbox.lock().unwrap();
         outbox.push(row);
@@ -676,6 +765,15 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
         }
         stored.ads = ads;
     }
+    // the programs timetable (the ads go on without it)
+    match get_json(config, "program/desktop_api", 60) {
+        Ok(answer) => {
+            if let Some(list) = answer["programs"].as_array() {
+                online.stored.lock().unwrap().programs = list.iter().filter_map(Program::from_online).collect();
+            }
+        }
+        Err(e) => engine.log(&format!("RadiQ Online: the programs timetable: {e}")),
+    }
     // the week of breaks (only what changed since the version held)
     let version = online.stored.lock().unwrap().version.clone();
     let path = format!("event/desktop_api/blocks?scope=week&recordings=1{}", version.as_ref().map(|v| format!("&version={v}")).unwrap_or_default());
@@ -721,7 +819,7 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
     }
     online.save();
     let stored = online.stored.lock().unwrap();
-    let mut message = format!("{} ads, {} breaks this week{}", stored.ads.len(), stored.blocks.len(), if changed { "" } else { " (unchanged)" });
+    let mut message = format!("{} ads, {} breaks this week{}, {} programs", stored.ads.len(), stored.blocks.len(), if changed { "" } else { " (unchanged)" }, stored.programs.len());
     if fetched > 0 {
         message.push_str(&format!(", {fetched} downloaded"));
     }
@@ -865,6 +963,23 @@ mod tests {
         let link = &links[first.key.as_ref().unwrap()];
         assert_eq!((link.break_time.as_str(), link.entries[0].detail, link.entries[1].ad_id), ("09:30", Some(21), 1));
         assert_eq!(events.last().unwrap().days, vec![3]);
+    }
+
+    #[test]
+    fn program_on_air() {
+        let p = |id, days: &[&str], start: &str, end: &str| Program { id, name: format!("p{id}"), days: days.iter().map(|d| d.to_string()).collect(), start: start.into(), end: end.into(), ..Default::default() };
+        let programs = vec![p(1, &["monday", "tuesday"], "06:00", "10:00"), p(2, &["monday"], "08:00", "08:15"), p(3, &["monday"], "23:00", "02:00")];
+        let at = |d: u32, t: &str| NaiveDate::from_ymd_opt(2026, 11, d).unwrap().and_time(crate::schedule::parse_time(t).unwrap());
+        // 2026-11-16 is a Monday
+        assert_eq!(on_air(&programs, at(16, "07:00")).map(|p| p.id), Some(1));
+        assert_eq!(on_air(&programs, at(16, "08:05")).map(|p| p.id), Some(2), "the shortest wins");
+        assert_eq!(on_air(&programs, at(16, "10:00")).map(|p| p.id), None, "the end is not in it");
+        assert_eq!(on_air(&programs, at(16, "23:30")).map(|p| p.id), Some(3));
+        assert_eq!(on_air(&programs, at(17, "01:30")).map(|p| p.id), Some(3), "overnight: Monday's show on Tuesday morning");
+        assert_eq!(on_air(&programs, at(17, "08:05")).map(|p| p.id), Some(1));
+        let from = Program::from_online(&json!({"id": 9, "name": "Breakfast", "code": "", "days": "Monday, friday,xyz", "start_time": "06:00:00",
+            "end_time": "10:00", "presenters": [{"display_name": "Asha", "email": "a@x"}, {"display_name": "", "first_name": "Juma", "last_name": "Ali"}]})).unwrap();
+        assert_eq!((from.days.clone(), from.presenters.clone(), from.code.clone()), (vec!["monday".to_string(), "friday".to_string()], vec!["Asha".to_string(), "Juma Ali".to_string()], None));
     }
 
     #[test]
