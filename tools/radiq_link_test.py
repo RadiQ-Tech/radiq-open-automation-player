@@ -155,6 +155,8 @@ def main():
                              all(t['start_time'].microsecond == 0 for t in played)
                              and [t['start_time'] for t in played] == sorted((t['start_time'] for t in played), reverse=True)))
         results.append(check("the mention left no play", not any(t['filename'].endswith(".pdf") for t in played)))
+        results.append(check("...and isn't opened in RadiQ Player's window too (RadiQ Bridge shows its own)",
+                             player._call("GET", "/scripts")["response"] == []))
 
         # running the program now, as RadiQ's "run" does
         ran = player.run_event(ids[2])
@@ -165,7 +167,14 @@ def main():
         results.append(check("get_playback_info has current, previous, next",
                              set(info) == {'current_track', 'prev_track', 'next_track'} and info.get('prev_track') == "ad two",
                              info))
-        results.append(check("set_volume", player.set_volume(80).get('response') == 80))
+        before = player._call("GET", "/status")["response"].get("volume")
+        results.append(check("set_volume: answered, the program's volume left alone (the mic dips the music itself)",
+                             player.set_volume(0).get('response') == 0 and player._call("GET", "/status")["response"].get("volume") == before,
+                             before))
+        mic = player.set_microphone(True)
+        results.append(check("the microphone: without a mic set up RadiQ is told how to set one; read as off",
+                             'error' in mic and 'Mic / line input' in mic['error'] and player.get_microphone().get('response') is False,
+                             (mic, player.get_microphone())))
 
         deleted = [player.delete_event(i) for i in ids]
         left = {event['id'] for event in player.get_events().get('response') or []}

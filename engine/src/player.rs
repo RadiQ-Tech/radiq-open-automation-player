@@ -2003,6 +2003,10 @@ impl Engine {
             self.log(&format!("event \"{}\" has nothing to play", event.name));
             return;
         }
+        if event.source.as_deref() == Some("radiq") {
+            // RadiQ Bridge's mention: it opens the script on its own screen (and the mic), as with every player
+            return;
+        }
         let id = Self::new_id(st);
         let titles: Vec<String> = event.titles.clone().filter(|t| t.len() == files.len()).unwrap_or_else(|| {
             files.iter().map(|f| std::path::Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()).collect()

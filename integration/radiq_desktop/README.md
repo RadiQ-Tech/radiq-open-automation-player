@@ -1,10 +1,11 @@
-# Linking RadiQ Player with RadiQ Desktop
+# Linking RadiQ Player with RadiQ Bridge (RadiQ Desktop)
 
-`RadiqPlayer/` is RadiQ Desktop's adapter for this player. It is kept here until the player is finished;
-RadiQ Desktop is not changed yet. `python tools/radiq_link_test.py` checks it against the engine the way
-RadiQ uses a player (21 checks).
+`RadiqPlayer/` is RadiQ Bridge's adapter for this player. Since 2026-11-17 it is installed in RadiQ Desktop
+(`radiq_desktop_app_v3/Players/RadiqPlayer/`, with its settings page and tests there); this copy is the one
+`python tools/radiq_link_test.py` checks against the real engine (23 checks). Change it here, run the test, and
+copy `radiq_player.py` there.
 
-## Installing it in RadiQ Desktop (later)
+## How it was installed in RadiQ Desktop
 
 1. Copy `RadiqPlayer/` to `radiq_desktop_app_v3/Players/RadiqPlayer/`.
 2. In `Players/registry.py`:
@@ -41,4 +42,8 @@ RadiQ uses a player (21 checks).
 - **Mentions:** an event whose file is a script (PDF...) or has no file is a screen event. The engine lists
   it with its countdown, so RadiQ opens the script on time, but plays nothing and doesn't stop the music.
   RadioBOSS needs RadiQ to keep these in a file of its own; RadiQ Player doesn't.
-- **Microphone:** not supported yet (RadiQ shows "does not support microphone control").
+- **Microphone:** `get_microphone` / `set_microphone` are `GET /api/input` (`state.open`) and
+  `POST /api/input/open` (mic 1). `set_volume` changes nothing: RadiQ turns the player down only while the mic is
+  open for a mention, and RadiQ Player's volume is the whole program, the mic too; its mic dips the music itself.
+- **Mentions:** RadiQ Bridge opens the script on its own screen, so the engine doesn't add RadiQ's (`source:
+  "radiq"`) scripts to `/api/scripts` (the player's window would open it a second time).

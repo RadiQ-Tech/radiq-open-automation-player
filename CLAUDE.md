@@ -11,9 +11,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   get_last_played; optional playback info, mic, volume), registered in `Players/registry.py`. RadiQ adds
   each ad break as one event whose file is a .m3u playlist, and each pre-recorded program as an event with
   its recording; it confirms plays from `get_last_played` (matching by file name and start time).
-- The adapter for RadiQ Desktop is kept in `integration/radiq_desktop/RadiqPlayer/` (README there). The user
-  asked (2026-11-11) not to edit RadiQ Desktop until the player is finished; the test only reads its
-  `Players/base.py`.
+- The adapter for RadiQ Desktop is kept in `integration/radiq_desktop/RadiqPlayer/` (README there) and, since
+  2026-11-17 (the user's go-ahead), installed in RadiQ Desktop: `Players/RadiqPlayer/`, `Players/registry.py`,
+  Settings › Radio player › RadiQ Player (`radiqplayer_config_tab_widget.py`), its guide page and
+  `tests/test_radiqplayer_player.py` (pytest there: 334). The same commit renamed what RadiQ Desktop's users see to
+  RadiQ Bridge. Change the adapter here, run radiq_link_test, copy it there; commit there locally too.
 - Name (the user, 2026-11-17): in everything a user reads (the window, guide in both languages, engine messages, PDFs,
   README) RadiQ Desktop is called **RadiQ Bridge** (the link for stations on other players); the Options page is
   "RadiQ Bridge" (was "RadiQ connection"). Code, comments, paths, the `X-RadiQ-Client: RadiQ Desktop` header value and
@@ -149,7 +151,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
   again, reopened for a theme, closed on purpose it ends, reopening off (`restart_window`, the default) a crash ends
   it; the start-at-logon Run entry: 10 checks.
-- `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): 21 checks.
+- `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
+  left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
   test, the key kept, ads downloaded and checked (a broken one left out), the week made events (today and tomorrow),
   a program from its recording, a break on air and its proof of play (ad, booking line, break time, start to the ms),
