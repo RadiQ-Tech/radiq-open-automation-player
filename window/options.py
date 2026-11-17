@@ -864,6 +864,11 @@ def online_status_text(state):
         lines.append(f"<span style='color:{theme.TEXT_DIM}'>○ Linked, not synced yet</span>")
     lines.append(f"Breaks: {state.get('breaks_today', 0)} today, {state.get('breaks_tomorrow', 0)} tomorrow · "
                  f"ads ready {state.get('ads_ready', 0)} of {state.get('ads', 0)}")
+    program = state.get("program_now")
+    if program:
+        who = ", ".join(program.get("presenters") or [])
+        lines.append(f"On air now: {program.get('name')} ({program.get('start', '')[:5]} – {program.get('end', '')[:5]})"
+                     + (f", {who}" if who else ""))
     if state.get("missing"):
         lines.append(f"<span style='color:{theme.AMBER}'>Not ready (left out of their breaks): "
                      f"{', '.join(state['missing'][:5])}{'…' if len(state['missing']) > 5 else ''}</span>")

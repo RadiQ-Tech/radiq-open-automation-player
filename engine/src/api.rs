@@ -132,6 +132,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Get, ["api", "scripts"]) => Ok(engine.scripts()),
         (Method::Post, ["api", "online"]) => engine.set_online(parse::<crate::online::OnlineConfig>(body)?),
         (Method::Post, ["api", "online", "sync"]) => engine.sync_online(),
+        (Method::Get, ["api", "online", "programs"]) => Ok(engine.online.programs_json()),
         (Method::Post, ["api", "online", "test"]) => engine.test_online(&parse::<Value>(body).unwrap_or_default()),
         (Method::Post, ["api", "events"]) => engine.add_event(parse::<Event>(body)?),
         (Method::Post, ["api", "events", "order"]) => {

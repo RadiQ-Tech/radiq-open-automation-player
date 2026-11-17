@@ -3835,6 +3835,95 @@ class EventDialog(QDialog):
         }
 
 
+class ProgramsDialog(QDialog):
+    """The programs timetable from RadiQ Online (GET /api/online/programs), a row per program, the one on air now
+    marked; Refresh asks RadiQ Online again (a sync)."""
+
+    DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.setWindowTitle("Programs timetable")
+        self.resize(760, 520)
+        layout = QVBoxLayout(self)
+        self.now_label = QLabel("Loading…")
+        self.now_label.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        self.now_label.setWordWrap(True)
+        layout.addWidget(self.now_label)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Program", "Days", "Time", "Presenters"])
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.table, 1)
+        self.note = QLabel("")
+        self.note.setObjectName("muted")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        refresh = QPushButton("Refresh from RadiQ Online")
+        refresh.clicked.connect(self.refresh)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        buttons.addWidget(refresh)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        self.load()
+
+    def load(self):
+        self.window.api.call("GET", "/online/programs", done=self.loaded)
+
+    def refresh(self):
+        def done(_answer, error):
+            self.note.setText(f"⚠ {error}" if error else "Asked RadiQ Online: the list follows in a moment")
+            if not error:
+                QTimer.singleShot(4000, self.load)
+
+        self.window.api.call("POST", "/online/sync", {}, done)
+
+    def days_text(self, days):
+        if sorted(days, key=self.DAYS.index) == self.DAYS:
+            return "Every day"
+        if sorted(days, key=self.DAYS.index) == self.DAYS[:5]:
+            return "Monday to Friday"
+        return ", ".join(d[:3].title() for d in sorted(days, key=self.DAYS.index))
+
+    def loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.now_label.setText(f"⚠ The engine didn't answer: {error or 'no answer'}")
+            return
+        programs = sorted(answer.get("programs") or [], key=lambda p: (p.get("start") or "", p.get("name") or ""))
+        now = answer.get("now")
+        self.table.setRowCount(len(programs))
+        for row, p in enumerate(programs):
+            cells = [p.get("name") or "", self.days_text(p.get("days") or []),
+                     f"{(p.get('start') or '')[:5]} – {(p.get('end') or '')[:5]}", ", ".join(p.get("presenters") or [])]
+            for column, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if p.get("id") == now:
+                    item.setForeground(QColor(theme.GREEN))
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.table.setItem(row, column, item)
+        self.table.resizeColumnsToContents()
+        on = next((p for p in programs if p.get("id") == now), None)
+        if on:
+            who = ", ".join(on.get("presenters") or [])
+            self.now_label.setText(f"● On air now: {on['name']}  {on['start'][:5]} – {on['end'][:5]}" + (f"  ({who})" if who else ""))
+            self.now_label.setStyleSheet(f"font-size: 12pt; font-weight: 600; color: {theme.GREEN};")
+        else:
+            self.now_label.setText("No program on air now" if programs else "No programs yet")
+            self.now_label.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        if not programs:
+            self.note.setText("The programs come from RadiQ Online once this player is linked (Settings › Options › RadiQ Online).")
+        else:
+            self.note.setText("Made in RadiQ Online (change them there). Each ad's proof of play names the program on air.")
+
+
 class StudioWindow(QMainWindow):
     def __init__(self, api_base, key=None, window_settings=None):
         super().__init__()
@@ -4445,6 +4534,8 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Music scheduling", "music", self.show_music_window, None,
                                    "Categories, hour clocks and the week"))
         menu.addAction(self.action("Jingle buttons", "grid", lambda: self.side_tabs.setCurrentIndex(2)))
+        menu.addAction(self.action("Programs timetable", "calendar", self.show_programs, None,
+                                   "The station's programs from RadiQ Online, and the one on air now"))
         menu.addSeparator()
         menu.addAction(a["stream"])
         menu.addAction(a["input"])
@@ -4592,6 +4683,11 @@ class StudioWindow(QMainWindow):
         self.online_timer.timeout.connect(lambda: self.api.call("GET", "/online", done=self.show_online))
         self.online_timer.start(10000)
         QTimer.singleShot(1500, lambda: self.api.call("GET", "/online", done=self.show_online))
+
+    def show_programs(self):
+        """Tools › Programs timetable: RadiQ Online's programs (synced), the one on air now marked."""
+        dialog = ProgramsDialog(self)
+        dialog.exec()
 
     def watch_scripts(self, latest):
         """A script to read on air (a mention...) is due: shown at its time (Options › Events). One already over

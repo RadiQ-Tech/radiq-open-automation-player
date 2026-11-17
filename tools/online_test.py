@@ -1,7 +1,8 @@
 """RadiQ Online linked directly (--device null, port 9345, a temp data folder) against a fake RadiQ Online on
 this PC (9344, the endpoints RadiQ Desktop uses): the link test, the key kept, ads downloaded and checked, the week
 of breaks made the player's events (today's and tomorrow's), a program from its recording on this PC, a mention's script shown at its time
-(reported aired), a break on air and its proof of play (ad, booking line, break time, the real start), the status report, "unchanged", a
+(reported aired), the programs timetable (the program on air named in each play), a break on air and its proof of
+play (ad, booking line, break time, the real start), the status report, "unchanged", a
 changed schedule, RadiQ Desktop's events turned off, the proof of play kept while RadiQ Online is down, unlinking;
 the window's Options › RadiQ Online page and the bottom bar's light (hidden, offscreen). Nothing goes to the real
 RadiQ Online.
@@ -50,6 +51,7 @@ class Fake(BaseHTTPRequestHandler):
     files = {}            # name -> bytes
     ads = []
     blocks = []
+    programs = []
     version = "v1"
     asked_versions = []
     plays, statuses, downloads = [], [], []
@@ -78,6 +80,8 @@ class Fake(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}") if method == "POST" else None
         if path == "desktop/connection/":
             return self.reply(200, {"message": "Station successfully connected"})
+        if path == "program/desktop_api":
+            return self.reply(200, {"programs": Fake.programs})
         if path == "ads/desktop_api":
             return self.reply(200, {"ads": Fake.ads})
         if path == "event/desktop_api/blocks":
@@ -171,6 +175,14 @@ def window_checks(appdata, results):
     dialog.online_key.clear()
     results.append(check("...Test the connection: with the key kept here, and a wrong one typed refused", tested and refused,
                          dialog.online_test_result.text()))
+    table = w.ProgramsDialog(window)
+    listed = pump(lambda: table.table.rowCount() == 2)
+    rows = {table.table.item(r, 0).text(): [table.table.item(r, c).text() for c in range(4)] for r in range(table.table.rowCount())}
+    results.append(check("Tools › Programs timetable: the programs, every day, their times and presenters; on air now said",
+                         listed and rows.get("News", [None, None])[1] == "Every day" and rows["Morning Show"][3] == "Asha"
+                         and "On air now: News" in table.now_label.text() and "Juma Ali" in table.now_label.text(),
+                         (rows, table.now_label.text())))
+    table.close()
     dialog.online_sync.setValue(9)
     dialog.apply(False)
     saved = pump(lambda: call("GET", "/online")[1].get("sync_minutes") == 9)
@@ -241,6 +253,15 @@ def main():
         {"id": 12, "day": day(tomorrow), "date": str(tomorrow), "time": "08:00", "events": [{"ad_id": 2, "transaction_detail_id": 22}]},
         {"id": 13, "day": day(later), "date": str(later), "time": "08:00", "events": [{"ad_id": 1, "transaction_detail_id": 13}]},
     ]
+    every = "monday,tuesday,wednesday,thursday,friday,saturday,sunday"
+    hm = lambda t: t.strftime("%H:%M")
+    Fake.programs = [
+        {"id": 1, "name": "Morning Show", "code": "MS", "days": every, "start_time": hm(now - timedelta(hours=1)),
+         "end_time": hm(now + timedelta(hours=2)), "presenters": [{"display_name": "Asha", "email": "asha@example.com",
+                                                                   "phone_number": "+255700000000"}]},
+        {"id": 2, "name": "News", "code": "", "days": every, "start_time": hm(now - timedelta(minutes=5)),
+         "end_time": hm(now + timedelta(minutes=20)), "presenters": [{"display_name": "", "first_name": "Juma", "last_name": "Ali"}]},
+    ]
     fake = ThreadingHTTPServer(("127.0.0.1", FAKE), Fake)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     (data / "config.json").write_text(json.dumps({"crossfade_seconds": 0, "trim_silence": False, "normalize_loudness": False,
@@ -292,6 +313,16 @@ def main():
                              [Path(f).name for f in mention.get("files", [])] == ["5-script.pdf"] and mention.get("plays") is False
                              and mention.get("time") == on_air.strftime("%H:%M:%S") and mention.get("titles") == ["Read me"],
                              mention))
+        programs = call("GET", "/online/programs")[1]
+        names = {p["name"]: p for p in programs.get("programs", [])}
+        saved = (data / "online" / "state.json").read_text(encoding="utf-8")
+        results.append(check("the programs timetable synced: days, times, presenters' names only (no e-mail or phone kept); "
+                             "on air now the shorter one inside the other (as RadiQ Online)",
+                             set(names) == {"Morning Show", "News"} and programs.get("now") == 2
+                             and names["Morning Show"]["presenters"] == ["Asha"] and names["News"]["presenters"] == ["Juma Ali"]
+                             and len(names["News"]["days"]) == 7 and state.get("program_now", {}).get("name") == "News"
+                             and "asha@example.com" not in saved and "+255700000000" not in saved,
+                             (programs, state.get("program_now"))))
         show = by_name.get("Show", {})
         results.append(check("a program plays from its recording on this PC at its own time",
                              show.get("files") == [str(work / "show.wav")] and show.get("time") == "23:59:30"
@@ -321,11 +352,11 @@ def main():
         rows = [p for p in Fake.plays if p["status"] == "played"][:2]
         read = [p for p in Fake.plays if p["ad_id"] == 5]
         at = lambda row: datetime.fromisoformat(row["played_at"]).replace(tzinfo=None)
-        results.append(check("the break aired and its proof of play went: each ad, its booking line and break time, "
-                             "status played, player radiqplayer, the start to the millisecond",
+        results.append(check("the break aired and its proof of play went: each ad, its booking line, break time and "
+                             "program, status played, player radiqplayer, the start to the millisecond",
                              bool(sent) and [r["ad_id"] for r in rows] == [2, 1] and [r["transaction_detail_id"] for r in rows] == [21, 11]
                              and all(r["break_time"] == on_air.strftime("%H:%M") and r["status"] == "played" and r["player"] == "radiqplayer"
-                                     for r in rows)
+                                     and r["program"] == "News" for r in rows)
                              and abs((at(rows[0]) - log.get("2-bank.wav", datetime.min)).total_seconds()) < 0.002
                              and abs((at(rows[1]) - log.get("1-soda.wav", datetime.min)).total_seconds()) < 0.002
                              and len({r["uuid"] for r in rows}) == 2,
@@ -334,6 +365,7 @@ def main():
         results.append(check("...the mention's script shown at its time (GET /api/scripts, status' script), reported "
                              "aired then, as RadiQ Desktop does",
                              len(read) == 1 and read[0]["status"] == "aired" and read[0]["transaction_detail_id"] == 51
+                             and read[0]["program"] == "News"
                              and at(read[0]) == on_air.replace(microsecond=0) and script.get("titles") == ["Read me"]
                              and [Path(f).name for f in script.get("files", [])] == ["5-script.pdf"]
                              and call("GET", "/status")[1].get("script", {}).get("id") == script.get("id"),
