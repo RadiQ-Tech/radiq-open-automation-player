@@ -41,7 +41,8 @@ Options › General › Ask first). Play inawaka wakati inapiga, Pause (rangi ya
 kwa muda; wimbo uliosimamishwa unaendelea pale ulipoishia. Kando yake, <b>Repeat playlist</b> (kila
 kilichopigwa kinarudi mwisho wa foleni) na <b>Repeat track</b> (wimbo ulio hewani unarudiwa tena na tena;
 Next inaenda wimbo unaofuata). Matukio ya muda na voice tracks hayarudiwi. Kisanduku cha crossfade
-kinaweka nyimbo zipishane kwa sekunde ngapi (0 = bila pengo). Sauti (volume) ni ya kompyuta hii tu, si ya
+kinaweka nyimbo zipishane kwa sekunde ngapi (0 = bila pengo). Matangazo na
+chochote kinachopigwa na tukio la muda husikika hadi mwisho: hakuna crossfade wala mix point, kinachofuata huanza kimoja kikiisha. Sauti (volume) ni ya kompyuta hii tu, si ya
 stream; bofya spika kuzima sauti na tena kuirudisha (stream inaendelea).</p>
 <p>Kando ya mita ya sauti, <b>LIM</b> inaonyesha limiter inapunguza redio kiasi gani ili chochote kisizidi
 -1 dBFS: rangi ya machungwa mara kwa mara ni kawaida; nyekundu (zaidi ya dB 6) maana yake muziki uko juu

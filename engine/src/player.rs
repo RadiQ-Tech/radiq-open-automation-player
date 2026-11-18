@@ -1077,7 +1077,8 @@ impl Engine {
         // its mix point, as an engine frame (once the decoder knows where in the file it began)
         let mix_at = st.active[i].mix.zip(deck.first_frame()).map(|(mix, first)| start + mix.saturating_sub(first));
         let next_is_voice = st.queue.front().is_some_and(|q| q.voice.is_some()) || st.active[i].item.voice.is_some();
-        if let Some(mix_at) = mix_at.filter(|_| !next_is_voice) {
+        let whole = Self::plays_whole(&st.active[i].item);
+        if let Some(mix_at) = mix_at.filter(|_| !next_is_voice && !whole) {
             let fade = self.crossfade_frames().max(self.clock.frames(QUICK_FADE_SECONDS));
             // before the end (with its usual crossfade), and near enough to prepare the next deck
             let before_end = deck.final_length().is_none_or(|length| mix_at + self.crossfade_frames().min(length / 2) < start + length);
@@ -1106,6 +1107,8 @@ impl Engine {
         let (fade, at) = match (st.queue.front().and_then(|q| q.voice), st.active[i].item.voice) {
             (Some(next), _) => (0, end.saturating_sub(self.clock.frames(next.overlap_before).min(length))),
             (None, Some(this)) => (0, end.saturating_sub(self.clock.frames(this.overlap_after).min(length))),
+            // an ad (any timed event's item) is heard to its last sound: the next starts as it ends
+            _ if whole => (0, end),
             _ => {
                 let fade = self.crossfade_frames().min(length / 2);
                 let air = self.clock.seconds(end.saturating_sub(fade).saturating_sub(start));
@@ -1651,6 +1654,7 @@ impl Engine {
             let next = match (st.queue.front().and_then(|q| q.voice), a.item.voice, a.mix.zip(a.deck.first_frame())) {
                 (Some(v), _, _) => overlap(v.overlap_before),
                 (None, Some(v), _) => overlap(v.overlap_after),
+                (None, None, _) if Self::plays_whole(&a.item) => end,
                 (None, None, Some((mix, first))) => followed(start + mix.saturating_sub(first)),
                 (None, None, None) => followed(end.saturating_sub(self.crossfade_frames().min(length / 2))),
             };
@@ -1661,9 +1665,11 @@ impl Engine {
         for (i, q) in st.queue.iter().enumerate() {
             starts.push(start_after_events(at, events));
             let next_voice = st.queue.get(i + 1).and_then(|n| n.voice);
-            let air = self.air(&q.file, q.voice, next_voice);
-            // the next starts sooner when its intro is quiet
-            let air = air - self.lead_after(st.queue.get(i + 1), q.voice.is_some(), air);
+            let air = if Self::plays_whole(q) { self.air_whole(&q.file) } else {
+                let air = self.air(&q.file, q.voice, next_voice);
+                // the next starts sooner when its intro is quiet
+                air - self.lead_after(st.queue.get(i + 1), q.voice.is_some(), air)
+            };
             at = through_events(at, air, events);
         }
         (starts, at)
@@ -1760,6 +1766,25 @@ impl Engine {
     /// (cue out) less the crossfade.
     fn air_seconds(&self, file: &str) -> f64 {
         self.air(file, None, None)
+    }
+
+    /// An item from a timed event (RadiQ's ads and programs, the station's own events) is played whole:
+    /// no crossfade, no mix point and no quiet intro after it starting early over its end. Songs are
+    /// mixed as set; an ad faded with them lost its last seconds.
+    fn plays_whole(item: &QueueItem) -> bool {
+        item.event_id.is_some() && item.voice.is_none()
+    }
+
+    /// `air` for an item played whole: from its start (cue in, leading silence) to its end (cue out).
+    fn air_whole(&self, file: &str) -> f64 {
+        let length = self.length_of(file);
+        let (how, _) = self.how_to_open(file);
+        let end = how.cue_out.unwrap_or(length).min(length);
+        let mut start = how.cue_in.min(end);
+        if let Some(audible) = how.silence.and_then(|_| self.config.lock().ok().map(|c| c.silence_db)).and_then(|db| self.loudness.get(file)?.audible_at(db)) {
+            start = start.max(audible.min(end));
+        }
+        (end - start).max(0.0)
     }
 
     /// `air_seconds` for a queued item: when it is a voice track (`own`), the next item starts its
