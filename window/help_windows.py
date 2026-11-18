@@ -59,7 +59,8 @@ General › Ask first). Play is lit while playing, Pause (amber) while paused; a
 it was. Beside them, <b>Repeat playlist</b> (each item played goes back to the end of the queue) and <b>Repeat
 track</b> (the song on air plays again and again; Next goes on to the next song). Timed events and voice
 tracks are never repeated. The crossfade box sets how much songs overlap (0 = gapless). Ads and
-anything else a timed event plays are heard to their end: no crossfade or mix point, the next starts as one ends. The volume is this
+anything else a timed event plays are heard to their end: no crossfade or mix point, the next starts as one ends;
+an ad after a song waits until the song has faded out. The volume is this
 PC's output only, not the stream; click the speaker to mute it and again to unmute (the stream goes on).</p>
 <p>Next to the level meter, <b>LIM</b> shows how much the limiter is turning the station down so nothing is
 louder than -1 dBFS: amber is normal now and then; red (more than 6 dB) means the music is too loud: lower

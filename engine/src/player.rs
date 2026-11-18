@@ -1093,6 +1093,8 @@ impl Engine {
                 self.send(st, Cmd::Fade { id: deck.id, at, frames: fade as u32, to: 0.0, stop: true });
                 let at = mix_at.saturating_sub(intro).max(now + lead);
                 self.fire_soft_due(st, at);
+                // an ad waits until the song has faded out (it isn't started under it)
+                let at = if st.queue.front().is_some_and(Self::plays_whole) { (mix_at + fade).max(now + lead) } else { at };
                 st.active[i].followed = true;
                 if !self.start_next(st, at, 0) {
                     st.active[i].followed = false;
@@ -1121,6 +1123,8 @@ impl Engine {
             self.send(st, Cmd::Fade { id: deck.id, at: end - fade, frames: fade as u32, to: 0.0, stop: true });
         }
         self.fire_soft_due(st, at);
+        // an ad waits until the song has faded out (it isn't started under it)
+        let at = if fade > 0 && st.queue.front().is_some_and(Self::plays_whole) { end.max(now + lead) } else { at };
         st.active[i].followed = true;
         if !self.start_next(st, at, 0) {
             st.active[i].followed = false;
@@ -1655,6 +1659,11 @@ impl Engine {
                 (Some(v), _, _) => overlap(v.overlap_before),
                 (None, Some(v), _) => overlap(v.overlap_after),
                 (None, None, _) if Self::plays_whole(&a.item) => end,
+                // an ad after a song: once the song has faded
+                (None, None, mix) if st.queue.front().is_some_and(Self::plays_whole) => match mix {
+                    Some((mix, first)) => (start + mix.saturating_sub(first) + self.crossfade_frames().max(self.clock.frames(QUICK_FADE_SECONDS))).min(end),
+                    None => end,
+                },
                 (None, None, Some((mix, first))) => followed(start + mix.saturating_sub(first)),
                 (None, None, None) => followed(end.saturating_sub(self.crossfade_frames().min(length / 2))),
             };
@@ -1665,7 +1674,10 @@ impl Engine {
         for (i, q) in st.queue.iter().enumerate() {
             starts.push(start_after_events(at, events));
             let next_voice = st.queue.get(i + 1).and_then(|n| n.voice);
-            let air = if Self::plays_whole(q) { self.air_whole(&q.file) } else {
+            let air = if Self::plays_whole(q) { self.air_whole(&q.file) } else if q.voice.is_none() && next_voice.is_none()
+                && st.queue.get(i + 1).is_some_and(Self::plays_whole) {
+                self.air_faded(&q.file)
+            } else {
                 let air = self.air(&q.file, q.voice, next_voice);
                 // the next starts sooner when its intro is quiet
                 air - self.lead_after(st.queue.get(i + 1), q.voice.is_some(), air)
@@ -1787,6 +1799,21 @@ impl Engine {
         (end - start).max(0.0)
     }
 
+    /// `air` for a song with an ad after it: the ad waits until it has faded out (from its mix point over the
+    /// crossfade, else its end).
+    fn air_faded(&self, file: &str) -> f64 {
+        let length = self.length_of(file);
+        let (how, mix) = self.how_to_open(file);
+        let end = how.cue_out.unwrap_or(length).min(length);
+        let whole = self.air_whole(file);
+        let start = end - whole;
+        let crossfade = self.config.lock().map(|c| c.crossfade_seconds).unwrap_or(0.0);
+        match mix {
+            Some(m) if m + crossfade.min((end - start) / 2.0) < end => ((m + crossfade.max(QUICK_FADE_SECONDS)).min(end) - start).max(0.0),
+            _ => whole,
+        }
+    }
+
     /// `air_seconds` for a queued item: when it is a voice track (`own`), the next item starts its
     /// `overlap_after` before it ends; before one (`next`), that one starts `overlap_before` before
     /// it ends (no crossfade, no mix point, as `advance` does).
@@ -1836,8 +1863,10 @@ impl Engine {
             let mut next = event.next_at_or_after(from);
             while let Some(when) = next.filter(|t| *t <= until) {
                 if st.fired.get(&event.id) != Some(&when) {
-                    let seconds = *air.get_or_insert_with(|| files.iter().map(|f| self.air_seconds(f)).sum::<f64>());
-                    out.push((when, event.hard, seconds));
+                    // played whole; a soft one also waits for the song before it to fade out
+                    let seconds = *air.get_or_insert_with(|| files.iter().map(|f| self.air_whole(f)).sum::<f64>());
+                    let wait = if event.hard { 0.0 } else { self.config.lock().map(|c| c.crossfade_seconds).unwrap_or(0.0) };
+                    out.push((when, event.hard, seconds + wait));
                 }
                 next = event.next_at_or_after(when + Duration::seconds(1));
             }

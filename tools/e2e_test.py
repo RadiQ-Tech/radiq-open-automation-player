@@ -389,6 +389,25 @@ def main():
         call("POST", "/stop")
         call("POST", "/queue/clear", {})
 
+        # 10c. a soft event after a song: the ad waits until the song has faded out (20 s song, 1 s crossfade:
+        # the ad at 20.000 s, not 19 s under its fade), is heard whole, and the next song starts as it ends
+        call("POST", "/crossfade", {"value": 1.0})
+        soft_at = (datetime.now() + timedelta(seconds=3)).replace(microsecond=0)
+        call("POST", "/events", {"name": "After the fade", "time": soft_at.strftime("%H:%M:%S"), "files": [str(media / "soft.wav")], "hard": False})
+        call("POST", "/queue", {"files": [str(media / "long.wav"), str(media / "b.wav")]})
+        call("POST", "/play")
+        time.sleep(23.0)
+        plays = [p for p in call("GET", "/played?limit=3")][::-1]
+        titles = [p["title"] for p in plays]
+        starts = [when(p["start_time"]) for p in plays]
+        ok = titles == ["long", "soft", "b"]
+        gaps = [(starts[1] - starts[0]).total_seconds(), (starts[2] - starts[1]).total_seconds()] if ok else None
+        results.append(check("a soft event's ad waits for the song's fade: at its end (20.000 s), the song after it as it ends (1.000 s)",
+                             ok and abs(gaps[0] - 20.0) < 0.002 and abs(gaps[1] - 1.0) < 0.002,
+                             [f"{g:.4f} s" for g in gaps] if gaps else titles))
+        call("POST", "/stop")
+        call("POST", "/queue/clear", {})
+
         # 11. stop, the log on disk, underruns
         call("POST", "/stop")
         time.sleep(0.6)
