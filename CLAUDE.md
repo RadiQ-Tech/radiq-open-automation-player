@@ -79,7 +79,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   temp data folder: crossfade gaps exact, hard event within 2 ms (it is 0 ms), soft event, missing file,
   play log, no underruns, events close together, sound card lost and back (`--debug`), silence
   trimming, the library (a generated ID3-tagged MP3), loudness, the limiter, pause (the position held, the
-  next song as much later). 41 checks.
+  next song as much later), an ad played whole (no crossfade under its end). 42 checks.
   `--device Speaker` runs it on the real card (audible).
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
   song and artist separation, no gaps, an event cutting in, turned off, started and stopped by the clocks
@@ -230,6 +230,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   "show". Tray (`close_to_tray`), logon Run entry "RadiQ Player Window" (`set_window_at_logon`).
 - The window's `Api` holds each network reply and its callback in `pending` until it is done (else
   the garbage collector could free the callback first: an access violation in `finished`).
+- Items from timed events (`QueueItem::event_id`: ads, programs) are played whole (`Engine::plays_whole`): no
+  crossfade, mix point or intro lead over their end; the next starts at their end (`advance`, `timeline`, `air_whole`).
 - Pause: the mixer holds the timeline of what is paused (`Mixer::render` moves started decks'
   `start_frame`, waiting voices' `at` and pending fades later each buffer; `Clock::paused_frames`), and
   `tick` moves `Active::at` of what waits by as much; a paused status shows `consumed` as the position.

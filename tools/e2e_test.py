@@ -182,6 +182,11 @@ def main():
             results.append(False)
         status = call("GET", "/status")
         results.append(check("after the event the queue goes on (c)", (status.get("now_playing") or {}).get("title") == "c", (status.get("now_playing") or {}).get("title")))
+        # an ad is heard to its end (no crossfade, which used to cut its last second): c starts as the 2 s ad ends
+        song = next((p for p in call("GET", "/played?limit=10") if p["title"] == "c"), None)
+        gap = (when(song["start_time"]) - when(ad["start_time"])).total_seconds() if ad and song else None
+        results.append(check("the ad is played whole: the song after starts as it ends (2.000 s, not 1 s under its end)",
+                             gap is not None and abs(gap - 2.0) < 0.002, f"{gap:.4f} s" if gap is not None else "didn't play"))
 
         # 3. a soft event waits for the current song
         call("POST", "/queue", {"files": [str(media / "long.wav")]})
@@ -214,9 +219,9 @@ def main():
             off = (plays[name] - at_).total_seconds() * 1000 if name in plays else None
             results.append(check(f"{name} starts on time (within 2 ms)", off is not None and abs(off) < 2.0,
                                  f"{off:+.2f} ms" if off is not None else "didn't play"))
-        # Pair A is 2 s long, the crossfade is 1 s: B starts 1 s after A
+        # Pair A is 2 s long: B starts as it ends (events' items are played whole, the 1 s crossfade isn't used)
         gap = (plays["Pair B"] - plays["Pair A"]).total_seconds() if "Pair A" in plays and "Pair B" in plays else None
-        results.append(check("Pair B plays right after Pair A", gap is not None and abs(gap - 1.0) < 0.002,
+        results.append(check("Pair B plays right after Pair A ends (2.000 s: no crossfade between ads)", gap is not None and abs(gap - 2.0) < 0.002,
                              f"{gap:.4f} s" if gap is not None else "didn't play"))
 
         # 6. the sound card is lost for 2 s while a song plays: it goes on where it would be by now, the

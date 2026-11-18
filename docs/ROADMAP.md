@@ -571,3 +571,11 @@ air, or with headphones, before a station uses it.
 - The Played tab on the right is gone: the play log is the Log tab's *Show › Played* (started, title,
   event; the search finds in it too).
 - `tools/queue_test.py` (17 checks, the engine and the window hidden).
+
+## Ads played whole (2026-11-18)
+
+- Ads (and anything else a timed event plays: RadiQ's breaks and programs, the station's own events) are heard to
+  their last sound: no crossfade, no mix point and no quiet intro starting early over their end; the next ad or
+  song starts exactly as one ends. They had been mixed like songs: with a 2 s crossfade each ad in a break lost
+  its last 2 s under the next one (RadiQ Online's 25.8 s ad aired 23.4 s). Songs keep their crossfades.
+- `tools/e2e_test.py` (42 checks; new: the song after an ad starts as the ad ends; two ads in a row 2.000 s apart).
