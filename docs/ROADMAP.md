@@ -578,4 +578,7 @@ air, or with headphones, before a station uses it.
   their last sound: no crossfade, no mix point and no quiet intro starting early over their end; the next ad or
   song starts exactly as one ends. They had been mixed like songs: with a 2 s crossfade each ad in a break lost
   its last 2 s under the next one (RadiQ Online's 25.8 s ad aired 23.4 s). Songs keep their crossfades.
-- `tools/e2e_test.py` (42 checks; new: the song after an ad starts as the ad ends; two ads in a row 2.000 s apart).
+- An ad after a song (a soft break) waits until the song has faded out instead of starting under its fade. A hard
+  break already faded the song to end as the break starts. The queue's times count both.
+- `tools/e2e_test.py` (43 checks; new: the song after an ad starts as the ad ends; two ads in a row 2.000 s apart;
+  a soft break's ad 20.000 s after a 20 s song with a 1 s crossfade, not 19 s).
