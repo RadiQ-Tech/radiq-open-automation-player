@@ -110,6 +110,7 @@ _ICONS = {
     "file": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M10 13h4M10 17h4"/>',
     "keyboard": '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/>',
     "check": '<path d="M20 6 9 17l-5-5"/>',
+    "megaphone": '<path d="M3 10v4a1 1 0 0 0 1 1h3l8 5V4L7 9H4a1 1 0 0 0-1 1Z"/><path d="M7 15l1.5 5h3L10 16.5"/><path d="M19 9a4 4 0 0 1 0 6"/>',
     "download": '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
     "record": '<circle cx="12" cy="12" r="6" fill="{c}"/>',
     "event": '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',

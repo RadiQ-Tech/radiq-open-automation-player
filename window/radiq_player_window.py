@@ -28,7 +28,7 @@ import window_watchdog  # noqa: E402
 if __name__ == "__main__":
     window_watchdog.run_if_needed()   # the window runs as the watchdog's child (opened again after a crash or freeze)
 
-from PyQt6.QtCore import QByteArray, QDate, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QByteArray, QDate, QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
@@ -4165,9 +4165,12 @@ class StudioWindow(QMainWindow):
         right.setMinimumWidth(420)
         for build, name, icon_name in ((self.build_files, "Files", "folder"), (self.build_library, "Library", "library"),
                                        (self.build_carts, "Jingles", "grid"), (self.build_events, "Events", "calendar"),
-                                       (self.build_ads_today, "Ads today", "check")):
+                                       (self.build_ads_today, "Ads today", "megaphone")):
             self.side_tabs.addTab(build(), theme.icon(icon_name, theme.TEXT_DIM), name)
         self.side_tabs.setCurrentIndex(0)
+        self.ads_tab_index = self.side_tabs.indexOf(self.ads_page)
+        self.side_tabs.tabBar().installEventFilter(self)
+        self.show_ads_tab(False)   # until the engine says RadiQ Online is linked
         side.addWidget(self.side_tabs)
         split.addWidget(right)
         split.setStretchFactor(0, 3)
@@ -4870,6 +4873,7 @@ class StudioWindow(QMainWindow):
         self.online_button.setVisible(linked)
         if not error:
             self.online_linked = linked
+            self.show_ads_tab(linked)
         self.online_divider.setVisible(linked)
         if not linked:
             if not error:   # unlinked: no phone either (an engine slow to answer changes nothing)
@@ -7242,6 +7246,42 @@ class StudioWindow(QMainWindow):
         layout.addWidget(self.ads_empty)
         self.ads_shown = None
         return page
+
+    def show_ads_tab(self, linked):
+        """Ads today lists only RadiQ Online's ads: inactive until it is linked (a click says why)."""
+        bar = self.side_tabs.tabBar()
+        was_shown = self.side_tabs.currentIndex() == self.ads_tab_index
+        bar.setTabEnabled(self.ads_tab_index, linked)
+        bar.setTabToolTip(self.ads_tab_index, "Today's RadiQ Online ads: what played, what was missed, the proof of play"
+                          if linked else "Only when RadiQ Online is linked to this player (click for more)")
+        if not linked and was_shown:   # Qt moved on to its neighbour: Files instead
+            self.side_tabs.setCurrentIndex(0)
+
+    def eventFilter(self, obj, event):
+        # a disabled tab takes no clicks: the tab bar's own press on Ads today says why it is inactive
+        if (obj is self.side_tabs.tabBar() and event.type() == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton
+                and obj.tabAt(event.position().toPoint()) == self.ads_tab_index
+                and not obj.isTabEnabled(self.ads_tab_index)):
+            QTimer.singleShot(0, self.ads_tab_clicked)
+            return True
+        return super().eventFilter(obj, event)
+
+    def ads_tab_clicked(self):
+        """A click on the inactive Ads today tab: what it is for and how to link RadiQ Online."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle("Ads today")
+        box.setText("Ads today shows the ads RadiQ Online schedules for this station: each one played or mention "
+                    "read, the ones a break went without, and whether RadiQ Online has received the proof of play.")
+        box.setInformativeText("It opens once this player is linked to RadiQ Online directly "
+                               "(Settings › Options › RadiQ Online). Breaks sent through RadiQ Bridge are "
+                               "listed in RadiQ Bridge itself, and every play is in the Log tab (Show › Played).")
+        link = box.addButton("Link RadiQ Online…", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is link:
+            self.show_options("RadiQ Online")
 
     def show_ads_today(self, answer, error):
         if error or not isinstance(answer, dict):
