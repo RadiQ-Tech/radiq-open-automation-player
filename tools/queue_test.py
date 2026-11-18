@@ -345,6 +345,33 @@ def window_checks(media, appdata, engine, results):
     results.append(check("About / shortcuts: closing the window says what it does (engine closes, plays on, tray)",
                          says == ["(the engine closes too: the music stops)", "(the engine plays on)",
                                   "(it goes to the tray; the music plays on)"], says))
+    # Ads today: inactive until RadiQ Online is linked; a click on it then says why (and offers to link it)
+    bar = window.side_tabs.tabBar()
+    ads = window.ads_tab_index
+    off_at_first = not bar.isTabEnabled(ads)
+    shown_boxes = []
+    real_exec = w.QMessageBox.exec
+    w.QMessageBox.exec = lambda box: shown_boxes.append((box.windowTitle(), box.text(), box.informativeText(),
+                                                         [b.text() for b in box.buttons()])) or 0
+    window.show()
+    app.processEvents()
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(ads).center())
+    for _ in range(5):
+        app.processEvents()
+    w.QMessageBox.exec = real_exec
+    stayed = window.side_tabs.currentIndex() != ads
+    window.show_online({"state": {"enabled": True, "connected": True}}, None)
+    linked_on = bar.isTabEnabled(ads)
+    window.side_tabs.setCurrentIndex(ads)
+    window.show_online({"state": {"enabled": False}}, None)
+    unlinked_left = not bar.isTabEnabled(ads) and window.side_tabs.currentIndex() == 0
+    told_ads = shown_boxes[0] if shown_boxes else None
+    results.append(check("Ads today: inactive until RadiQ Online is linked, a click says what it is and offers Link RadiQ "
+                         "Online…; linked it opens; unlinked again it closes (Files shown); its own icon",
+                         off_at_first and stayed and linked_on and unlinked_left and told_ads is not None
+                         and "RadiQ Online" in told_ads[2] and "Link RadiQ Online…" in told_ads[3]
+                         and not bar.tabIcon(ads).isNull(),
+                         (off_at_first, stayed, linked_on, unlinked_left, told_ads)))
     # Voice tracks with none recorded: the list says how to make one, Edit… and Put after are off; the boxes
     # show their whole text ("10 s", then "before its end" beside it; "2.00 s")
     voice = w.VoiceTrackDialog(window)
