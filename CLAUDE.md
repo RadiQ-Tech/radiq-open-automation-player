@@ -162,7 +162,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Tools › Programs timetable and the script window (a .txt and a real PDF; offscreen); RadiQ OnAir: calls through
   the engine (the phone's own refused), a recording, the client SMS correction, Tools › OnAir Phone (feed, terms then
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
-  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off); OnAir Phone opens at Phones: 47 checks.
+  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off); OnAir Phone opens at Phones; a jingle group for a program (picked from the timetable, shown while it is on air): 49 checks.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
   (offscreen): the list, Back up now, Restore… restarting the engine and the window told: 8 checks.
@@ -240,7 +240,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Timed events (`schedule.rs`): `Event::slots` (`time`/`days` + `more_times`), `next_at_or_after` the soonest.
   Events due at one moment fire in `State::events` order (`POST /api/events/order`); each goes after the
   queued items of the others fired for that moment (`Engine::block_queued`, from `fired`), hard and soft.
-- Jingle buttons: a `Voice` with `cart` set plays even when paused and is summed apart; the mixer
+- Jingle buttons: a group may be a RadiQ Online program's (`CartGroup::program`; the window's `CartGroupDialog`, and
+  `follow_program` on `program_now`'s edge, window.json `carts_follow_program`). A `Voice` with `cart` set plays even when paused and is summed apart; the mixer
   dips the music (`duck`) while any plays, by the most of their `Voice::duck`. Groups (`Carts::groups`; API
   `/carts/{group}/{button}/play`); a looping one's next round is opened by `Engine::loop_carts` at its end. They live in `State::carts_playing`, not `active`, so the
   queue logic never sees them.

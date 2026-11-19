@@ -404,7 +404,7 @@ impl Online {
             "downloads": if status.syncing && status.downloads.1 > 0 { json!([status.downloads.0, status.downloads.1]) } else { Value::Null },
             "next_break": status.upcoming.iter().find(|b| b.0 >= Local::now().naive_local())
                 .map(|b| json!({"at": b.0.format("%Y-%m-%dT%H:%M:%S").to_string(), "name": b.1, "ads": b.2, "hard": b.3})),
-            "program_now": on_air(&stored.programs, Local::now().naive_local()).map(|p| json!({"name": p.name, "start": p.start, "end": p.end, "presenters": p.presenters})),
+            "program_now": on_air(&stored.programs, Local::now().naive_local()).map(|p| json!({"id": p.id, "name": p.name, "start": p.start, "end": p.end, "presenters": p.presenters})),
         })
     }
 

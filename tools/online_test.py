@@ -220,7 +220,7 @@ def window_checks(appdata, results):
     import radiq_player_window as w
     import theme
     theme.use("dark")
-    from PyQt6.QtWidgets import QApplication, QMessageBox
+    from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
     app = QApplication(sys.argv)
     w.StudioWindow.start_engine = lambda self: None
     w.window_at_logon = lambda name=None: False
@@ -339,6 +339,48 @@ def window_checks(appdata, results):
                          and "On air now: News" in table.now_label.text() and "Juma Ali" in table.now_label.text(),
                          (rows, table.now_label.text())))
     table.close()
+    # a jingle group for a program: picked from the timetable, then shown while its program is on air
+    pump(lambda: bool(window.cart_groups))
+    picked = {}
+
+    def run_group_dialog(self):
+        pump(lambda: self.program.count() == 3 and self.program.isEnabled())
+        picked["listed"] = [self.program.itemText(i) for i in range(self.program.count())]
+        self.program.setCurrentIndex(self.program.findData(2))
+        picked["name"] = self.name.text()
+        return QDialog.DialogCode.Accepted
+
+    w.CartGroupDialog.exec = run_group_dialog
+    window.add_cart_group()
+    saved = pump(lambda: any(g.get("program") == 2 for g in call("GET", "/carts")[1].get("groups", [])))
+    groups = call("GET", "/carts")[1].get("groups", [])
+    results.append(check("Add a group: the programs from RadiQ Online to pick from; News picked names it News jingles, kept with "
+                         "its program",
+                         saved and picked.get("name") == "News jingles" and len(picked.get("listed", [])) == 3
+                         and picked["listed"][0].startswith("None") and any(t.startswith("News") for t in picked["listed"])
+                         and [g["name"] for g in groups][-1] == "News jingles",
+                         (picked, [(g["name"], g.get("program")) for g in groups])))
+    news = len(window.cart_groups) - 1
+    now_id = (call("GET", "/online")[1]["state"].get("program_now") or {}).get("id")
+    window.cart_group_chosen(0)
+    window.program_seen = None                      # before News began
+    window.follow_program({"program_now": {"id": 2}})
+    on_news = window.cart_group
+    window.follow_program({"program_now": {"id": 1}})   # Morning Show: no group of its own
+    back = window.cart_group
+    window.cart_group_chosen(news)                       # picked by hand during Morning Show: kept
+    window.follow_program({"program_now": {"id": 1}})
+    kept = window.cart_group
+    window.cart_group_chosen(0)
+    window.window_settings["carts_follow_program"] = False
+    window.follow_program({"program_now": {"id": 2}})
+    off = window.cart_group
+    window.window_settings["carts_follow_program"] = True
+    results.append(check("...shown when its program starts (the program on air from the engine), back to the first group "
+                         "after it; one picked by hand kept until the next program; not when turned off",
+                         now_id == 2 and on_news == news and back == 0 and kept == news and off == 0
+                         and window.cart_group_box.currentText().endswith("Radio jingles"),
+                         (now_id, on_news, back, kept, off, news)))
     dialog.online_sync.setValue(9)
     dialog.apply(False)
     saved = pump(lambda: call("GET", "/online")[1].get("sync_minutes") == 9)

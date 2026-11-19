@@ -125,6 +125,11 @@ Ifungue kwa <i>Tools › Music scheduling</i>. Kuandaa saa kabla haijawa hewani,
 kundi juu; penseli iliyo kando yake inaongeza, inabadilisha jina, inahamisha au inafuta makundi (▶ kabla ya
 jina la kundi: jingle yake moja inapigwa). F1 hadi F12 vinapiga vitufe kumi na viwili vya kwanza vya kundi
 linaloonekana.</p>
+<p><a href="page:online">RadiQ Online</a> ikiwa imeunganishwa, kundi linaweza kuwa la kipindi: katika <i>Add a
+group</i> (au <i>Rename this group</i>) chagua kipindi kutoka ratiba ya vipindi ya RadiQ Online (jina lake linajazwa,
+mfano "The Trend jingles"). Kipindi hicho kikianza, kundi lake linaonyeshwa lenyewe; kikiisha, kundi la kwanza
+lisilo la kipindi linarudi. Kundi unalochagua mwenyewe linabaki hadi kipindi kinachofuata kianze. <i>Show each
+program's group while it is on air</i> kwenye penseli inazima hili.</p>
 <p>Jingle inapigwa papo hapo juu ya muziki. Ibofye tena kuisimamisha. <b>Volume</b> ni sauti ya jingle za kundi
 hilo (kila kundi lina yake), juu ya usawazishaji wa sauti (0 dB: sawa na muziki), na <b>Music dips</b> ni kiasi muziki (playlist)
 unashuka wakati jingle inapigwa (0 = haushuki). Zote zinabadilisha jingle inayopigwa papo hapo.</p>
