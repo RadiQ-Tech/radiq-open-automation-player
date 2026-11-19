@@ -4916,7 +4916,7 @@ class StudioWindow(QMainWindow):
             if not due:
                 return
             self.script_seen = max(s["id"] for s in due)
-            if not self.window_settings.get("show_scripts", True):
+            if not self.window_settings.get("show_scripts"):
                 return
             if getattr(self, "script_window", None) is None:
                 self.script_window = scripts.ScriptWindow(self)
@@ -4925,7 +4925,7 @@ class StudioWindow(QMainWindow):
                 self.script_window.add(script)
             if fresh:
                 self.script_window.showMaximized()
-                if self.window_settings.get("script_dip", True) is not False:
+                if self.window_settings.get("script_dip"):
                     self.script_window.dip_music(int(self.window_settings.get("script_dip_db") or 20))
                 if self.window_settings.get("script_mic"):
                     self.script_window.open_mic()

@@ -26,7 +26,7 @@ WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": Fal
                    "library_columns": [], "browser_folder": "", "engine_with_window": True,
                    "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False, "event_alert_seconds": 10, "close_to_tray": False, "restart_window": False,
                    "event_grid_minutes": 30, "window_geometry": "",
-                   "show_scripts": True, "script_mic": False, "script_dip": True, "script_dip_db": 20}
+                   "show_scripts": False, "script_mic": False, "script_dip": False, "script_dip_db": 20}
 
 
 def load_window_settings(path):
@@ -928,10 +928,10 @@ class OptionsDialog(QDialog):
         for key in ("confirm_stop", "confirm_clear_queue", "confirm_delete_event"):
             getattr(self, key).setChecked(bool(settings[key]))
         self.event_alert.setValue(int(settings["event_alert_seconds"]))
-        self.show_scripts.setChecked(settings.get("show_scripts", True) is not False)
+        self.show_scripts.setChecked(bool(settings.get("show_scripts")))
         self.script_mic.setChecked(bool(settings.get("script_mic")))
         self.script_mic.setEnabled(self.show_scripts.isChecked())
-        self.script_dip.setChecked(settings.get("script_dip", True) is not False)
+        self.script_dip.setChecked(bool(settings.get("script_dip")))
         self.script_dip_db.setValue(int(settings.get("script_dip_db") or 20))
         self.script_dip.setEnabled(self.show_scripts.isChecked())
         self.script_dip_db.setEnabled(self.show_scripts.isChecked() and self.script_dip.isChecked())

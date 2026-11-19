@@ -215,7 +215,7 @@ def window_checks(appdata, results):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ["APPDATA"] = str(appdata)
     (appdata / DATA_NAME).mkdir(parents=True)
-    (appdata / DATA_NAME / "window.json").write_text(json.dumps({"show_splash": False}))
+    (appdata / DATA_NAME / "window.json").write_text(json.dumps({"show_splash": False, "show_scripts": True, "script_dip": True}))
     sys.path.insert(0, str(ROOT / "window"))
     import radiq_player_window as w
     import theme
@@ -421,7 +421,7 @@ def window_checks(appdata, results):
     note = sw.note.text()
     sw.close()   # Done reading
     lifted = pump(lambda: call("GET", "/status")[1].get("script_dip_db") is None, 5.0)
-    results.append(check("...the music 20 dB lower while it is shown (Options › Events: on by default), back up at Done reading",
+    results.append(check("...the music 20 dB lower while it is shown (Options › Events, turned on here: off by default), back up at Done reading",
                          dipped and lifted and "20 dB lower" in note, (dipped, lifted, note)))
     # the first link's window: not for the account linked before the window opened, then once for another
     first_key = f"{ONLINE}|{STATION}"
