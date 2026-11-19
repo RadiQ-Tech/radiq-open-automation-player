@@ -3837,6 +3837,71 @@ class EventDialog(QDialog):
         }
 
 
+class CartGroupDialog(QDialog):
+    """Add a group / Rename this group: its name and, with RadiQ Online linked, the program it is for (from the
+    programs timetable, GET /api/online/programs). A group for a program is shown while that program is on air."""
+
+    def __init__(self, window, title, name="", program=None):
+        super().__init__(window)
+        self.window = window
+        self.setWindowTitle(title)
+        self.setMinimumWidth(420)
+        self.program_id = program
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Name of the group (e.g. Program 1 jingles):"))
+        self.name = QLineEdit(name)
+        layout.addWidget(self.name)
+        self.program_label = QLabel("Program (RadiQ Online):")
+        layout.addWidget(self.program_label)
+        self.program = QComboBox()
+        self.program.addItem("None: not for a program", None)
+        self.program.currentIndexChanged.connect(self.program_chosen)
+        layout.addWidget(self.program)
+        self.note = QLabel("")
+        self.note.setObjectName("muted")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.suggested = None   # the name given from a program, replaced when another is picked
+        self.program.setEnabled(False)
+        self.note.setText("Loading the programs…")
+        window.api.call("GET", "/online/programs", done=self.programs_loaded)
+
+    def programs_loaded(self, answer, error):
+        programs = ((answer or {}).get("programs") or []) if not error else []
+        linked = bool(getattr(self.window, "online_linked", False))
+        for p in sorted(programs, key=lambda p: (p.get("start") or "", p.get("name") or "")):
+            self.program.addItem(f"{p.get('name')}  ({(p.get('start') or '')[:5]} – {(p.get('end') or '')[:5]})", p.get("id"))
+            self.program.setItemData(self.program.count() - 1, p.get("name"), Qt.ItemDataRole.UserRole + 1)
+        found = self.program.findData(self.program_id) if self.program_id is not None else 0
+        self.program.blockSignals(True)
+        self.program.setCurrentIndex(max(0, found))
+        self.program.blockSignals(False)
+        self.program.setEnabled(bool(programs))
+        if programs:
+            self.note.setText("While the program is on air, its group is shown by itself (the groups' menu: "
+                              "Show each program's group while it is on air).")
+        elif linked:
+            self.note.setText("No programs in RadiQ Online's timetable yet.")
+        else:
+            self.note.setText("Programs come from RadiQ Online: link it in Settings › Options › RadiQ Online.")
+        if self.program_id is not None and found < 0:
+            self.note.setText("Its program is no longer in RadiQ Online's timetable.")
+
+    def program_chosen(self, index):
+        name = self.program.itemData(index, Qt.ItemDataRole.UserRole + 1)
+        if name and (not self.name.text().strip() or self.name.text().strip() == self.suggested):
+            self.suggested = f"{name} jingles"
+            self.name.setText(self.suggested)
+
+    def chosen(self):
+        """(name, program id or None)."""
+        return self.name.text().strip(), self.program.currentData()
+
+
 class ProgramsDialog(QDialog):
     """The programs timetable from RadiQ Online (GET /api/online/programs), a row per program, the one on air now
     marked; Refresh asks RadiQ Online again (a sync)."""
@@ -4892,6 +4957,7 @@ class StudioWindow(QMainWindow):
             text, colour = "○ RadiQ Online", theme.TEXT_DIM
         self.online_button.setText(text)
         self.online_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
+        self.follow_program(state)
         station = state.get("station")
         self.setWindowTitle(f"RadiQ Player {APP_VERSION} — {station}" if station else f"RadiQ Player {APP_VERSION}")
         self.watch_phone()
@@ -6179,7 +6245,8 @@ class StudioWindow(QMainWindow):
         groups = answer.get("groups") or [{"name": "Radio jingles", "carts": answer.get("carts", [])}]
         self.cart_levels = (answer.get("volume_db", 0), answer.get("duck_db", -8))   # for a group without its own
         self.cart_groups = [{"name": g.get("name") or f"Group {i + 1}", "carts": {c["button"]: c for c in g.get("carts", [])},
-                             "volume_db": g.get("volume_db", self.cart_levels[0]), "duck_db": g.get("duck_db", self.cart_levels[1])}
+                             "volume_db": g.get("volume_db", self.cart_levels[0]), "duck_db": g.get("duck_db", self.cart_levels[1]),
+                             "program": g.get("program")}
                             for i, g in enumerate(groups)]
         if self.cart_group >= len(self.cart_groups):
             self.cart_group = 0
@@ -6233,24 +6300,61 @@ class StudioWindow(QMainWindow):
         move_down = menu.addAction("Move it down", lambda: self.move_cart_group(1))
         move_down.setEnabled(self.cart_group < len(self.cart_groups) - 1)
         menu.addSeparator()
+        follow = menu.addAction("Show each program's group while it is on air")
+        follow.setCheckable(True)
+        follow.setChecked(self.window_settings.get("carts_follow_program", True) is not False)
+        follow.setToolTip("A group made for a RadiQ Online program (Add a group / Rename) is shown when the program starts")
+        follow.toggled.connect(self.set_carts_follow_program)
+        menu.addSeparator()
         delete = menu.addAction("Delete this group…", self.delete_cart_group)
         delete.setEnabled(len(self.cart_groups) > 1)
         menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def add_cart_group(self):
-        name, ok = QInputDialog.getText(self, "Add a group", "Name of the group (e.g. Program 1 jingles):")
-        if ok and name.strip():
-            self.cart_groups.append({"name": name.strip(), "carts": {}, "volume_db": 0, "duck_db": self.cart_levels[1]})
+        self.group_dialog = CartGroupDialog(self, "Add a group")
+        if self.group_dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        name, program = self.group_dialog.chosen()
+        if name:
+            self.cart_groups.append({"name": name, "carts": {}, "volume_db": 0, "duck_db": self.cart_levels[1], "program": program})
             self.cart_group = len(self.cart_groups) - 1
             self.carts = self.cart_groups[-1]["carts"]
             self.save_carts()
 
     def rename_cart_group(self):
         group = self.cart_groups[self.cart_group]
-        name, ok = QInputDialog.getText(self, "Rename the group", "Name of the group:", text=group["name"])
-        if ok and name.strip():
-            group["name"] = name.strip()
+        self.group_dialog = CartGroupDialog(self, "Rename the group", group["name"], group.get("program"))
+        if self.group_dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        name, program = self.group_dialog.chosen()
+        if name:
+            group["name"] = name
+            group["program"] = program
             self.save_carts()
+
+    def follow_program(self, state):
+        """Each program's jingle group shown while it is on air (RadiQ Online's timetable; the groups' menu turns it
+        off). On the edge only: a group picked by hand stays until the next program. A program without a group of its
+        own leaves a program's group for the first group not for a program."""
+        program = (state or {}).get("program_now") or {}
+        now = program.get("id")
+        if now == getattr(self, "program_seen", "unset"):
+            return
+        self.program_seen = now
+        if self.window_settings.get("carts_follow_program", True) is False or not self.cart_groups:
+            return
+        target = next((i for i, g in enumerate(self.cart_groups) if now is not None and g.get("program") == now), None)
+        if target is None and self.cart_groups[self.cart_group].get("program") is not None:
+            target = next((i for i, g in enumerate(self.cart_groups) if g.get("program") is None), None)
+        if target is not None and target != self.cart_group:
+            self.cart_group_chosen(target)
+            self.show_cart_groups()
+
+    def set_carts_follow_program(self, on):
+        self.save_window_settings({**self.window_settings, "carts_follow_program": on})
+        if on:
+            self.program_seen = "unset"   # the program on air now, at the next look
+            self.api.call("GET", "/online", done=self.show_online)
 
     def move_cart_group(self, step):
         i, j = self.cart_group, self.cart_group + step
@@ -6413,6 +6517,7 @@ class StudioWindow(QMainWindow):
     def save_carts(self):
         keys = ("button", "name", "file", "color", "volume_db", "duck_db", "loop")
         groups = [{"name": g["name"], "volume_db": g.get("volume_db", 0), "duck_db": g.get("duck_db", -8),
+                   **({"program": g["program"]} if g.get("program") is not None else {}),
                    "carts": [{k: c[k] for k in keys if c.get(k) is not None} for c in sorted(g["carts"].values(), key=lambda c: c["button"])]}
                   for g in self.cart_groups]
         volume_db, duck_db = self.cart_levels

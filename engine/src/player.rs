@@ -80,6 +80,9 @@ pub struct CartGroup {
     /// How far the music dips under this group's jingles (dB, -40 to 0); unset: `Carts::duck_db`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duck_db: Option<f64>,
+    /// The RadiQ Online program it is for (its id): the window shows it while that program is on air.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,7 +119,7 @@ impl Carts {
         if !self.carts.is_empty() || self.groups.is_empty() {
             let carts = std::mem::take(&mut self.carts);
             if self.groups.is_empty() {
-                self.groups.push(CartGroup { name: "Radio jingles".into(), carts, volume_db: None, duck_db: None });
+                self.groups.push(CartGroup { name: "Radio jingles".into(), carts, volume_db: None, duck_db: None, program: None });
             } else {
                 self.groups[0].carts = carts;
             }
@@ -3928,7 +3931,7 @@ impl Engine {
                     })
                     .collect();
                 let (volume_db, duck_db) = carts.levels(group_no);
-                json!({"name": group.name, "carts": list, "volume_db": volume_db, "duck_db": duck_db})
+                json!({"name": group.name, "carts": list, "volume_db": volume_db, "duck_db": duck_db, "program": group.program})
             })
             .collect();
         let first = groups.first().and_then(|g| g.get("carts").cloned()).unwrap_or(json!([]));
