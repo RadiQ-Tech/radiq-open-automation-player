@@ -334,8 +334,10 @@ class OnAirPhoneDialog(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.tabs = QTabWidget()
+        # pairing first: the messages and calls come from a paired phone
+        self.phones_page = self.build_phones()
+        self.tabs.addTab(self.phones_page, "Phones")
         self.tabs.addTab(self.build_feed(), "Messages and calls")
-        self.tabs.addTab(self.build_phones(), "Phones")
         self.tabs.addTab(self.build_sms(), "Client SMS")
         layout.addWidget(self.tabs, 1)
         row = QHBoxLayout()
@@ -519,7 +521,7 @@ class OnAirPhoneDialog(QDialog):
             self.phones_note.setText("✓ The phone is paired")
 
     def pair(self):
-        self.tabs.setCurrentIndex(1)   # the Phones tab: the terms or the code show there
+        self.tabs.setCurrentWidget(self.phones_page)   # the terms or the code show there
 
         def got(answer, error):
             if error:

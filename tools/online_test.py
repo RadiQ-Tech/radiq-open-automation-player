@@ -272,6 +272,9 @@ def window_checks(appdata, results):
     results.append(check("the bottom bar's OnAir Phone light: amber with what's wrong (battery low, not charging)",
                          light, (window.phone_button.text(), window.phone_button.toolTip())))
     phone = w.onair_phone.OnAirPhoneDialog(window)
+    first_tab = (phone.tabs.tabText(phone.tabs.currentIndex()), [phone.tabs.tabText(i) for i in range(phone.tabs.count())])
+    results.append(check("Tools › OnAir Phone: Phones (pairing) the first tab, open at it; then Messages and calls, Client SMS",
+                         first_tab == ("Phones", ["Phones", "Messages and calls", "Client SMS"]), first_tab))
     fed = pump(lambda: phone.feed_table.rowCount() == 2 and phone.jobs_table.rowCount() == 1 and phone.sms_settings is not None)
     cells = [[phone.feed_table.item(r, c).text() for c in range(3)] for r in range(phone.feed_table.rowCount())]
     results.append(check("Tools › OnAir Phone: listeners' SMS and calls (newest first, the listener's name), today's client SMS, "

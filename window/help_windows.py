@@ -284,10 +284,10 @@ until RadiQ Online is linked to this player: clicking it then says so, with <i>L
 <p>RadiQ OnAir is the studio phone app: listeners' SMS and calls go from the phone to RadiQ Online, and RadiQ Player
 shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools › OnAir Phone…</i>.</p>
 <ul>
+<li><b>Phones</b> (the first tab: pair before anything comes): <b>Pair a phone…</b> shows a QR code; scan it with RadiQ OnAir on the phone. The first time,
+the station accepts the OnAir Phone terms in the name of the person at the PC. <b>Unpair</b> a lost or replaced phone.</li>
 <li><b>Messages and calls</b>: the last day's SMS and calls, newest at the top, kept up to date. A call with a
 recording: select it, then <b>Put the recording next in the queue</b> to play it on air.</li>
-<li><b>Phones</b>: <b>Pair a phone…</b> shows a QR code; scan it with RadiQ OnAir on the phone. The first time,
-the station accepts the OnAir Phone terms in the name of the person at the PC. <b>Unpair</b> a lost or replaced phone.</li>
 <li><b>Client SMS</b>: RadiQ Online can send each client an SMS from the phone a few minutes before their ad. Set
 the minutes and the wording here; today's SMS and how each went are listed. The player tells RadiQ Online when each
 break is really expected, so the SMS goes on time even when a break moves.</li>

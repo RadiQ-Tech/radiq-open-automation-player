@@ -290,11 +290,11 @@ kijivu hadi RadiQ Online iunganishwe na player hii: ukikibofya kinaeleza hivyo, 
 na RadiQ Player inazionyesha (<a href="page:online">RadiQ Online</a> ikiwa imeunganishwa).
 Fungua <i>Tools › OnAir Phone…</i>.</p>
 <ul>
-<li><b>Messages and calls</b>: SMS na simu za siku iliyopita, mpya juu kabisa, zinasasishwa zenyewe. Simu yenye
-rekodi: ichague, kisha <b>Put the recording next in the queue</b> ili kuipiga hewani.</li>
-<li><b>Phones</b>: <b>Pair a phone…</b> inaonyesha QR code; iscan kwa RadiQ OnAir kwenye simu. Mara ya kwanza,
+<li><b>Phones</b> (kichupo cha kwanza: unganisha simu kwanza): <b>Pair a phone…</b> inaonyesha QR code; iscan kwa RadiQ OnAir kwenye simu. Mara ya kwanza,
 kituo kinakubali masharti ya OnAir Phone kwa jina la mtu aliye kwenye PC. <b>Unpair</b> simu iliyopotea au
 iliyobadilishwa.</li>
+<li><b>Messages and calls</b>: SMS na simu za siku iliyopita, mpya juu kabisa, zinasasishwa zenyewe. Simu yenye
+rekodi: ichague, kisha <b>Put the recording next in the queue</b> ili kuipiga hewani.</li>
 <li><b>Client SMS</b>: RadiQ Online inaweza kumtumia kila mteja SMS kutoka kwenye simu dakika chache kabla ya tangazo
 lake. Weka dakika na maneno hapa; SMS za leo na jinsi kila moja ilivyokwenda zinaorodheshwa. Player inaiambia RadiQ
 Online wakati kila kipindi cha matangazo kinatarajiwa hasa, ili SMS iende kwa wakati hata kipindi kikisogea.</li>
