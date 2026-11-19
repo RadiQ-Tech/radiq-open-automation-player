@@ -468,9 +468,13 @@ class OptionsDialog(QDialog):
         if error or not isinstance(answer, dict):
             return
         self.online_status.setText(online_status_text(answer.get("state") or {}))
-        if (answer.get("state") or {}).get("station") and not getattr(self, "profile_asked", False):
-            self.profile_asked = True
-            self.window.api.call("GET", "/online/profile", done=self.profile_loaded)
+        station = (answer.get("state") or {}).get("station")
+        if station != getattr(self, "profile_asked", None):   # the first sync's, or another account's
+            self.profile_asked = station
+            if station:
+                self.window.api.call("GET", "/online/profile", done=self.profile_loaded)
+            else:
+                self.station_group.hide()
 
     def profile_loaded(self, profile, error):
         """The station as RadiQ Online has it (name, slogan, contacts, logo)."""
@@ -494,6 +498,10 @@ class OptionsDialog(QDialog):
         def done(answer, error):
             if error or not isinstance(answer, dict):
                 self.online_test_result.setText(f"⚠ {error or 'no answer'}")
+            elif answer.get("connected") and not self.online_enabled.isChecked():
+                self.online_test_result.setText(f"<span style='color:{theme.GREEN}'>● {answer.get('message')}.</span> "
+                                                "Now tick <b>Link this player to RadiQ Online</b> and press Apply: "
+                                                "the first sync starts at once.")
             elif answer.get("connected"):
                 self.online_test_result.setText(f"<span style='color:{theme.GREEN}'>● {answer.get('message')}</span>")
             else:
@@ -522,6 +530,7 @@ class OptionsDialog(QDialog):
                 QMessageBox.warning(self, "RadiQ Online", f"It wasn't saved: {error}")
                 return
             self.online_loaded(answer, None)
+            self.window.api.call("GET", "/online", done=self.window.show_online)   # its light, and the first link's window
 
         self.window.api.call("POST", "/online", body, done)
 

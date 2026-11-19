@@ -582,3 +582,13 @@ air, or with headphones, before a station uses it.
   break already faded the song to end as the break starts. The queue's times count both.
 - `tools/e2e_test.py` (43 checks; new: the song after an ad starts as the ad ends; two ads in a row 2.000 s apart;
   a soft break's ad 20.000 s after a 20 s song with a 1 s crossfade, not 19 s).
+
+## The first link to RadiQ Online (2026-11-19)
+
+- Like RadiQ Bridge's first connection window: the first time RadiQ Player is linked to a RadiQ Online account, a
+  "Connected to RadiQ Online" window shows the station's name and logo, follows the first sync line by line (profile,
+  the ads' audio downloading, the breaks and the next one, the programs timetable, RadiQ Bridge's events turned off),
+  says whether the player is playing (a Play button) and how breaks start, and leads to Ads today, Events, the
+  Programs timetable and the OnAir Phone. Once per account; a link older than the window isn't welcomed.
+- Options › RadiQ Online: a successful Test with Link not ticked says to tick it and press Apply; another account
+  forgets the old station's name and logo, and the Station box follows the new one.

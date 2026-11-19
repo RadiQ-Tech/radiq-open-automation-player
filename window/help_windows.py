@@ -250,6 +250,12 @@ again (<i>File › Restart the engine</i>).</li>
 itself. In <i>Settings › Options › RadiQ Online</i> tick <b>Link this player to RadiQ Online</b>, enter the
 station's <b>account id</b> and <b>API key</b> (the ones RadiQ Bridge uses), press <b>Test the connection</b>,
 then <b>Save</b>.</p>
+<p>The first time the player is linked to an account, a <b>Connected to RadiQ Online</b> window shows the station's
+name and logo (not your station? check the account id) and follows the first sync line by line: the profile, the ads'
+audio downloading, today's and tomorrow's breaks and the next one, the programs timetable. It says whether the player
+is playing (breaks only air while it plays, with a <b>Play</b> button) and whether breaks start on the dot, and
+leads on to <b>Ads today</b>, <b>Events</b>, the <b>Programs timetable</b> or pairing the <b>OnAir Phone</b>. It
+shows once per account.</p>
 <ul>
 <li>Every few minutes (<i>Sync every</i>) it fetches the ads and the week of ad breaks, downloads the ad files and
 checks that each plays. A file that doesn't is left out of its break and named on the page.</li>
