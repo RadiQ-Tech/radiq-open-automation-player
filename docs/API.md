@@ -348,7 +348,9 @@ what is playing goes on. `GET /api/scripts`: the last 20, `[{id, event_id, name,
 source}]`, newest last; the status' `script` is the newest's `{id, at}`. The window shows each when its `at` comes
 (Options › Events › Scripts: off unless turned on; optionally mic 1 opened while shown). While it is shown the music
 can be lower: `POST /api/scripts/dip` `{db}` (-60 to 0; -60 silent, 0 back up; 400 otherwise) dips the music (not the jingles or
-the mic) until lifted, or by itself after 15 minutes; the status' `script_dip_db` (null: none). The window does it
+the mic) until lifted, or by itself after 15 minutes; the status' `script_dip_db` (null: none). `POST
+/api/scripts/{id}/read` (the window's Done reading): the script read (`read: true`); a RadiQ Online mention is
+reported aired then, at the time it was shown, once (`reported`); 404 for one not kept. Not read: not reported (missed). The window does it
 at the script's opening and lifts it at Done reading (window.json `script_dip`, off unless turned on; `script_dip_db` 20).
 
 ## RadiQ Online (linked directly)

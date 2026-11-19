@@ -96,7 +96,8 @@ class ScriptWindow(QDialog):
         row.addWidget(self.note, 1)
         done = QPushButton("Done reading")
         done.setObjectName("primary")
-        done.clicked.connect(self.close)
+        done.setToolTip("Read on air: a RadiQ Online mention is reported as aired now (not when closed with ✕)")
+        done.clicked.connect(self.done_reading)
         row.addWidget(done)
         layout.addLayout(row)
         self.shown = set()   # script ids
@@ -113,6 +114,12 @@ class ScriptWindow(QDialog):
         at = (script.get("at") or "")[11:16]
         self.heading.setText(f"🎙 Read on air: {script.get('name') or 'script'}" + (f"  ({at})" if at else ""))
         self.tabs.setCurrentIndex(self.tabs.count() - len(script.get("files") or []))
+
+    def done_reading(self):
+        """The presenter read them: each reported as aired (POST /api/scripts/{id}/read), then closed."""
+        for script_id in sorted(self.shown):
+            self.window.api.call("POST", f"/scripts/{script_id}/read", {})
+        self.close()
 
     def dip_music(self, db):
         """The music `db` lower while the script is read (Options › Events); Done reading brings it back."""

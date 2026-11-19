@@ -2060,7 +2060,8 @@ impl Engine {
     }
 
     /// A screen event: its scripts (files that aren't sound: a mention's PDF...) for the window to show at `at`.
-    /// A mention from RadiQ Online is reported as aired then (as RadiQ Desktop does: it's read on air).
+    /// A mention from RadiQ Online is reported as aired only once the presenter has read it (`script_read`: the
+    /// window's Done reading); one nobody read is missed (`Online::today_json`).
     fn show_script(&self, st: &mut State, event: &Event, at: NaiveDateTime) {
         let files: Vec<&String> = event.files.iter().filter(|f| !f.trim().is_empty() && !schedule::is_playlist(f)).collect();
         if files.is_empty() {
@@ -2078,19 +2079,39 @@ impl Engine {
         st.scripts.push_back(json!({
             "id": id, "event_id": event.id, "name": event.name, "files": files, "titles": titles,
             "at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "category": event.category, "source": event.source,
+            "key": event.key, "read": false,
         }));
         while st.scripts.len() > 20 {
             st.scripts.pop_front();
         }
         self.log(&format!("event \"{}\": a script to read on air ({})", event.name, files.len()));
-        if event.source.as_deref() == Some(crate::online::SOURCE) {
-            if let Some(key) = &event.key {
-                self.online.aired(key, at);
-            }
-        }
     }
 
-    /// GET /api/scripts: the scripts shown lately (newest last).
+    /// POST /api/scripts/{id}/read: the presenter read it (Done reading). A RadiQ Online mention is reported as
+    /// aired then, at the time it was shown; once (a second read changes nothing). 404 for a script not kept.
+    pub fn script_read(&self, id: u64) -> ApiResult {
+        let (key, at, name) = {
+            let mut st = self.lock();
+            let script = st.scripts.iter_mut().find(|s| s["id"].as_u64() == Some(id)).ok_or((404, "no such script".to_string()))?;
+            if script["read"] == json!(true) {
+                return Ok(json!({"read": true, "reported": false}));
+            }
+            script["read"] = json!(true);
+            let at = script["at"].as_str().and_then(|t| NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S").ok());
+            let online = script["source"].as_str() == Some(crate::online::SOURCE);
+            (script["key"].as_str().filter(|_| online).map(String::from), at, script["name"].as_str().unwrap_or("").to_string())
+        };
+        self.log(&format!("script read: {name}"));
+        let reported = match (key, at) {
+            (Some(key), Some(at)) => {
+                self.online.aired(&key, at);
+                true
+            }
+            _ => false,
+        };
+        Ok(json!({"read": true, "reported": reported}))
+    }
+
     /// POST /api/scripts/dip `{db}`: the music down by `db` (-60 to 0; -60 silent) while a script is read, until
     /// `{db: 0}` (Done reading). Lifted by itself after `SCRIPT_DIP_MAX` (a window gone while it was down). Jingle
     /// buttons and the mic aren't dipped.
@@ -2121,6 +2142,7 @@ impl Engine {
         }
     }
 
+    /// GET /api/scripts: the scripts shown lately (newest last).
     pub fn scripts(&self) -> Value {
         json!(self.lock().scripts.iter().cloned().collect::<Vec<_>>())
     }

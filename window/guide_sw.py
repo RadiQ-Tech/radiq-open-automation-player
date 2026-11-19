@@ -276,9 +276,11 @@ kinapigwa kutoka kwenye rekodi yake kwenye PC hii kwa muda wake.</li>
 kupigwa (kila tangazo, lilipoanza hasa) unasubiri hapa hadi RadiQ Online irudi.</li>
 <li>Taa iliyo chini ya dirisha: <b>● RadiQ Online</b> kijani imeunganishwa, <b>⚠</b> njano kuna tatizo (matangazo
 yaliyopo tayari bado yanapigwa). Bonyeza ili kufungua ukurasa.</li>
-<li><b>Mention</b> (maandishi yanayosomwa na mtangazaji) inaripotiwa kuwa imesomwa hewani kwa muda wake. Ukiweka
-alama kwenye <i>Options › Events › Scripts › Show scripts to read on air</i> (imezimwa isipowashwa), inafunguka
-kwenye skrini nzima wakati huo, kila moja kwenye tab yake; <b>Done reading</b> inaifunga. Pia hapo, kila kimoja
+<li><b>Mention</b> (maandishi yanayosomwa na mtangazaji) inafunguka kwenye skrini nzima kwa muda wake, kila moja
+kwenye tab yake, ukiweka alama kwenye <i>Options › Events › Scripts › Show scripts to read on air</i> (imezimwa
+isipowashwa). Inaripotiwa kwa RadiQ Online kuwa imesomwa hewani pale tu mtangazaji anapobonyeza <b>Done
+reading</b> (kuifunga kwa ✕ hakuhesabiwi); isiyosomwa inaonekana <b>Missed</b> kwenye Ads today. Kwa hiyo kwa
+mentions, washa scripts. Pia hapo, kila kimoja
 kimezimwa kisipowashwa: muziki kushushwa wakati inaonyeshwa (kiasi gani; dB 60: kimya) na kurudi kwenye Done
 reading, na kufungua mic 1 wakati inaonyeshwa. Vitufe vya jingle na mic havishushwi.</li>
 <li><b>Ratiba ya vipindi</b> inakuja pia (<i>Tools › Programs timetable</i>, kipindi kilicho hewani sasa kwa kijani):
