@@ -83,7 +83,7 @@ class Fake(BaseHTTPRequestHandler):
     def route(self, method):
         url = urllib.parse.urlsplit(self.path)
         if url.path.startswith("/files/"):
-            name = url.path[len("/files/"):]
+            name = urllib.parse.unquote(url.path[len("/files/"):])
             Fake.downloads.append(name)
             return self.reply(200, Fake.files[name]) if name in Fake.files else self.reply(404, {"message": "no"})
         moved = url.path.endswith("/") and url.path.startswith("/api/")   # as Laravel: a path ending in "/" moved
@@ -109,7 +109,7 @@ class Fake(BaseHTTPRequestHandler):
         if path == "radiostation/desktop_api":
             return self.reply(200, {"radio_station": {"radio_station": "Radio Test FM", "slogan": "Sauti yako", "address": "Dar es Salaam",
                                                       "email": "info@radiotest.example", "phone_number": "+255700111222",
-                                                      "logo": f"http://127.0.0.1:{FAKE}/files/logo.png"}})
+                                                      "logo": f"http://127.0.0.1:{FAKE}/files/station logo.png"}})
         if path == "users/client/desktop_api":
             return self.reply(200, {"clients": Fake.clients})
         if path == "program/desktop_api":
@@ -421,7 +421,7 @@ def main():
     Fake.files["broken.mp3"] = b"this is not audio" * 100
     Fake.files["script.pdf"] = b"%PDF-1.4 a script"
     import base64   # a 1x1 PNG: the station's logo
-    Fake.files["logo.png"] = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    Fake.files["station logo.png"] = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
     tone(work / "show.wav", 3.0, rate=48000, freq=300)      # a program's recording, already on this PC
     tone(work / "song.wav", 60.0, rate=48000, freq=200)
     files = f"http://127.0.0.1:{FAKE}/files"
@@ -546,7 +546,7 @@ def main():
         results.append(check("the station's profile synced (name, slogan, contacts) and its logo downloaded; the status report "
                              "says when the last backup was (none yet)",
                              profile.get("name") == "Radio Test FM" and profile.get("slogan") == "Sauti yako"
-                             and Path(profile.get("logo_file") or "-").read_bytes() == Fake.files["logo.png"]
+                             and Path(profile.get("logo_file") or "-").read_bytes() == Fake.files["station logo.png"]
                              and state.get("station") == "Radio Test FM" and "last_backup" in (Fake.statuses[-1] if Fake.statuses else {"last_backup": 0}),
                              profile))
         show = by_name.get("Show", {})

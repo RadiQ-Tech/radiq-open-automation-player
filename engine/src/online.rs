@@ -799,6 +799,22 @@ fn clock_time(text: &str) -> Option<String> {
     crate::schedule::parse_time(text).map(|t| t.format("%H:%M:%S").to_string())
 }
 
+/// A file's address as curl takes it: RadiQ Online sends them as stored, with spaces and other characters in the
+/// file name (".../1742627232_DSTV - Bampa to bampa Jingle - Mastered 2.mp3"), which curl refuses ("Malformed input
+/// to a URL function"); RadiQ Bridge's requests encodes them. Each byte outside what a URL may hold becomes %XX; what
+/// is already encoded (%20...) stays as it is.
+fn web_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for byte in url.trim().bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 /// The file name a download is kept under (the URL's last part, made safe).
 fn file_name(url: &str) -> Option<String> {
     let last = url.split(['?', '#']).next()?.rsplit('/').next()?;
@@ -848,7 +864,7 @@ fn check_file(path: &Path) -> Result<(), String> {
 /// The station's logo into online/ (an image, else nothing).
 fn fetch_logo(url: &str, dir: &Path, name: &str) -> Result<String, String> {
     let temp = dir.join(format!("{name}.part"));
-    let out = curl().args(["-s", "-f", "-L", "-m", "60", "-o"]).arg(&temp).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+    let out = curl().args(["-s", "-f", "-L", "-m", "60", "-o"]).arg(&temp).arg(web_url(url)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .status().map_err(|e| e.to_string())?;
     let mut head = [0u8; 12];
     let image = out.success() && std::fs::File::open(&temp).and_then(|mut f| { use std::io::Read; f.read(&mut head) }).is_ok()
@@ -870,7 +886,7 @@ fn download(url: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
     let out = curl()
         .args(["-s", "-S", "-f", "-L", "--retry", "2", "-m", "600", "-o"])
         .arg(&temp)
-        .arg(url)
+        .arg(web_url(url))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -1362,6 +1378,13 @@ pub fn post_status(engine: &crate::player::Engine, config: &OnlineConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_url_encodes_spaces_once() {
+        assert_eq!(web_url("https://s3.example.com/ads/1742627232_DSTV - Bampa 2.mp3"), "https://s3.example.com/ads/1742627232_DSTV%20-%20Bampa%202.mp3");
+        assert_eq!(web_url("https://x/a%20b.mp3?x=1&y=2"), "https://x/a%20b.mp3?x=1&y=2", "already encoded: as it is");
+        assert_eq!(web_url("https://x/Fundi  VETA \"ñ\".mp3"), "https://x/Fundi%20%20VETA%20%22%C3%B1%22.mp3");
+    }
 
     #[test]
     fn breaks_become_events() {
