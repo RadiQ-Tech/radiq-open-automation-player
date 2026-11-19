@@ -437,7 +437,11 @@ class OptionsDialog(QDialog):
                   ("API key", key_row), buttons, self.online_test_result,
                   hint("The account id and the API key are the ones RadiQ Bridge's Settings › RadiQ Online uses (RadiQ "
                        "Online › Settings › API keys). The key is kept on this PC and never shown again.")),
-            group("Ad breaks", ("Sync every", self.online_sync), self.online_hard,
+            group("Sync and ad breaks", ("Sync every", self.online_sync),
+                  hint("Each sync brings, in this order as RadiQ Bridge does: the station's profile, the clients, the "
+                       "ads (each a client's) and the week of breaks (events), then the programs timetable, and "
+                       "downloads the ads' audio."),
+                  self.online_hard,
                   hint("Today's and tomorrow's breaks are kept on this PC: they air even when the internet is down, and "
                        "the proof of play waits here until RadiQ Online is back. They show in Events (made by RadiQ "
                        "Online: change them there). While linked, RadiQ Bridge's own events in this player are turned "
@@ -1051,7 +1055,7 @@ def online_status_text(state):
     else:
         lines.append(f"<span style='color:{theme.TEXT_DIM}'>○ Linked, not synced yet</span>")
     lines.append(f"Breaks: {state.get('breaks_today', 0)} today, {state.get('breaks_tomorrow', 0)} tomorrow · "
-                 f"ads ready {state.get('ads_ready', 0)} of {state.get('ads', 0)}")
+                 f"{state.get('clients', 0)} clients · ads ready {state.get('ads_ready', 0)} of {state.get('ads', 0)}")
     program = state.get("program_now")
     if program:
         who = ", ".join(program.get("presenters") or [])

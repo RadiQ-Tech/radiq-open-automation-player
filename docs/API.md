@@ -355,9 +355,10 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
 
 - `GET /api/online`: `{enabled, api_url, station, has_key, sync_minutes, hard_breaks, state}` (the key is never
   given back). `state`: `connected`, `syncing`, `error`, `message`, `last_sync`, `last_sent`, `version`,
-  `breaks_today`, `breaks_tomorrow`, `ads`, `ads_ready`, `missing` (titles whose file isn't ready),
-  `plays_waiting`, `desktop_events_off`, `step` (while syncing: `ads`, `profile`, `programs`, `week`, `downloads`),
-  `downloads` (`[done, of]` while the ads' audio downloads), `next_break` (`{at, name, ads, hard}`: the next of
+  `breaks_today`, `breaks_tomorrow`, `clients`, `ads`, `ads_ready`, `missing` (titles whose file isn't ready),
+  `plays_waiting`, `desktop_events_off`, `step` (what the sync is doing),
+  `step` order: `profile`, `clients`, `ads`, `week`, `programs`, `downloads`
+  (RadiQ Bridge's: clients, ads, events); `downloads` (`[done, of]` while the ads' audio downloads), `next_break` (`{at, name, ads, hard}`: the next of
   today's and tomorrow's ad breaks), `station` (the profile's name), `program_now`. Another account (address or
   station) forgets the old station's profile until its own sync.
 - `POST /api/online` the same fields (`api_key` empty keeps the saved one); linked, it syncs at once. Unlinked, its

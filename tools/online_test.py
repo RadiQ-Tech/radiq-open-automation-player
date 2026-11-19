@@ -55,6 +55,8 @@ class Fake(BaseHTTPRequestHandler):
     programs = []
     version = "v1"
     asked_versions = []
+    asked = []            # the paths asked for, in order
+    clients = []
     plays, statuses, downloads = [], [], []
     down = False          # played/ads answers 503
     # RadiQ OnAir
@@ -96,6 +98,7 @@ class Fake(BaseHTTPRequestHandler):
         if self.headers.get("x-api-key") != KEY:
             return self.reply(401, {"message": "Unauthorized"})
         path, query = url.path[len(prefix):], urllib.parse.parse_qs(url.query)
+        Fake.asked.append(path)
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}") if method in ("POST", "PUT") else None
         if path.startswith("phone/"):
             Fake.phone_paths.append((method, path))
@@ -106,6 +109,8 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply(200, {"radio_station": {"radio_station": "Radio Test FM", "slogan": "Sauti yako", "address": "Dar es Salaam",
                                                       "email": "info@radiotest.example", "phone_number": "+255700111222",
                                                       "logo": f"http://127.0.0.1:{FAKE}/files/logo.png"}})
+        if path == "users/client/desktop_api":
+            return self.reply(200, {"clients": Fake.clients})
         if path == "program/desktop_api":
             return self.reply(200, {"programs": Fake.programs})
         if path == "ads/desktop_api":
@@ -315,9 +320,9 @@ def window_checks(appdata, results):
     window.side_tabs.setCurrentWidget(window.ads_page)
     shown = pump(lambda: window.ads_table.rowCount() >= 5 and window.ads_table.isVisibleTo(window))
     cells = [[window.ads_table.item(r, c).text() for c in range(5)] for r in range(window.ads_table.rowCount())]
-    results.append(check("the Ads today tab (right column): each ad, its break, Played / Read / Missed, sent; the day's counts",
+    results.append(check("the Ads today tab (right column): each ad (its client), its break, Played / Read / Missed, sent; the day's counts",
                          shown and window.side_tabs.tabText(window.side_tabs.currentIndex()) == "Ads today"
-                         and any(c[3] == "Played" and c[4] == "✓ Sent" and c[1].startswith("Bank") for c in cells)
+                         and any(c[3] == "Played" and c[4] == "✓ Sent" and c[1].startswith("Bank") and "Benki Yetu" in c[1] for c in cells)
                          and any(c[3] == "Read" for c in cells) and any(c[3] == "Missed" for c in cells)
                          and "4</b> played" in window.ads_summary.text() and "missed" in window.ads_summary.text(),
                          (cells, window.ads_summary.text())))
@@ -388,7 +393,7 @@ def window_checks(appdata, results):
     results.append(check("...linked to another account: Connected to RadiQ Online with the station's name and logo, the first sync "
                          "line by line (profile, ads ready, breaks and the next one, programs), whether it plays, breaks on the dot",
                          finished and "Radio Test FM" in welcome.subtitle.text() and welcome.logo.isVisibleTo(welcome)
-                         and "Radio Test FM" in texts["profile"] and "today" in texts["breaks"] and "Programs timetable: 2 programs" in texts["programs"]
+                         and "Radio Test FM" in texts["profile"] and "2 clients" in texts["clients"] and "today" in texts["breaks"] and "Programs timetable: 2 programs" in texts["programs"]
                          and playing_ok and "on the dot" in welcome.hard_label.text() and "Radio Test FM" in linking.station_text.text(),
                          (texts, welcome and welcome.sync_note.text(), welcome and welcome.subtitle.text(), linking.station_text.text())))
     welcome.ads_button.click()
@@ -419,12 +424,16 @@ def main():
     tone(work / "song.wav", 60.0, rate=48000, freq=200)
     files = f"http://127.0.0.1:{FAKE}/files"
     Fake.ads = [
-        {"id": 1, "title": "Soda", "category": "jingle", "file_url": f"{files}/soda.wav", "studio_path": None},
-        {"id": 2, "title": "Bank", "category": "jingle", "file_url": f"{files}/bank.wav", "studio_path": None},
+        {"id": 1, "title": "Soda", "category": "jingle", "file_url": f"{files}/soda.wav", "studio_path": None, "client_id": 7},
+        {"id": 2, "title": "Bank", "category": "jingle", "file_url": f"{files}/bank.wav", "studio_path": None, "client_id": 8},
         {"id": 3, "title": "Broken", "category": "jingle", "file_url": f"{files}/broken.mp3", "studio_path": None},
         {"id": 4, "title": "Show", "category": "program", "file_url": None, "studio_path": str(work / "show.wav")},
         {"id": 5, "title": "Read me", "category": "mention", "file_url": f"{files}/script.pdf", "studio_path": None},
     ]
+    Fake.clients = [{"id": 7, "display_name": "Soda Ltd", "has_agent": False, "agents": [],
+                     "user": {"email": "soda@example.com", "phone_number": "+255700000007"}},
+                    {"id": 8, "display_name": "Benki Yetu", "has_agent": False, "agents": [],
+                     "user": {"email": "bank@example.com", "phone_number": "+255700000008"}}]
     now = datetime.now()
     if now.hour == 23 and now.minute >= 55:   # the breaks must stay today
         time.sleep((60 - now.minute) * 60 - now.second + 5)
@@ -486,6 +495,7 @@ def main():
         desktop = {"name": "Desktop break", "time": "23:58", "files": [str(work / "soda.wav")], "source": "radiq"}
         desktop_id = call("POST", "/events", desktop)[1].get("id")
         bad = [call("POST", "/online", {**setup, "station": ""})[0], call("POST", "/online", {**setup, "api_url": "ftp://x"})[0]]
+        Fake.asked.clear()
         code, answer = call("POST", "/online", setup)
         results.append(check("linked: saved, the key never given back; refused without a station or with a bad address",
                              code == 200 and answer.get("enabled") is True and answer.get("has_key") is True and "api_key" not in answer
@@ -499,6 +509,13 @@ def main():
         results.append(check("synced: the ad files downloaded and checked (the broken one not kept, told missing)",
                              state.get("connected") is True and state.get("ads") == 5 and "Broken" in state.get("missing", [])
                              and kept == ["1-soda.wav", "2-bank.wav", "5-script.pdf"], (state, kept)))
+        order = [p for p in Fake.asked if p in ("radiostation/desktop_api", "users/client/desktop_api", "ads/desktop_api",
+                                                "event/desktop_api/blocks", "program/desktop_api")]
+        results.append(check("the sync's order, as RadiQ Bridge's: the station's profile, the clients, the ads, the week of "
+                             "events, then the programs timetable; the clients kept",
+                             order[:5] == ["radiostation/desktop_api", "users/client/desktop_api", "ads/desktop_api",
+                                           "event/desktop_api/blocks", "program/desktop_api"] and state.get("clients") == 2,
+                             (order, state.get("clients"))))
         results.append(check("today's and tomorrow's breaks are the player's events, in the break's order (not the broken "
                              "ad); not the rest of the week",
                              [Path(f).name for f in brk.get("files", [])] == ["2-bank.wav", "1-soda.wav"] and brk.get("hard") is True
