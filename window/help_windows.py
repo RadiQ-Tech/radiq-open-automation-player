@@ -259,7 +259,10 @@ shows once per account.</p>
 <ul>
 <li>Every few minutes (<i>Sync every</i>) it syncs in the order RadiQ Bridge does: the station's profile, the
 <b>clients</b>, the <b>ads</b> (each a client's) and the week of ad breaks (<b>events</b>), then the programs
-timetable. It downloads the ad files and checks that each plays. <b>Ads today</b> names each ad's client. A file that doesn't is left out of its break and named on the page.</li>
+timetable. It downloads the ad files and checks that each plays. <b>Ads today</b> names each ad's client.
+<b>Delete ad files no longer used</b> (on unless turned off) deletes an ad's old file once RadiQ Online has given it a
+new one, and the files of ads removed there: after a sync, a day after nothing (no ad, break, queued item or script)
+uses them. Program and call recordings are never touched. A file that doesn't is left out of its break and named on the page.</li>
 <li>Today's and tomorrow's breaks become <a href="page:events">timed events</a> (made by RadiQ Online: change them
 in RadiQ Online, the next sync brings it). A program plays from its recording on this PC at its own time.</li>
 <li>Everything is kept on this PC: the breaks air when the internet is down, and the proof of play (each ad, when

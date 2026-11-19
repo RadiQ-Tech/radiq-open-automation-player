@@ -162,7 +162,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Tools › Programs timetable and the script window (a .txt and a real PDF; offscreen); RadiQ OnAir: calls through
   the engine (the phone's own refused), a recording, the client SMS correction, Tools › OnAir Phone (feed, terms then
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
-  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client: 44 checks.
+  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off): 46 checks.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
   (offscreen): the list, Back up now, Restore… restarting the engine and the window told: 8 checks.
@@ -297,7 +297,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `watch_first_link` opens it once per account (`online_welcomed` in window.json, "address|account id") when it sees
   the link made and the profile come; a link it finds at start-up is only remembered. It follows `state.step`,
   `downloads` and `next_break` (`Status::upcoming`, made in `apply`). `fetch` goes in RadiQ Bridge's order: profile,
-  clients (`Stored::clients`, users/client/desktop_api; `Ad::client`, named in /online/today), ads, week, programs, downloads; another account clears the profile
+  clients (`Stored::clients`, users/client/desktop_api; `Ad::client`, named in /online/today), ads, week, programs, downloads;
+  then `clear_unused` (RadiQ Bridge's ad_files.py: `OnlineConfig::delete_unused`, on by default; in use = listed ads'
+  files + `Engine::files_in_use`; online/unused.json; a day's grace); another account clears the profile
   (`Online::forget_station`).
 - Backups (`backup.rs`, config `backup`, the `zip` crate): `make`, `list`, `prune`, `stage_restore` (restore_pending.json)
   and `apply_pending` in `main.rs` before `Config::load`; the daily thread `backup::run`. The window's Options › Backup;
