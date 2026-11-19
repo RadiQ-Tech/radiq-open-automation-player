@@ -353,6 +353,9 @@ pub enum PlayState {
     Paused,
 }
 
+/// A script dip lifts by itself after this, if nothing lifts it before (the window closed or gone).
+const SCRIPT_DIP_MAX: StdDuration = StdDuration::from_secs(15 * 60);
+
 struct Active {
     deck: Arc<DeckShared>,
     item: QueueItem,
@@ -405,6 +408,8 @@ struct State {
     plans: plans::Plans,
     /// Scripts to read on air (screen events: a mention's PDF...), newest last; the window shows each at its time.
     scripts: VecDeque<Value>,
+    /// The music dipped while a script is read (dB), and when it comes back up by itself if nothing lifts it.
+    script_dip: Option<(f64, Instant)>,
 }
 
 /// What the music scheduler picks with (`Engine::picker`, `Engine::pick`).
@@ -628,6 +633,7 @@ impl Engine {
                 removed: VecDeque::new(),
                 plans,
                 scripts: VecDeque::new(),
+                script_dip: None,
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -913,6 +919,7 @@ impl Engine {
         let mut st = self.lock();
         self.drain_notes(&mut st);
         self.loop_carts(&mut st);
+        self.watch_script_dip(&mut st);
         // a pause moved the mixer's waiting items later by as much (see Mixer::render): these too
         let paused = self.clock.paused_frames.load(Ordering::Acquire);
         let held = paused - st.paused_seen;
@@ -2084,6 +2091,36 @@ impl Engine {
     }
 
     /// GET /api/scripts: the scripts shown lately (newest last).
+    /// POST /api/scripts/dip `{db}`: the music down by `db` (-60 to 0; -60 silent) while a script is read, until
+    /// `{db: 0}` (Done reading). Lifted by itself after `SCRIPT_DIP_MAX` (a window gone while it was down). Jingle
+    /// buttons and the mic aren't dipped.
+    pub fn set_script_dip(&self, body: &Value) -> ApiResult {
+        let db = body["db"].as_f64().ok_or_else(|| bad("db (-60 to 0) is needed".to_string()))?;
+        if !(-60.0..=0.0).contains(&db) {
+            return Err(bad("db must be between -60 and 0".to_string()));
+        }
+        let mut st = self.lock();
+        let level = if db <= -60.0 { 0.0 } else { 10f64.powf(db / 20.0) as f32 };
+        self.send(&mut st, Cmd::ScriptDuck(level));
+        let was = st.script_dip.map(|d| d.0);
+        st.script_dip = (db < 0.0).then(|| (db, Instant::now() + SCRIPT_DIP_MAX));
+        if was.is_none() && db < 0.0 {
+            self.log(&format!("the music dips {db:.0} dB while a script is read"));
+        } else if was.is_some() && db >= 0.0 {
+            self.log("the music back up: the script was read");
+        }
+        Ok(json!({"db": st.script_dip.map(|d| d.0)}))
+    }
+
+    /// Each tick: a script dip nothing lifted comes back up by itself.
+    fn watch_script_dip(&self, st: &mut State) {
+        if st.script_dip.is_some_and(|d| Instant::now() >= d.1) {
+            st.script_dip = None;
+            self.send(st, Cmd::ScriptDuck(1.0));
+            self.log("the music back up by itself: a script dip held too long");
+        }
+    }
+
     pub fn scripts(&self) -> Value {
         json!(self.lock().scripts.iter().cloned().collect::<Vec<_>>())
     }
@@ -2196,6 +2233,7 @@ impl Engine {
             "stream": stream,
             "streams": streams,
             "carts_playing": carts_on,
+            "script_dip_db": st.script_dip.map(|d| d.0),
             "music": {
                 "enabled": music.enabled,
                 "clock": music.clock_at(wall).map(|c| c.name.clone()),

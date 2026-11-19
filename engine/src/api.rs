@@ -135,6 +135,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "backups", "restore"]) => engine.restore_backup(&parse::<Value>(body)?),
         (Method::Get, ["api", "online", "profile"]) => Ok(engine.online.profile_json()),
         (Method::Get, ["api", "scripts"]) => Ok(engine.scripts()),
+        (Method::Post, ["api", "scripts", "dip"]) => engine.set_script_dip(&parse::<Value>(body)?),
         (Method::Post, ["api", "online"]) => engine.set_online(parse::<crate::online::OnlineConfig>(body)?),
         (Method::Post, ["api", "online", "sync"]) => engine.sync_online(),
         (Method::Get, ["api", "online", "programs"]) => Ok(engine.online.programs_json()),

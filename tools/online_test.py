@@ -296,7 +296,12 @@ def window_checks(appdata, results):
     phone.feed_table.selectRow(0)
     enabled = phone.recording_button.isEnabled()
     phone.queue_recording()
-    queued = pump(lambda: any(Path(q["file"]).name == "call-2.wav" for q in call("GET", "/queue")[1]), 10.0)
+    def recording_taken():   # queued next; or already on air or played, if the song before it ended meanwhile
+        on_air = (call("GET", "/status")[1].get("now_playing") or {}).get("file") or ""
+        return (any(Path(q["file"]).name == "call-2.wav" for q in call("GET", "/queue")[1]) or Path(on_air).name == "call-2.wav"
+                or any(Path(p.get("file") or "").name == "call-2.wav" for p in call("GET", "/played?limit=5")[1]))
+
+    queued = pump(recording_taken, 10.0)
     results.append(check("...a call's recording put next in the queue", enabled and queued, (enabled, phone.feed_note.text())))
     phone.sms_enabled.setChecked(True)
     phone.sms_minutes.setValue(3)
@@ -412,7 +417,12 @@ def window_checks(appdata, results):
                          and pdf_tab.document_.pageCount() == 1
                          and "Weather" in sw.heading.text() and not sw.opened_mic,
                          (early, shown, sw and sw.tabs.count(), sw and sw.heading.text())))
-    sw.close()
+    dipped = pump(lambda: call("GET", "/status")[1].get("script_dip_db") == -20, 5.0)
+    note = sw.note.text()
+    sw.close()   # Done reading
+    lifted = pump(lambda: call("GET", "/status")[1].get("script_dip_db") is None, 5.0)
+    results.append(check("...the music 20 dB lower while it is shown (Options › Events: on by default), back up at Done reading",
+                         dipped and lifted and "20 dB lower" in note, (dipped, lifted, note)))
     # the first link's window: not for the account linked before the window opened, then once for another
     first_key = f"{ONLINE}|{STATION}"
     results.append(check("the first link's window: not shown for an account already linked when the window opened (only remembered)",

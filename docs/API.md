@@ -346,7 +346,10 @@ of the last 7 days, of each of the 4 weeks before, and 5 others. RadiQ Online's 
 An event whose files aren't sound (a .pdf, .txt...) is a screen event: at its time the engine adds a script and
 what is playing goes on. `GET /api/scripts`: the last 20, `[{id, event_id, name, files, titles, at, category,
 source}]`, newest last; the status' `script` is the newest's `{id, at}`. The window shows each when its `at` comes
-(Options › Events › Scripts: on by default; optionally mic 1 opened while shown).
+(Options › Events › Scripts: on by default; optionally mic 1 opened while shown). While it is shown the music is
+lower: `POST /api/scripts/dip` `{db}` (-60 to 0; -60 silent, 0 back up; 400 otherwise) dips the music (not the jingles or
+the mic) until lifted, or by itself after 15 minutes; the status' `script_dip_db` (null: none). The window does it
+at the script's opening and lifts it at Done reading (window.json `script_dip`, `script_dip_db` 20).
 
 ## RadiQ Online (linked directly)
 

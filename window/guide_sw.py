@@ -277,8 +277,10 @@ kupigwa (kila tangazo, lilipoanza hasa) unasubiri hapa hadi RadiQ Online irudi.<
 <li>Taa iliyo chini ya dirisha: <b>● RadiQ Online</b> kijani imeunganishwa, <b>⚠</b> njano kuna tatizo (matangazo
 yaliyopo tayari bado yanapigwa). Bonyeza ili kufungua ukurasa.</li>
 <li><b>Mention</b> (maandishi yanayosomwa na mtangazaji) inafunguka kwenye skrini nzima kwa muda wake, kila moja
-kwenye tab yake, na inaripotiwa kuwa imesomwa hewani wakati huo. <b>Done reading</b> inaifunga.
-Katika <i>Options › Events › Scripts</i> inaweza pia kufungua mic 1 wakati inaonyeshwa.</li>
+kwenye tab yake, na inaripotiwa kuwa imesomwa hewani wakati huo. Ikiwa inaonyeshwa, muziki unashushwa kwa
+dB 20; <b>Done reading</b> inaifunga na kurudisha sauti ya muziki. Katika <i>Options › Events › Scripts</i>: muziki
+ushuke kiasi gani (dB 60: kimya) au usishuke, na kufungua mic 1 wakati inaonyeshwa. Vitufe vya jingle na mic
+havishushwi.</li>
 <li><b>Ratiba ya vipindi</b> inakuja pia (<i>Tools › Programs timetable</i>, kipindi kilicho hewani sasa kwa kijani):
 uthibitisho wa kupigwa wa kila tangazo unataja kipindi lilichopigwa ndani yake. Vipindi vinatengenezwa ndani ya RadiQ
 Online.</li>

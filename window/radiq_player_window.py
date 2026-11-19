@@ -4925,6 +4925,8 @@ class StudioWindow(QMainWindow):
                 self.script_window.add(script)
             if fresh:
                 self.script_window.showMaximized()
+                if self.window_settings.get("script_dip", True) is not False:
+                    self.script_window.dip_music(int(self.window_settings.get("script_dip_db") or 20))
                 if self.window_settings.get("script_mic"):
                     self.script_window.open_mic()
             self.script_window.raise_()
