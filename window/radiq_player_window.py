@@ -3838,8 +3838,8 @@ class EventDialog(QDialog):
 
 
 class CartGroupDialog(QDialog):
-    """Add a group / Rename this group: its name and, with RadiQ Online linked, the program it is for (from the
-    programs timetable, GET /api/online/programs). A group for a program is shown while that program is on air."""
+    """Add a group / Rename this group: with RadiQ Online linked, first the program it is for (from the programs
+    timetable, GET /api/online/programs; hidden when not linked), then its name. A group for a program is shown while that program is on air."""
 
     def __init__(self, window, title, name="", program=None):
         super().__init__(window)
@@ -3848,10 +3848,9 @@ class CartGroupDialog(QDialog):
         self.setMinimumWidth(420)
         self.program_id = program
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Name of the group (e.g. Program 1 jingles):"))
-        self.name = QLineEdit(name)
-        layout.addWidget(self.name)
-        self.program_label = QLabel("Program (RadiQ Online):")
+        # the program first (it names the group), only with RadiQ Online linked: its timetable is where they come from
+        self.linked = bool(getattr(window, "online_linked", False))
+        self.program_label = QLabel("Program (from RadiQ Online's timetable):")
         layout.addWidget(self.program_label)
         self.program = QComboBox()
         self.program.addItem("None: not for a program", None)
@@ -3861,18 +3860,24 @@ class CartGroupDialog(QDialog):
         self.note.setObjectName("muted")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
+        layout.addWidget(QLabel("Name of the group (e.g. Program 1 jingles):"))
+        self.name = QLineEdit(name)
+        layout.addWidget(self.name)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.suggested = None   # the name given from a program, replaced when another is picked
-        self.program.setEnabled(False)
-        self.note.setText("Loading the programs…")
-        window.api.call("GET", "/online/programs", done=self.programs_loaded)
+        for widget in (self.program_label, self.program, self.note):
+            widget.setVisible(self.linked)
+        if self.linked:
+            self.program.setEnabled(False)
+            self.note.setText("Loading the programs…")
+            window.api.call("GET", "/online/programs", done=self.programs_loaded)
+        self.fit()
 
     def programs_loaded(self, answer, error):
         programs = ((answer or {}).get("programs") or []) if not error else []
-        linked = bool(getattr(self.window, "online_linked", False))
         for p in sorted(programs, key=lambda p: (p.get("start") or "", p.get("name") or "")):
             self.program.addItem(f"{p.get('name')}  ({(p.get('start') or '')[:5]} – {(p.get('end') or '')[:5]})", p.get("id"))
             self.program.setItemData(self.program.count() - 1, p.get("name"), Qt.ItemDataRole.UserRole + 1)
@@ -3883,10 +3888,8 @@ class CartGroupDialog(QDialog):
         self.program.setEnabled(bool(programs))
         if programs:
             self.note.setText("Shown by itself while the program is on air (the pencil's menu turns this off).")
-        elif linked:
-            self.note.setText("No programs in RadiQ Online's timetable yet.")
         else:
-            self.note.setText("Programs come from RadiQ Online: link it in Settings › Options › RadiQ Online.")
+            self.note.setText("No programs in RadiQ Online's timetable yet.")
         if self.program_id is not None and found < 0:
             self.note.setText("Its program is no longer in RadiQ Online's timetable.")
         self.fit()
@@ -3903,8 +3906,8 @@ class CartGroupDialog(QDialog):
             self.name.setText(self.suggested)
 
     def chosen(self):
-        """(name, program id or None)."""
-        return self.name.text().strip(), self.program.currentData()
+        """(name, program id or None). Not linked: the program it had is kept (the list isn't shown)."""
+        return self.name.text().strip(), self.program.currentData() if self.linked else self.program_id
 
 
 class ProgramsDialog(QDialog):

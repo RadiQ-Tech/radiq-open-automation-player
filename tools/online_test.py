@@ -351,6 +351,8 @@ def window_checks(appdata, results):
     def run_group_dialog(self):
         pump(lambda: self.program.count() == 3 and self.program.isEnabled())
         picked["listed"] = [self.program.itemText(i) for i in range(self.program.count())]
+        lay = self.layout()
+        picked["first"] = lay.indexOf(self.program) < lay.indexOf(self.name) and self.program.isVisibleTo(self)
         self.program.setCurrentIndex(self.program.findData(2))
         picked["name"] = self.name.text()
         return QDialog.DialogCode.Accepted
@@ -365,6 +367,16 @@ def window_checks(appdata, results):
                          and picked["listed"][0].startswith("None") and any(t.startswith("News") for t in picked["listed"])
                          and [g["name"] for g in groups][-1] == "News jingles",
                          (picked, [(g["name"], g.get("program")) for g in groups])))
+    window.online_linked = False   # not linked: no program list; renaming keeps the program it had
+    unlinked = w.CartGroupDialog(window, "Rename this group", "News jingles", 2)
+    hidden = not unlinked.program.isVisibleTo(unlinked) and not unlinked.program_label.isVisibleTo(unlinked)
+    unlinked.name.setText("News jingles 2")
+    kept_program = unlinked.chosen()
+    unlinked.deleteLater()
+    window.online_linked = True
+    results.append(check("...the program first in the window; not linked, no program list (renaming keeps a group's program)",
+                         picked.get("first") is True and hidden and kept_program == ("News jingles 2", 2),
+                         (picked.get("first"), hidden, kept_program)))
     news = len(window.cart_groups) - 1
     now_id = (call("GET", "/online")[1]["state"].get("program_now") or {}).get("id")
     window.cart_group_chosen(0)
