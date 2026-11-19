@@ -4,7 +4,7 @@
 //!   GET  event/desktop_api/blocks?scope=week&recordings=1&version=V   the week of breaks ("unchanged" when V is current)
 //!   POST played/ads                                           proof of play (uuid each; kept until accepted or rejected)
 //!   POST desktop/status                                       this PC and player, for RadiQ Online's support view
-//!   GET  desktop/connection/                                  the link test
+//!   GET  desktop/connection                                   the link test
 //!   GET  program/desktop_api                                  the programs timetable (each play names the program on air)
 //!   phone/...                                                 RadiQ OnAir (the studio phone): passed through for the window
 //!                                                             (`phone`), and phone/sms-jobs/correct from the breaks' expected
@@ -566,7 +566,10 @@ fn curl() -> Command {
 /// A request to RadiQ Online: (HTTP code, body).
 fn request(config: &OnlineConfig, method: &str, path: &str, body: Option<&Value>, seconds: u32) -> Result<(u16, String), String> {
     let mut command = curl();
-    command.args(["-s", "-S", "-m", &seconds.to_string(), "-X", method, "-w", "\n%{http_code}", "-H", "Accept: application/json"]);
+    // -L: a server may move a path (Laravel answers one ending in "/" with 301 to it without), as RadiQ Bridge's requests
+    // follow; a POST stays a POST
+    command.args(["-s", "-S", "-L", "--max-redirs", "5", "--post301", "--post302", "--post303", "-m", &seconds.to_string(), "-X", method,
+                  "-w", "\n%{http_code}", "-H", "Accept: application/json"]);
     command.args(["-H", &format!("x-api-key: {}", config.api_key.trim()), "-H", "X-RadiQ-Client: RadiQ Player"]);
     if body.is_some() {
         command.args(["-H", "Content-Type: application/json", "--data-binary", "@-"]);
@@ -731,7 +734,7 @@ pub fn test(config: &OnlineConfig) -> Value {
     if config.station.trim().is_empty() || config.api_key.trim().is_empty() {
         return json!({"connected": false, "message": "Fill in the account id and the API key"});
     }
-    match get_json(config, "desktop/connection/", 15) {
+    match get_json(config, "desktop/connection", 15) {
         Ok(answer) => {
             let message = answer["message"].as_str().unwrap_or("").to_string();
             let ok = message.to_lowercase().contains("successfully connected");

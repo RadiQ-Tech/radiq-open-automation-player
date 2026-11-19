@@ -83,6 +83,13 @@ class Fake(BaseHTTPRequestHandler):
             name = url.path[len("/files/"):]
             Fake.downloads.append(name)
             return self.reply(200, Fake.files[name]) if name in Fake.files else self.reply(404, {"message": "no"})
+        moved = url.path.endswith("/") and url.path.startswith("/api/")   # as Laravel: a path ending in "/" moved
+        if moved or url.path.startswith("/old/api/"):                    # or an address moved elsewhere
+            self.send_response(301)
+            self.send_header("Location", (url.path.rstrip("/") if moved else url.path[len("/old"):]) + (f"?{url.query}" if url.query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         prefix = f"/api/{STATION}/"
         if not url.path.startswith(prefix):
             return self.reply(404, {"message": "Not found"})
@@ -93,7 +100,7 @@ class Fake(BaseHTTPRequestHandler):
         if path.startswith("phone/"):
             Fake.phone_paths.append((method, path))
             return self.phone(method, path, query, body)
-        if path == "desktop/connection/":
+        if path == "desktop/connection":
             return self.reply(200, {"message": "Station successfully connected"})
         if path == "radiostation/desktop_api":
             return self.reply(200, {"radio_station": {"radio_station": "Radio Test FM", "slogan": "Sauti yako", "address": "Dar es Salaam",
@@ -469,10 +476,12 @@ def main():
         wrong = call("POST", "/online/test", {**setup, "api_key": "nope"})[1]
         right = call("POST", "/online/test", setup)[1]
         nobody = call("POST", "/online/test", {**setup, "station": "other"})[1]
-        results.append(check("the link test: a wrong key refused, another station unknown, the right one connected",
+        moved = call("POST", "/online/test", {**setup, "api_url": f"http://127.0.0.1:{FAKE}/old/api"})[1]
+        results.append(check("the link test: a wrong key refused, another station unknown, the right one connected; "
+                             "through an address that answers 301 (followed, as RadiQ Bridge does)",
                              wrong.get("connected") is False and "API key" in wrong.get("message", "")
-                             and nobody.get("connected") is False and right == {"connected": True, "message": "Station successfully connected"},
-                             (wrong, nobody, right)))
+                             and nobody.get("connected") is False and right == {"connected": True, "message": "Station successfully connected"}
+                             and moved == right, (wrong, nobody, right, moved)))
         # RadiQ Desktop's event (its RadiQ Player adapter) before the link: turned off by it
         desktop = {"name": "Desktop break", "time": "23:58", "files": [str(work / "soda.wav")], "source": "radiq"}
         desktop_id = call("POST", "/events", desktop)[1].get("id")
