@@ -135,7 +135,7 @@ Open it with <i>Tools › Music scheduling</i>. To prepare an hour before it is 
 group at the top; the pencil beside it adds, renames, moves or deletes groups (▶ before a group's name: one
 of its jingles is playing). F1 to F12 play the first twelve buttons of the group shown.</p>
 <p>With <a href="page:online">RadiQ Online</a> linked, a group can be a program's: in <i>Add a group</i> (or
-<i>Rename this group</i>) pick the program from RadiQ Online's timetable (its name fills in, e.g. "The Trend
+<i>Rename this group</i>) pick the program at the top from RadiQ Online's timetable (its name fills in, e.g. "The Trend
 jingles"). When that program starts, its group is shown by itself; after it, the first group not for a program comes
 back. A group you choose by hand stays until the next program begins. The pencil's <i>Show each program's group
 while it is on air</i> turns this off.</p>

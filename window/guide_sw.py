@@ -126,7 +126,7 @@ kundi juu; penseli iliyo kando yake inaongeza, inabadilisha jina, inahamisha au 
 jina la kundi: jingle yake moja inapigwa). F1 hadi F12 vinapiga vitufe kumi na viwili vya kwanza vya kundi
 linaloonekana.</p>
 <p><a href="page:online">RadiQ Online</a> ikiwa imeunganishwa, kundi linaweza kuwa la kipindi: katika <i>Add a
-group</i> (au <i>Rename this group</i>) chagua kipindi kutoka ratiba ya vipindi ya RadiQ Online (jina lake linajazwa,
+group</i> (au <i>Rename this group</i>) chagua kipindi juu kabisa kutoka ratiba ya vipindi ya RadiQ Online (jina lake linajazwa,
 mfano "The Trend jingles"). Kipindi hicho kikianza, kundi lake linaonyeshwa lenyewe; kikiisha, kundi la kwanza
 lisilo la kipindi linarudi. Kundi unalochagua mwenyewe linabaki hadi kipindi kinachofuata kianze. <i>Show each
 program's group while it is on air</i> kwenye penseli inazima hili.</p>
