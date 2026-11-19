@@ -115,6 +115,9 @@ pub struct Ad {
     /// Why its file isn't ready.
     #[serde(default)]
     pub problem: Option<String>,
+    /// Its client (RadiQ Online's id: `Stored::clients`).
+    #[serde(default)]
+    pub client: Option<u64>,
 }
 
 /// What is kept on this PC (online/state.json): it airs from this without internet.
@@ -127,6 +130,9 @@ struct Stored {
     blocks: Vec<Value>,
     #[serde(default)]
     ads: BTreeMap<u64, Ad>,
+    /// The station's clients (users/client/desktop_api), synced before the ads as RadiQ Bridge does: id -> client.
+    #[serde(default)]
+    clients: BTreeMap<u64, Client>,
     /// The last sync that reached RadiQ Online (ISO 8601).
     #[serde(default)]
     last_sync: Option<String>,
@@ -137,6 +143,16 @@ struct Stored {
     /// the copy here).
     #[serde(default)]
     profile: Option<Value>,
+}
+
+/// A client of the station (an ad's advertiser): only what is shown here.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Client {
+    pub name: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub email: String,
 }
 
 /// A program of the timetable (RadiQ Online's: days "monday,tuesday,...", start/end "HH:MM"; an end not after the
@@ -372,6 +388,7 @@ impl Online {
             "version": stored.version,
             "breaks_today": status.breaks[0],
             "breaks_tomorrow": status.breaks[1],
+            "clients": stored.clients.len(),
             "ads": stored.ads.len(),
             "ads_ready": stored.ads.values().filter(|a| a.file.is_some()).count(),
             "missing": missing,
@@ -467,6 +484,12 @@ impl Online {
         let day = now.date().to_string();
         let mut today = self.today.lock().unwrap().clone();
         today_only(&mut today);
+        let client_of = {
+            let stored = self.stored.lock().unwrap();
+            let names: HashMap<u64, String> = stored.ads.values()
+                .filter_map(|a| Some((a.id, stored.clients.get(&a.client?)?.name.clone()))).collect();
+            move |ad: &Value| number(ad).and_then(|id| names.get(&id).cloned())
+        };
         // what aired, as reported (a restart doesn't make a break that aired look missed)
         let aired: std::collections::HashSet<(String, String)> = today.iter()
             .map(|r| (text(&r["transaction_detail_id"]) + "/" + &text(&r["ad_id"]), text(&r["break_time"]))).collect();
@@ -484,7 +507,7 @@ impl Online {
                 let id = (e.detail.map(|d| d.to_string()).unwrap_or_default() + "/" + &e.ad_id.to_string(), link.break_time.clone());
                 if !e.claimed && !aired.contains(&id) {
                     missed.push(json!({"at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "title": e.title, "category": e.category,
-                                       "break_time": link.break_time, "status": "missed"}));
+                                       "client": client_of(&json!(e.ad_id)), "break_time": link.break_time, "status": "missed"}));
                 }
             }
         }
@@ -498,7 +521,7 @@ impl Online {
         });
         let mut plays: Vec<Value> = today.iter().map(|r| json!({
             "at": r["played_at"], "title": r["title"], "category": r["category"], "status": r["status"], "break_time": r["break_time"],
-            "program": r["program"], "sent": r["sent"], "error": r["error"],
+            "program": r["program"], "sent": r["sent"], "error": r["error"], "client": client_of(&r["ad_id"]),
         })).collect();
         plays.extend(missed);
         plays.sort_by(|a, b| b["at"].as_str().unwrap_or("").get(..19).cmp(&a["at"].as_str().unwrap_or("").get(..19)));
@@ -1036,28 +1059,6 @@ pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
 fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String, String> {
     let online = &engine.online;
     let step = |name: &'static str| online.status.lock().unwrap().step = Some(name);
-    // the ads
-    step("ads");
-    let answer = get_json(config, "ads/desktop_api?recordings=1", 60)?;
-    let list = answer["ads"].as_array().ok_or("RadiQ Online sent no ads list")?;
-    {
-        let mut stored = online.stored.lock().unwrap();
-        let mut ads = BTreeMap::new();
-        for a in list {
-            let Some(id) = number(&a["id"]) else { continue };
-            let old = stored.ads.remove(&id);
-            let file_url = Some(text(&a["file_url"])).filter(|u| !u.is_empty());
-            let studio_path = Some(text(&a["studio_path"])).filter(|p| !p.is_empty());
-            let mut ad = Ad { id, title: text(&a["title"]), category: text(&a["category"]).to_lowercase(), file_url, studio_path, file: None, problem: None };
-            if let Some(path) = &ad.studio_path {
-                if Path::new(path).is_file() { ad.file = Some(path.clone()) } else { ad.problem = Some(format!("the recording isn't on this PC: {path}")) }
-            } else if let Some(old) = old.filter(|o| o.file_url == ad.file_url && o.file.as_deref().is_some_and(|f| Path::new(f).is_file())) {
-                ad.file = old.file;
-            }
-            ads.insert(id, ad);
-        }
-        stored.ads = ads;
-    }
     // the station's profile, and its logo when it changed
     step("profile");
     match get_json(config, "radiostation/desktop_api", 30) {
@@ -1082,15 +1083,41 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
         }
         Err(e) => engine.log(&format!("RadiQ Online: the station's profile: {e}")),
     }
-    // the programs timetable (the ads go on without it)
-    step("programs");
-    match get_json(config, "program/desktop_api", 60) {
+    // the clients, before the ads (each ad is a client's), as RadiQ Bridge syncs them; the ads go on without them
+    step("clients");
+    match get_json(config, "users/client/desktop_api", 60) {
         Ok(answer) => {
-            if let Some(list) = answer["programs"].as_array() {
-                online.stored.lock().unwrap().programs = list.iter().filter_map(Program::from_online).collect();
+            if let Some(list) = answer["clients"].as_array() {
+                online.stored.lock().unwrap().clients = list.iter().filter_map(|c| {
+                    let name = Some(text(&c["display_name"])).filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| text(&c["user"]["name"]));
+                    Some((number(&c["id"])?, Client { name, phone: text(&c["user"]["phone_number"]), email: text(&c["user"]["email"]) }))
+                }).collect();
             }
         }
-        Err(e) => engine.log(&format!("RadiQ Online: the programs timetable: {e}")),
+        Err(e) => engine.log(&format!("RadiQ Online: the clients: {e}")),
+    }
+    // the ads
+    step("ads");
+    let answer = get_json(config, "ads/desktop_api?recordings=1", 60)?;
+    let list = answer["ads"].as_array().ok_or("RadiQ Online sent no ads list")?;
+    {
+        let mut stored = online.stored.lock().unwrap();
+        let mut ads = BTreeMap::new();
+        for a in list {
+            let Some(id) = number(&a["id"]) else { continue };
+            let old = stored.ads.remove(&id);
+            let file_url = Some(text(&a["file_url"])).filter(|u| !u.is_empty());
+            let studio_path = Some(text(&a["studio_path"])).filter(|p| !p.is_empty());
+            let mut ad = Ad { id, title: text(&a["title"]), category: text(&a["category"]).to_lowercase(), file_url, studio_path, file: None, problem: None, client: number(&a["client_id"]) };
+            if let Some(path) = &ad.studio_path {
+                if Path::new(path).is_file() { ad.file = Some(path.clone()) } else { ad.problem = Some(format!("the recording isn't on this PC: {path}")) }
+            } else if let Some(old) = old.filter(|o| o.file_url == ad.file_url && o.file.as_deref().is_some_and(|f| Path::new(f).is_file())) {
+                ad.file = old.file;
+            }
+            ads.insert(id, ad);
+        }
+        stored.ads = ads;
     }
     // the week of breaks (only what changed since the version held)
     step("week");
@@ -1103,6 +1130,16 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
         let mut stored = online.stored.lock().unwrap();
         stored.blocks = blocks;
         stored.version = week["version"].as_str().map(String::from);
+    }
+    // the programs timetable (the ads go on without it)
+    step("programs");
+    match get_json(config, "program/desktop_api", 60) {
+        Ok(answer) => {
+            if let Some(list) = answer["programs"].as_array() {
+                online.stored.lock().unwrap().programs = list.iter().filter_map(Program::from_online).collect();
+            }
+        }
+        Err(e) => engine.log(&format!("RadiQ Online: the programs timetable: {e}")),
     }
     online.save();
     // the files today's and tomorrow's breaks need, then the rest of the week's
@@ -1142,7 +1179,7 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
     }
     online.save();
     let stored = online.stored.lock().unwrap();
-    let mut message = format!("{} ads, {} breaks this week{}, {} programs", stored.ads.len(), stored.blocks.len(), if changed { "" } else { " (unchanged)" }, stored.programs.len());
+    let mut message = format!("{} clients, {} ads, {} breaks this week{}, {} programs", stored.clients.len(), stored.ads.len(), stored.blocks.len(), if changed { "" } else { " (unchanged)" }, stored.programs.len());
     if fetched > 0 {
         message.push_str(&format!(", {fetched} downloaded"));
     }

@@ -13,11 +13,11 @@ import theme
 from options import group, hint
 
 # the sync's steps in their order (online.rs `fetch`), and the line each one fills
-STEPS = ["ads", "profile", "programs", "week", "downloads"]
-LINES = ["profile", "ads", "breaks", "programs"]
+STEPS = ["profile", "clients", "ads", "week", "programs", "downloads"]
+LINES = ["profile", "clients", "ads", "breaks", "programs"]
 # the breaks are made from the week once the ads are on this PC: at the sync's end
-BUSY_IN = {"profile": ("profile",), "ads": ("ads", "downloads"), "breaks": ("week", "downloads"), "programs": ("programs",)}
-DONE_AFTER = {"profile": "profile", "ads": "downloads", "breaks": "downloads", "programs": "programs"}
+BUSY_IN = {"profile": ("profile",), "clients": ("clients",), "ads": ("ads", "downloads"), "breaks": ("week", "downloads"), "programs": ("programs",)}
+DONE_AFTER = {"profile": "profile", "clients": "clients", "ads": "downloads", "breaks": "downloads", "programs": "programs"}
 
 
 def line_text(kind, text):
@@ -40,6 +40,11 @@ def sync_lines(state, profile):
     name = (profile or {}).get("name") or state.get("station")
     lines["profile"] = (lines["profile"][0], f"The station's profile: <b>{html.escape(name)}</b>" if name and lines["profile"][0] == "ok"
                         else "The station's profile and logo")
+    if lines["clients"][0] == "ok":
+        count = state.get("clients", 0)
+        lines["clients"] = ("ok", f"{count} client{'s' if count != 1 else ''}, the ads' advertisers")
+    else:
+        lines["clients"] = (lines["clients"][0], "The clients")
     downloads = state.get("downloads")
     ads, ready, missing = state.get("ads", 0), state.get("ads_ready", 0), state.get("missing") or []
     if lines["ads"][0] == "busy":

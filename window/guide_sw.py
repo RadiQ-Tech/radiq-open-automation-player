@@ -257,8 +257,9 @@ Linasema kama player inapiga (matangazo yanarushwa tu ikipiga, pamoja na kitufe 
 yanaanza kwa wakati kamili, na kukupeleka kwenye <b>Ads today</b>, <b>Events</b>, <b>Programs timetable</b> au
 kuunganisha <b>OnAir Phone</b>. Linaonekana mara moja kwa kila akaunti.</p>
 <ul>
-<li>Kila baada ya dakika chache (<i>Sync every</i>) inachukua matangazo na ratiba ya wiki ya vipindi vya matangazo,
-inapakua faili za matangazo na kuhakikisha kila moja inapigika. Faili isiyopigika inaachwa nje ya kipindi chake na
+<li>Kila baada ya dakika chache (<i>Sync every</i>) inasawazisha kwa mpangilio wa RadiQ Bridge: wasifu wa kituo,
+<b>wateja</b> (clients), <b>matangazo</b> (kila moja la mteja wake) na ratiba ya wiki ya vipindi vya matangazo
+(<b>events</b>), kisha ratiba ya vipindi. <b>Ads today</b> inataja mteja wa kila tangazo. Inapakua faili za matangazo na kuhakikisha kila moja inapigika. Faili isiyopigika inaachwa nje ya kipindi chake na
 kutajwa kwenye ukurasa.</li>
 <li>Vipindi vya matangazo vya leo na kesho vinakuwa <a href="page:events">matukio ya muda</a> (yametengenezwa na
 RadiQ Online: yabadilishe ndani ya RadiQ Online, sync inayofuata italeta mabadiliko). Kipindi kilichorekodiwa

@@ -7356,6 +7356,8 @@ class StudioWindow(QMainWindow):
             title = play.get("title") or ""
             if play.get("category"):
                 title += f"  ({play['category']})"
+            if play.get("client"):
+                title += f"  · {play['client']}"
             status, colour = status_text.get(play.get("status"), (play.get("status") or "", None))
             if play.get("status") == "missed":
                 online, online_colour = "", None

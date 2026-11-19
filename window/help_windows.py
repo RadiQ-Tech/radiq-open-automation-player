@@ -257,8 +257,9 @@ is playing (breaks only air while it plays, with a <b>Play</b> button) and wheth
 leads on to <b>Ads today</b>, <b>Events</b>, the <b>Programs timetable</b> or pairing the <b>OnAir Phone</b>. It
 shows once per account.</p>
 <ul>
-<li>Every few minutes (<i>Sync every</i>) it fetches the ads and the week of ad breaks, downloads the ad files and
-checks that each plays. A file that doesn't is left out of its break and named on the page.</li>
+<li>Every few minutes (<i>Sync every</i>) it syncs in the order RadiQ Bridge does: the station's profile, the
+<b>clients</b>, the <b>ads</b> (each a client's) and the week of ad breaks (<b>events</b>), then the programs
+timetable. It downloads the ad files and checks that each plays. <b>Ads today</b> names each ad's client. A file that doesn't is left out of its break and named on the page.</li>
 <li>Today's and tomorrow's breaks become <a href="page:events">timed events</a> (made by RadiQ Online: change them
 in RadiQ Online, the next sync brings it). A program plays from its recording on this PC at its own time.</li>
 <li>Everything is kept on this PC: the breaks air when the internet is down, and the proof of play (each ad, when
