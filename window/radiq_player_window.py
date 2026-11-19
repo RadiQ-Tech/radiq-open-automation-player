@@ -3882,14 +3882,19 @@ class CartGroupDialog(QDialog):
         self.program.blockSignals(False)
         self.program.setEnabled(bool(programs))
         if programs:
-            self.note.setText("While the program is on air, its group is shown by itself (the groups' menu: "
-                              "Show each program's group while it is on air).")
+            self.note.setText("Shown by itself while the program is on air (the pencil's menu turns this off).")
         elif linked:
             self.note.setText("No programs in RadiQ Online's timetable yet.")
         else:
             self.note.setText("Programs come from RadiQ Online: link it in Settings › Options › RadiQ Online.")
         if self.program_id is not None and found < 0:
             self.note.setText("Its program is no longer in RadiQ Online's timetable.")
+        self.fit()
+
+    def fit(self):
+        """The window's height follows the note (its text comes after the window has opened)."""
+        self.layout().activate()
+        self.resize(self.width(), self.layout().heightForWidth(self.width()) if self.layout().hasHeightForWidth() else self.sizeHint().height())
 
     def program_chosen(self, index):
         name = self.program.itemData(index, Qt.ItemDataRole.UserRole + 1)
