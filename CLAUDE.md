@@ -87,7 +87,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   alarm still on then, `SilenceAlert::when_clocks_stop`): 16 checks.
 - `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
   the play log, stop, while paused, errors, groups, the jingles' volume and a button's own, a button's own
-  dip, looping without a gap, the volume and dip changed while one plays, a group's own volume: 26 checks.
+  dip, looping without a gap, the volume and dip changed while one plays, a group's own volume, a script's music dip
+  (`POST /api/scripts/dip`: -20 dB, -60 silent, lifted): 27 checks.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
   fallback folder, webhook POST and GET, not while paused: 12 checks.
 - `python tools/alerts_test.py` - alerts (port 9369; a fake SMTP server on 9368, a fake Africa's
@@ -162,7 +163,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Tools › Programs timetable and the script window (a .txt and a real PDF; offscreen); RadiQ OnAir: calls through
   the engine (the phone's own refused), a recording, the client SMS correction, Tools › OnAir Phone (feed, terms then
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
-  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off); OnAir Phone opens at Phones; a jingle group for a program (picked from the timetable, shown while it is on air): 49 checks.
+  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off); OnAir Phone opens at Phones; a jingle group for a program (picked from the timetable, shown while it is on air); the music dipped while a script is shown: 50 checks.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
   (offscreen): the list, Back up now, Restore… restarting the engine and the window told: 8 checks.
@@ -240,6 +241,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - Timed events (`schedule.rs`): `Event::slots` (`time`/`days` + `more_times`), `next_at_or_after` the soonest.
   Events due at one moment fire in `State::events` order (`POST /api/events/order`); each goes after the
   queued items of the others fired for that moment (`Engine::block_queued`, from `fired`), hard and soft.
+- Scripts' music dip: `Cmd::ScriptDuck` (the mixer's `script_duck`, in the dip's target with the jingles' and the mic's),
+  `Engine::set_script_dip` (`State::script_dip`, lifted by `watch_script_dip` after `SCRIPT_DIP_MAX`); the window's
+  `ScriptWindow.dip_music` at opening, lifted in its `closeEvent`.
 - Jingle buttons: a group may be a RadiQ Online program's (`CartGroup::program`; the window's `CartGroupDialog`, and
   `follow_program` on `program_now`'s edge, window.json `carts_follow_program`). A `Voice` with `cart` set plays even when paused and is summed apart; the mixer
   dips the music (`duck`) while any plays, by the most of their `Voice::duck`. Groups (`Carts::groups`; API

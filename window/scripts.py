@@ -73,7 +73,8 @@ def message(text):
 
 
 class ScriptWindow(QDialog):
-    """The scripts to read now, a tab each; Done closes it (and the mic, if this opened it)."""
+    """The scripts to read now, a tab each; Done closes it (and the mic, if this opened it). While it is shown the
+    music is down (window.json `script_dip`, `script_dip_db`; POST /api/scripts/dip), back up when it closes."""
 
     def __init__(self, window):
         super().__init__(window)
@@ -81,6 +82,7 @@ class ScriptWindow(QDialog):
         self.setWindowTitle("Read on air")
         self.resize(900, 700)
         self.opened_mic = False
+        self.dipped = False
         layout = QVBoxLayout(self)
         self.heading = QLabel()
         self.heading.setStyleSheet(f"font-size: 15pt; font-weight: 600; color: {theme.AMBER};")
@@ -112,6 +114,17 @@ class ScriptWindow(QDialog):
         self.heading.setText(f"🎙 Read on air: {script.get('name') or 'script'}" + (f"  ({at})" if at else ""))
         self.tabs.setCurrentIndex(self.tabs.count() - len(script.get("files") or []))
 
+    def dip_music(self, db):
+        """The music `db` lower while the script is read (Options › Events); Done reading brings it back."""
+        def done(answer, error):
+            self.dipped = not error
+            if error:
+                self.note.setText("⚠ The music wasn't lowered: " + str(error))
+            elif not self.opened_mic:
+                self.note.setText(f"The music is {db} dB lower: Done reading brings it back")
+
+        self.window.api.call("POST", "/scripts/dip", {"db": -abs(db)}, done)
+
     def open_mic(self):
         """Mic 1 on while the script is read (Options › Events: the music dips under it)."""
         def done(answer, error):
@@ -121,6 +134,9 @@ class ScriptWindow(QDialog):
         self.window.api.call("POST", "/input/open", {"value": True}, done)
 
     def closeEvent(self, event):
+        if self.dipped:
+            self.window.api.call("POST", "/scripts/dip", {"db": 0})
+            self.dipped = False
         if self.opened_mic:
             self.window.api.call("POST", "/input/open", {"value": False})
             self.opened_mic = False

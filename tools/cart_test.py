@@ -228,6 +228,24 @@ def main():
         flat = level()
         results.append(check("duck_db 0: the music doesn't dip", abs(flat - MUSIC_DB) < 0.5, f"{flat} dBFS"))
         call("POST", "/carts/stop")
+        # a script being read (a mention shown): the music down until Done reading (the meter falls ~20 dB/s: 3 s each)
+        time.sleep(1.0)
+        code, answer = call("POST", "/scripts/dip", {"db": -20})
+        time.sleep(3.0)
+        dipped, shown = level(), call("GET", "/status")[1].get("script_dip_db")
+        call("POST", "/scripts/dip", {"db": 0})
+        time.sleep(1.5)
+        back, cleared = level(), call("GET", "/status")[1].get("script_dip_db", "missing")
+        call("POST", "/scripts/dip", {"db": -60})
+        time.sleep(4.5)
+        silent = level()
+        call("POST", "/scripts/dip", {"db": 0})
+        time.sleep(1.5)
+        wrong = [call("POST", "/scripts/dip", {"db": 5})[0], call("POST", "/scripts/dip", {})[0]]
+        results.append(check("a script read: the music 20 dB lower until lifted, back up after; -60 silent; wrong values refused",
+                             code == 200 and answer.get("db") == -20 and shown == -20 and abs(dipped - (MUSIC_DB - 20)) < 1.0
+                             and abs(back - MUSIC_DB) < 0.5 and cleared is None and silent < MUSIC_DB - 60 and wrong == [400, 400],
+                             (dipped, back, silent, shown, cleared, wrong)))
         group_checks(media, results)
         results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
     finally:

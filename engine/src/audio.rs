@@ -259,6 +259,8 @@ pub enum Cmd {
     Master(f32),
     /// The music's level while a jingle button plays (1 = no dip).
     Duck(f32),
+    /// The music's level while a script is read (a mention shown; 1 = no dip): held until set back to 1.
+    ScriptDuck(f32),
     /// A playing jingle's own dip changed (linear; None: the usual).
     VoiceDuck { id: u64, duck: Option<f32> },
     /// The on-air processor's preset (an index in `processor::PRESETS`; 0 = off).
@@ -355,6 +357,8 @@ pub struct Mixer {
     /// The music's level now, and while a jingle plays (it moves between them over DUCK_SECONDS).
     duck: f32,
     duck_to: f32,
+    /// The music's level while a script is read (`Cmd::ScriptDuck`).
+    script_duck: f32,
     /// The level meter's held peaks.
     held: [f32; 2],
     live: [Option<Box<Live>>; MAX_INPUTS],
@@ -381,7 +385,7 @@ impl Mixer {
         let program = crate::limiter::Limiter::primed(shared.rate);
         let shared_rate = shared.rate;
         let delay = Duration::from_nanos(program.delay_frames() as u64 * 1_000_000_000 / shared.rate as u64);
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, held: [0.0; 2], live: Default::default(), live_gain: [0.0; MAX_INPUTS], taps: Box::new(Vec::new()), program, limit_on: true, delay, limiting: 1.0, processor: crate::processor::Processor::new(shared_rate), band_held: [0.0; 3] }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, script_duck: 1.0, held: [0.0; 2], live: Default::default(), live_gain: [0.0; MAX_INPUTS], taps: Box::new(Vec::new()), program, limit_on: true, delay, limiting: 1.0, processor: crate::processor::Processor::new(shared_rate), band_held: [0.0; 3] }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -407,6 +411,7 @@ impl Mixer {
             Cmd::Pause(paused) => self.paused = paused,
             Cmd::Master(gain) => self.master = gain.clamp(0.0, 2.0),
             Cmd::Duck(level) => self.duck_to = level.clamp(0.0, 1.0),
+            Cmd::ScriptDuck(level) => self.script_duck = level.clamp(0.0, 1.0),
             Cmd::VoiceDuck { id, duck } => {
                 if let Some(voice) = self.voices.iter_mut().find(|v| v.shared.id == id) {
                     voice.duck = duck.map(|d| d.clamp(0.0, 1.0));
@@ -556,7 +561,7 @@ impl Mixer {
                     cart_duck = cart_duck.min(v.duck.unwrap_or(self.duck_to));
                 }
             }
-            let target = cart_duck.min(mic_duck);
+            let target = cart_duck.min(mic_duck).min(self.script_duck);
             if self.duck < target {
                 self.duck = (self.duck + duck_step).min(target);
             } else if self.duck > target {

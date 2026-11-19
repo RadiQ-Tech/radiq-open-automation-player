@@ -275,7 +275,7 @@ it really started) waits here until RadiQ Online is back.</li>
 <li>The light at the bottom of the window: <b>● RadiQ Online</b> green linked, <b>⚠</b> amber a problem (the
 breaks already here still air). Click it to open the page.</li>
 <li>A <b>mention</b> (a script the presenter reads) opens full-size at its time, a tab each, and is reported as aired
-then. <b>Done reading</b> closes it. In <i>Options › Events › Scripts</i> it can also open mic 1 while it is shown.</li>
+then. While it is shown the music is 20 dB lower; <b>Done reading</b> closes it and brings the music back up. In <i>Options › Events › Scripts</i>: how far the music goes down (60 dB: silent) or not at all, and mic 1 opened while it is shown. Jingle buttons and the mic aren't lowered.</li>
 <li>The <b>programs timetable</b> comes too (<i>Tools › Programs timetable</i>, the one on air now in green): each ad's
 proof of play names the program it aired in. Programs are made in RadiQ Online.</li>
 <li>While linked, RadiQ Bridge's own events in this player are turned off, or every ad would air twice; turn off
