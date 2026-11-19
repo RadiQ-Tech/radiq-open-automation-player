@@ -250,6 +250,12 @@ unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine iki
 RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> weka alama kwenye <b>Link this player to RadiQ
 Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Bridge), bonyeza
 <b>Test the connection</b>, kisha <b>Save</b>.</p>
+<p>Mara ya kwanza player inapounganishwa na akaunti, dirisha la <b>Connected to RadiQ Online</b> linaonyesha jina na
+nembo ya kituo (si kituo chako? hakiki account id) na kufuatilia sync ya kwanza hatua kwa hatua: wasifu wa kituo,
+sauti za matangazo zikipakuliwa, vipindi vya matangazo vya leo na kesho na kinachofuata, na ratiba ya vipindi.
+Linasema kama player inapiga (matangazo yanarushwa tu ikipiga, pamoja na kitufe cha <b>Play</b>) na kama matangazo
+yanaanza kwa wakati kamili, na kukupeleka kwenye <b>Ads today</b>, <b>Events</b>, <b>Programs timetable</b> au
+kuunganisha <b>OnAir Phone</b>. Linaonekana mara moja kwa kila akaunti.</p>
 <ul>
 <li>Kila baada ya dakika chache (<i>Sync every</i>) inachukua matangazo na ratiba ya wiki ya vipindi vya matangazo,
 inapakua faili za matangazo na kuhakikisha kila moja inapigika. Faili isiyopigika inaachwa nje ya kipindi chake na

@@ -47,6 +47,7 @@ import cue_import  # noqa: E402
 import browser  # noqa: E402
 import scripts  # noqa: E402
 import onair_phone  # noqa: E402
+import online_welcome  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.18.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -4874,6 +4875,7 @@ class StudioWindow(QMainWindow):
         if not error:
             self.online_linked = linked
             self.show_ads_tab(linked)
+            self.watch_first_link(answer, linked)
         self.online_divider.setVisible(linked)
         if not linked:
             if not error:   # unlinked: no phone either (an engine slow to answer changes nothing)
@@ -4895,6 +4897,45 @@ class StudioWindow(QMainWindow):
         self.watch_phone()
         tip = options.online_status_text(state).replace("<br>", chr(10))
         self.online_button.setToolTip(re.sub(r"<[^>]+>", "", tip))
+
+    def watch_first_link(self, answer, linked):
+        """The "Connected to RadiQ Online" window, once per account (its address and account id, window.json's
+        `online_welcomed`): when this window sees it linked and its station's profile has come. An account already
+        linked when the window opens (linked before this window had it) is only remembered."""
+        key = f"{answer.get('api_url') or ''}|{answer.get('station') or ''}" if linked else ""
+        seen, self.online_key_seen = getattr(self, "online_key_seen", None), key
+        if not linked:
+            self.welcome_pending = None
+            return
+        welcomed = list(self.window_settings.get("online_welcomed") or [])
+        if key in welcomed:
+            return
+        if seen is None:
+            self.save_window_settings({**self.window_settings, "online_welcomed": welcomed + [key]})
+            return
+        if seen != key:
+            self.welcome_pending = key
+        pending = getattr(self, "welcome_pending", None) == key
+        if pending and not (answer.get("state") or {}).get("station"):
+            if not getattr(self, "welcome_polling", False):   # the profile comes a few seconds into the first sync
+                self.welcome_polling = True
+
+                def again():
+                    self.welcome_polling = False
+                    self.api.call("GET", "/online", done=self.show_online)
+
+                QTimer.singleShot(1500, again)
+            return
+        if pending:
+            self.welcome_pending = None
+            self.save_window_settings({**self.window_settings, "online_welcomed": welcomed + [key]})
+            self.welcome = online_welcome.WelcomeDialog(self)
+            self.welcome.show()
+            self.welcome.raise_()
+            self.welcome.activateWindow()
+
+    def show_ads_today_tab(self):
+        self.side_tabs.setCurrentWidget(self.ads_page)
 
     # --- updates ---
 

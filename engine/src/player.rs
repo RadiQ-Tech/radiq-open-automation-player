@@ -2796,18 +2796,21 @@ impl Engine {
 
     /// POST /api/online: saves the settings (a key left out is kept) and syncs at once when linked.
     pub fn set_online(&self, mut online: crate::online::OnlineConfig) -> ApiResult {
-        let was = {
+        let (was, other_account) = {
             let config = self.config.lock().unwrap();
             if online.api_key.trim().is_empty() {
                 online.api_key = config.online.api_key.clone();
             }
-            config.online.enabled
+            (config.online.enabled, config.online.api_url != online.api_url || config.online.station != online.station)
         };
         online.validate().map_err(bad)?;
         {
             let mut config = self.config.lock().unwrap();
             config.online = online.clone();
             config.save(&self.data_dir);
+        }
+        if other_account {
+            self.online.forget_station(); // another station's name and logo aren't shown for this one
         }
         if online.enabled {
             self.log(if was { "RadiQ Online settings changed" } else { "RadiQ Online linked directly" });

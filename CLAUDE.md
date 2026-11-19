@@ -162,7 +162,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Tools › Programs timetable and the script window (a .txt and a real PDF; offscreen); RadiQ OnAir: calls through
   the engine (the phone's own refused), a recording, the client SMS correction, Tools › OnAir Phone (feed, terms then
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
-  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab: 38 checks.
+  profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today): 43 checks.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
   (offscreen): the list, Back up now, Restore… restarting the engine and the window told: 8 checks.
@@ -293,6 +293,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   `PHONE`), `online::recording`, `online::correct_sms` (each loop of the thread, from `Engine::online_air_times`);
   the window's `onair_phone.py` (RadiQ Desktop's text helpers, `FeedCursor`, the QR code with segno,
   `OnAirPhoneDialog`) and the main window's `watch_phone` (light, `call_bar`, `sms_bar`).
+  The first link's window (`online_welcome.py`, like RadiQ Bridge's FirstConnectionDialog): the main window's
+  `watch_first_link` opens it once per account (`online_welcomed` in window.json, "address|account id") when it sees
+  the link made and the profile come; a link it finds at start-up is only remembered. It follows `state.step`,
+  `downloads` and `next_break` (`Status::upcoming`, made in `apply`); another account clears the profile
+  (`Online::forget_station`).
 - Backups (`backup.rs`, config `backup`, the `zip` crate): `make`, `list`, `prune`, `stage_restore` (restore_pending.json)
   and `apply_pending` in `main.rs` before `Config::load`; the daily thread `backup::run`. The window's Options › Backup;
   after a restore `StudioWindow::await_restore` asks GET /api/backups every 2 s (the engine_up edge isn't reliable for a

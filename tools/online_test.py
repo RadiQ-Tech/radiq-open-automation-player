@@ -354,6 +354,46 @@ def window_checks(appdata, results):
                          and "Weather" in sw.heading.text() and not sw.opened_mic,
                          (early, shown, sw and sw.tabs.count(), sw and sw.heading.text())))
     sw.close()
+    # the first link's window: not for the account linked before the window opened, then once for another
+    first_key = f"{ONLINE}|{STATION}"
+    results.append(check("the first link's window: not shown for an account already linked when the window opened (only remembered)",
+                         getattr(window, "welcome", None) is None and first_key in window.window_settings.get("online_welcomed", []),
+                         window.window_settings.get("online_welcomed")))
+    other = f"http://localhost:{FAKE}/api"   # the same fake RadiQ Online at another address: another account here
+    linking = w.options.OptionsDialog(window, "RadiQ Online")
+    linking.show()
+    pump(lambda: linking.online is not None)
+    linking.online_enabled.setChecked(False)
+    linking.online_api.setText(other)
+    linking.test_online()
+    told_to_tick = pump(lambda: "Now tick" in linking.online_test_result.text(), 10.0)
+    results.append(check("...Test the connection with Link not ticked: connected, and told to tick it and press Apply",
+                         told_to_tick, linking.online_test_result.text()))
+    linking.online_enabled.setChecked(True)
+    linking.apply(False)
+    opened = pump(lambda: getattr(window, "welcome", None) is not None and window.welcome.isVisible(), 20.0)
+    welcome = getattr(window, "welcome", None)
+    finished = opened and pump(lambda: "is on this PC" in welcome.sync_note.text() and "ads ready" in welcome.labels["ads"].text()
+                                       and "Breaks:" in welcome.labels["breaks"].text() and welcome.player_state is not None, 30.0)
+    texts = {k: v.text() for k, v in welcome.labels.items()} if welcome else {}
+    playing_ok = welcome is not None and (("air at their times" in welcome.playing_label.text()) if welcome.player_state == "playing"
+                                          else ("isn't playing" in welcome.playing_label.text() and welcome.play_button.isVisibleTo(welcome)))
+    results.append(check("...linked to another account: Connected to RadiQ Online with the station's name and logo, the first sync "
+                         "line by line (profile, ads ready, breaks and the next one, programs), whether it plays, breaks on the dot",
+                         finished and "Radio Test FM" in welcome.subtitle.text() and welcome.logo.isVisibleTo(welcome)
+                         and "Radio Test FM" in texts["profile"] and "today" in texts["breaks"] and "Programs timetable: 2 programs" in texts["programs"]
+                         and playing_ok and "on the dot" in welcome.hard_label.text() and "Radio Test FM" in linking.station_text.text(),
+                         (texts, welcome and welcome.sync_note.text(), welcome and welcome.subtitle.text(), linking.station_text.text())))
+    welcome.ads_button.click()
+    gone = pump(lambda: not welcome.isVisible() and not linking.isVisible())
+    results.append(check("...Ads today: this window and Options closed, the Ads today tab shown; the account remembered",
+                         gone and window.side_tabs.currentWidget() is window.ads_page
+                         and f"{other}|{STATION}" in window.window_settings.get("online_welcomed", []),
+                         (gone, window.side_tabs.currentIndex(), window.window_settings.get("online_welcomed"))))
+    window.welcome = None
+    window.show_online({**call("GET", "/online")[1]}, None)
+    pump(lambda: False, 2.0)
+    results.append(check("...not shown again for that account", window.welcome is None, None))
     KEEP.append(dict(locals()))   # Qt objects kept until os._exit
 
 

@@ -248,6 +248,12 @@ struct Status {
     /// The day the events were last made for (they roll on after midnight).
     applied_for: Option<NaiveDate>,
     breaks: [usize; 2],
+    /// What the sync is doing now ("ads", "profile", "programs", "week", "downloads"), for the first link's window.
+    step: Option<&'static str>,
+    /// Ad files downloaded so far in this sync, of how many.
+    downloads: (usize, usize),
+    /// Today's and tomorrow's ad breaks as made: (when, name, ads, hard), soonest first.
+    upcoming: Vec<(NaiveDateTime, String, usize, bool)>,
 }
 
 pub struct Online {
@@ -342,6 +348,12 @@ impl Online {
         write(&self.dir.join("plays.json"), &outbox);
     }
 
+    /// Another account linked: the station's profile goes until its own sync brings the new one.
+    pub fn forget_station(&self) {
+        self.stored.lock().unwrap().profile = None;
+        self.save();
+    }
+
     /// For GET /api/online.
     pub fn state_json(&self, config: &OnlineConfig) -> Value {
         let status = self.status.lock().unwrap();
@@ -367,6 +379,10 @@ impl Online {
             "desktop_events_off": status.desktop_off,
             "programs": stored.programs.len(),
             "station": stored.profile.as_ref().map(|p| p["name"].clone()),
+            "step": if status.syncing { status.step } else { None },
+            "downloads": if status.syncing && status.downloads.1 > 0 { json!([status.downloads.0, status.downloads.1]) } else { Value::Null },
+            "next_break": status.upcoming.iter().find(|b| b.0 >= Local::now().naive_local())
+                .map(|b| json!({"at": b.0.format("%Y-%m-%dT%H:%M:%S").to_string(), "name": b.1, "ads": b.2, "hard": b.3})),
             "program_now": on_air(&stored.programs, Local::now().naive_local()).map(|p| json!({"name": p.name, "start": p.start, "end": p.end, "presenters": p.presenters})),
         })
     }
@@ -992,7 +1008,12 @@ pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
     let online = &engine.online;
     online.status.lock().unwrap().syncing = true;
     let result = fetch(engine, config);
-    online.status.lock().unwrap().syncing = false;
+    {
+        let mut status = online.status.lock().unwrap();
+        status.syncing = false;
+        status.step = None;
+        status.downloads = (0, 0);
+    }
     match result {
         Ok(message) => {
             online.stored.lock().unwrap().last_sync = Some(iso_now());
@@ -1011,7 +1032,9 @@ pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
 
 fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String, String> {
     let online = &engine.online;
+    let step = |name: &'static str| online.status.lock().unwrap().step = Some(name);
     // the ads
+    step("ads");
     let answer = get_json(config, "ads/desktop_api?recordings=1", 60)?;
     let list = answer["ads"].as_array().ok_or("RadiQ Online sent no ads list")?;
     {
@@ -1033,6 +1056,7 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
         stored.ads = ads;
     }
     // the station's profile, and its logo when it changed
+    step("profile");
     match get_json(config, "radiostation/desktop_api", 30) {
         Ok(answer) => {
             let p = &answer["radio_station"];
@@ -1056,6 +1080,7 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
         Err(e) => engine.log(&format!("RadiQ Online: the station's profile: {e}")),
     }
     // the programs timetable (the ads go on without it)
+    step("programs");
     match get_json(config, "program/desktop_api", 60) {
         Ok(answer) => {
             if let Some(list) = answer["programs"].as_array() {
@@ -1065,6 +1090,7 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
         Err(e) => engine.log(&format!("RadiQ Online: the programs timetable: {e}")),
     }
     // the week of breaks (only what changed since the version held)
+    step("week");
     let version = online.stored.lock().unwrap().version.clone();
     let path = format!("event/desktop_api/blocks?scope=week&recordings=1{}", version.as_ref().map(|v| format!("&version={v}")).unwrap_or_default());
     let week = get_json(config, &path, 60)?;
@@ -1086,6 +1112,8 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
     };
     let mut failed = 0;
     let mut fetched = 0;
+    step("downloads");
+    online.status.lock().unwrap().downloads = (0, soon.len() + later.len());
     for ad in soon.into_iter().chain(later) {
         let url = ad.file_url.clone().unwrap_or_default();
         let Some(name) = file_name(&url) else { continue };
@@ -1106,6 +1134,8 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
                 }
             }
         }
+        drop(stored);
+        online.status.lock().unwrap().downloads.0 += 1;
     }
     online.save();
     let stored = online.stored.lock().unwrap();
@@ -1124,6 +1154,10 @@ pub fn apply(engine: &crate::player::Engine, config: &OnlineConfig) {
     let online = &engine.online;
     let today = Local::now().date_naive();
     let (events, links, breaks) = desired(&online.stored.lock().unwrap(), today, config.hard_breaks);
+    let midnight = today.and_hms_opt(0, 0, 0).unwrap_or_default();
+    let mut upcoming: Vec<(NaiveDateTime, String, usize, bool)> = events.iter().filter(|e| e.category.as_deref() == Some("jingle"))
+        .filter_map(|e| Some((e.next_at_or_after(midnight)?, e.name.clone(), e.files.len(), e.hard))).collect();
+    upcoming.sort();
     {
         let mut kept = online.links.lock().unwrap();
         // what was already reported stays claimed
@@ -1141,6 +1175,7 @@ pub fn apply(engine: &crate::player::Engine, config: &OnlineConfig) {
     let mut status = online.status.lock().unwrap();
     status.applied_for = Some(today);
     status.breaks = breaks;
+    status.upcoming = upcoming;
     status.desktop_off += desktop_off;
 }
 
