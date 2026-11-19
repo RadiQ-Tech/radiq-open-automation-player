@@ -274,9 +274,10 @@ in RadiQ Online, the next sync brings it). A program plays from its recording on
 it really started) waits here until RadiQ Online is back.</li>
 <li>The light at the bottom of the window: <b>● RadiQ Online</b> green linked, <b>⚠</b> amber a problem (the
 breaks already here still air). Click it to open the page.</li>
-<li>A <b>mention</b> (a script the presenter reads) is reported as aired at its time. With
-<i>Options › Events › Scripts › Show scripts to read on air</i> ticked (off unless turned on), it opens full-size then, a tab each;
-<b>Done reading</b> closes it. Also there, each off unless turned on: the music lowered while it is shown (how far;
+<li>A <b>mention</b> (a script the presenter reads) opens full-size at its time, a tab each, with
+<i>Options › Events › Scripts › Show scripts to read on air</i> ticked (off unless turned on). It is reported to
+RadiQ Online as aired only when the presenter presses <b>Done reading</b> (closing it with ✕ doesn't count); one
+nobody read shows <b>Missed</b> in Ads today. So for mentions, turn the scripts on. Also there, each off unless turned on: the music lowered while it is shown (how far;
 60 dB: silent) and back up at Done reading, and mic 1 opened while it is shown. Jingle buttons and the mic aren't
 lowered.</li>
 <li>The <b>programs timetable</b> comes too (<i>Tools › Programs timetable</i>, the one on air now in green): each ad's

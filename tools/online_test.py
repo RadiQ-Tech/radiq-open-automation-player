@@ -1,7 +1,7 @@
 """RadiQ Online linked directly (--device null, port 9345, a temp data folder) against a fake RadiQ Online on
 this PC (9344, the endpoints RadiQ Desktop uses): the link test, the key kept, ads downloaded and checked, the week
 of breaks made the player's events (today's and tomorrow's), a program from its recording on this PC, a mention's script shown at its time
-(reported aired), the programs timetable (the program on air named in each play), RadiQ OnAir (the studio phone: its calls
+(reported aired once read), the programs timetable (the program on air named in each play), RadiQ OnAir (the studio phone: its calls
 through the engine, a recording, the client SMS told each break's expected time), a break on air and its proof of
 play (ad, booking line, break time, the real start), the status report, "unchanged", a
 changed schedule, RadiQ Desktop's events turned off, the proof of play kept while RadiQ Online is down, unlinking;
@@ -419,10 +419,14 @@ def window_checks(appdata, results):
                          (early, shown, sw and sw.tabs.count(), sw and sw.heading.text())))
     dipped = pump(lambda: call("GET", "/status")[1].get("script_dip_db") == -20, 5.0)
     note = sw.note.text()
-    sw.close()   # Done reading
+    weather = next((x for x in call("GET", "/scripts")[1] if x.get("name") == "Weather"), {})
+    sw.done_reading()
     lifted = pump(lambda: call("GET", "/status")[1].get("script_dip_db") is None, 5.0)
-    results.append(check("...the music 20 dB lower while it is shown (Options › Events, turned on here: off by default), back up at Done reading",
-                         dipped and lifted and "20 dB lower" in note, (dipped, lifted, note)))
+    marked = pump(lambda: next((x for x in call("GET", "/scripts")[1] if x.get("name") == "Weather"), {}).get("read") is True, 5.0)
+    results.append(check("...the music 20 dB lower while it is shown (Options › Events, turned on here: off by default), back up at "
+                         "Done reading, which marks the script read (not before)",
+                         dipped and lifted and "20 dB lower" in note and weather.get("read") is False and marked and not sw.isVisible(),
+                         (dipped, lifted, note, weather.get("read"), marked)))
     # the first link's window: not for the account linked before the window opened, then once for another
     first_key = f"{ONLINE}|{STATION}"
     results.append(check("the first link's window: not shown for an account already linked when the window opened (only remembered)",
@@ -667,7 +671,7 @@ def main():
         # the break on air: its proof of play, with the real start times
         call("POST", "/queue", {"files": [str(work / "song.wav")]})
         call("POST", "/play")
-        sent = wait(lambda: len(Fake.plays) >= 3 and Fake.plays, 60)
+        sent = wait(lambda: len([p for p in Fake.plays if p["status"] == "played"]) >= 2 and Fake.plays, 60)   # the mention: once read
         played = [p for p in call("GET", "/played?limit=20")[1] if p.get("event_name", "").startswith("Ad break")]
         log = {Path(p["file"]).name: when(p["start_time"]) for p in played}
         rows = [p for p in Fake.plays if p["status"] == "played"][:2]
@@ -683,14 +687,23 @@ def main():
                              and len({r["uuid"] for r in rows}) == 2,
                              (rows, log)))
         script = (call("GET", "/scripts")[1] or [{}])[-1]
-        results.append(check("...the mention's script shown at its time (GET /api/scripts, status' script), reported "
-                             "aired then, as RadiQ Desktop does",
-                             len(read) == 1 and read[0]["status"] == "aired" and read[0]["transaction_detail_id"] == 51
+        unread = list(read)   # shown, not yet read: nothing reported
+        code, first = call("POST", f"/scripts/{script.get('id')}/read", {})
+        wait(lambda: any(p["ad_id"] == 5 for p in Fake.plays), 10)
+        again = call("POST", f"/scripts/{script.get('id')}/read", {})[1]
+        time.sleep(1.5)
+        read = [p for p in Fake.plays if p["ad_id"] == 5]
+        results.append(check("...the mention's script shown at its time (GET /api/scripts, status' script), reported aired "
+                             "only once the presenter read it (Done reading: POST /api/scripts/{id}/read), at the time it was "
+                             "shown; once; an unknown script 404",
+                             unread == [] and code == 200 and first.get("reported") is True and again.get("reported") is False
+                             and call("POST", "/scripts/999999/read", {})[0] == 404
+                             and len(read) == 1 and read[0]["status"] == "aired" and read[0]["transaction_detail_id"] == 51
                              and read[0]["program"] == "News"
                              and at(read[0]) == on_air.replace(microsecond=0) and script.get("titles") == ["Read me"]
                              and [Path(f).name for f in script.get("files", [])] == ["5-script.pdf"]
                              and call("GET", "/status")[1].get("script", {}).get("id") == script.get("id"),
-                             (read, script)))
+                             (unread, first, again, read, script)))
         told = [c for c in Fake.corrections if c["block"] == 10]
         expected = [round((on_air - datetime.fromtimestamp(c["told_at"])).total_seconds()) for c in told]
         results.append(check("the client SMS: RadiQ Online told the break's expected time (block, date, seconds to air) once",
