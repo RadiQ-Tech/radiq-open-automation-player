@@ -259,7 +259,10 @@ kuunganisha <b>OnAir Phone</b>. Linaonekana mara moja kwa kila akaunti.</p>
 <ul>
 <li>Kila baada ya dakika chache (<i>Sync every</i>) inasawazisha kwa mpangilio wa RadiQ Bridge: wasifu wa kituo,
 <b>wateja</b> (clients), <b>matangazo</b> (kila moja la mteja wake) na ratiba ya wiki ya vipindi vya matangazo
-(<b>events</b>), kisha ratiba ya vipindi. <b>Ads today</b> inataja mteja wa kila tangazo. Inapakua faili za matangazo na kuhakikisha kila moja inapigika. Faili isiyopigika inaachwa nje ya kipindi chake na
+(<b>events</b>), kisha ratiba ya vipindi. <b>Ads today</b> inataja mteja wa kila tangazo.
+<b>Delete ad files no longer used</b> (imewashwa isipozimwa) inafuta faili la zamani la tangazo RadiQ Online
+ikishalipa jipya, na faili za matangazo yaliyoondolewa huko: baada ya sync, siku moja baada ya kutotumiwa na chochote
+(tangazo, kipindi cha matangazo, foleni au script). Rekodi za vipindi na za simu haziguswi kamwe. Inapakua faili za matangazo na kuhakikisha kila moja inapigika. Faili isiyopigika inaachwa nje ya kipindi chake na
 kutajwa kwenye ukurasa.</li>
 <li>Vipindi vya matangazo vya leo na kesho vinakuwa <a href="page:events">matukio ya muda</a> (yametengenezwa na
 RadiQ Online: yabadilishe ndani ya RadiQ Online, sync inayofuata italeta mabadiliko). Kipindi kilichorekodiwa

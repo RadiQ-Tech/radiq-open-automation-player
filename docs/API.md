@@ -353,7 +353,7 @@ source}]`, newest last; the status' `script` is the newest's `{id, at}`. The win
 A station on RadiQ Player needs no RadiQ Desktop: the engine talks to RadiQ Online itself (`online.rs`, a thread),
 with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-api-key`).
 
-- `GET /api/online`: `{enabled, api_url, station, has_key, sync_minutes, hard_breaks, state}` (the key is never
+- `GET /api/online`: `{enabled, api_url, station, has_key, sync_minutes, hard_breaks, delete_unused, state}` (the key is never
   given back). `state`: `connected`, `syncing`, `error`, `message`, `last_sync`, `last_sent`, `version`,
   `breaks_today`, `breaks_tomorrow`, `clients`, `ads`, `ads_ready`, `missing` (titles whose file isn't ready),
   `plays_waiting`, `desktop_events_off`, `step` (what the sync is doing),
@@ -361,6 +361,9 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
   (RadiQ Bridge's: clients, ads, events); `downloads` (`[done, of]` while the ads' audio downloads), `next_break` (`{at, name, ads, hard}`: the next of
   today's and tomorrow's ad breaks), `station` (the profile's name), `program_now`. Another account (address or
   station) forgets the old station's profile until its own sync.
+- `delete_unused` (on unless turned off): after a sync, a file in `online/ads` that no listed ad and nothing the engine
+  may play (events, queue, on air, jingles, scripts) names is noted in `online/unused.json` and deleted once unused a
+  day (`RADIQ_UNUSED_GRACE_SECONDS` for tests); none with no ads on this PC; the sync's message counts them.
 - `POST /api/online` the same fields (`api_key` empty keeps the saved one); linked, it syncs at once. Unlinked, its
   events are removed and RadiQ Desktop's come back on. 400 for a bad address, or no station/key when enabled.
 - `POST /api/online/test` (settings, or `{}` for the saved ones): `{connected, message}`

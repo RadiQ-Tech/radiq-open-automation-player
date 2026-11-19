@@ -2611,6 +2611,20 @@ impl Engine {
     /// RadiQ Online's breaks as the engine's events (`source` online::SOURCE, found again by `key`): the ones
     /// unchanged keep their id, changed ones are updated, the rest added or removed. While the link is on, RadiQ
     /// Desktop's events are turned off (they would air every ad twice); returns how many were.
+    /// Every file the engine may still play or show: its events', the queue's, what is on air, the jingles playing and
+    /// the scripts (RadiQ Online's unused ad files are never these).
+    pub fn files_in_use(&self) -> std::collections::HashSet<String> {
+        let st = self.lock();
+        let mut files: std::collections::HashSet<String> = st.events.iter().flat_map(|e| e.files.iter().cloned()).collect();
+        files.extend(st.queue.iter().map(|q| q.file.clone()));
+        files.extend(st.active.iter().map(|a| a.item.file.clone()));
+        files.extend(st.carts_playing.iter().map(|c| c.file.clone()));
+        for script in &st.scripts {
+            files.extend(script["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(String::from)));
+        }
+        files
+    }
+
     pub fn set_online_events(&self, wanted: Vec<Event>) -> usize {
         let mut files = Vec::new();
         let mut st = self.lock();

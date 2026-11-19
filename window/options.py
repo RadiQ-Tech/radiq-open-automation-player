@@ -401,6 +401,8 @@ class OptionsDialog(QDialog):
         self.online_sync.setMaximumWidth(140)
         self.online_hard = QCheckBox("Breaks start on the dot (the song fades out)")
         self.online_hard.setToolTip("Off: a break waits for the song on air to end")
+        self.online_unused = QCheckBox("Delete ad files no longer used")
+        self.online_unused.setToolTip("An ad's old file, after RadiQ Online gave it a new one, and the files of ads removed there")
         self.online_test = QPushButton("Test the connection")
         self.online_test.clicked.connect(self.test_online)
         self.online_sync_now = QPushButton("Sync now")
@@ -413,7 +415,7 @@ class OptionsDialog(QDialog):
         row.addStretch()
         self.online_test_result = hint("")
         self.online_widgets = (self.online_enabled, self.online_api, self.online_station, self.online_key, self.online_sync,
-                               self.online_hard, self.online_test, self.online_sync_now)
+                               self.online_hard, self.online_unused, self.online_test, self.online_sync_now)
         for widget in self.online_widgets:
             widget.setEnabled(False)   # until the engine answers
         self.station_logo = QLabel()
@@ -445,12 +447,16 @@ class OptionsDialog(QDialog):
                   hint("Today's and tomorrow's breaks are kept on this PC: they air even when the internet is down, and "
                        "the proof of play waits here until RadiQ Online is back. They show in Events (made by RadiQ "
                        "Online: change them there). While linked, RadiQ Bridge's own events in this player are turned "
-                       "off, or every ad would air twice.")))
+                       "off, or every ad would air twice."),
+                  self.online_unused,
+                  hint("Deleted after a sync, a day after no ad, break, queued item or script uses them any more. Only "
+                       "the ads this player downloaded: program recordings and call recordings are never touched.")))
 
     def online_body(self):
         return {"enabled": self.online_enabled.isChecked(), "api_url": self.online_api.text().strip() or "https://api.radiq.io/api",
                 "station": self.online_station.text().strip(), "api_key": self.online_key.text().strip(),
-                "sync_minutes": self.online_sync.value(), "hard_breaks": self.online_hard.isChecked()}
+                "sync_minutes": self.online_sync.value(), "hard_breaks": self.online_hard.isChecked(),
+                "delete_unused": self.online_unused.isChecked()}
 
     def online_loaded(self, answer, error):
         if error or not isinstance(answer, dict):
@@ -466,6 +472,7 @@ class OptionsDialog(QDialog):
         self.online_key.setPlaceholderText("Set (hidden): type a new one to change it" if answer.get("has_key") else "Not set")
         self.online_sync.setValue(int(answer.get("sync_minutes") or 5))
         self.online_hard.setChecked(answer.get("hard_breaks", True) is not False)
+        self.online_unused.setChecked(answer.get("delete_unused", True) is not False)
         self.online_state_loaded(answer, None)
 
     def online_state_loaded(self, answer, error):
@@ -525,7 +532,7 @@ class OptionsDialog(QDialog):
         if self.online is None:
             return
         body = self.online_body()
-        old = {k: self.online.get(k) for k in ("enabled", "api_url", "station", "sync_minutes", "hard_breaks")}
+        old = {k: self.online.get(k) for k in ("enabled", "api_url", "station", "sync_minutes", "hard_breaks", "delete_unused")}
         if {k: v for k, v in body.items() if k != "api_key"} == old and not body["api_key"]:
             return
 

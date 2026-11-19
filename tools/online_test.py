@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from e2e_test import EXE, check, tone, when  # noqa: E402
 
 PORT, FAKE = 9345, 9344
+GRACE = 4   # seconds an unused ad file waits before it is deleted (a day in use)
 API = f"http://127.0.0.1:{PORT}/api"
 STATION, KEY = "st1", "secret-key"
 ONLINE = f"http://127.0.0.1:{FAKE}/api"
@@ -255,6 +256,7 @@ def window_checks(appdata, results):
                          loaded and dialog.page_title.text() == "RadiQ Online" and dialog.online_enabled.isChecked()
                          and dialog.online_station.text() == STATION and dialog.online_api.text() == ONLINE
                          and dialog.online_key.text() == "" and "Set" in dialog.online_key.placeholderText()
+                         and dialog.online_unused.isChecked()
                          and "today" in dialog.online_status.text(),
                          (dialog.online_status.text(), dialog.online_key.placeholderText())))
     dialog.test_online()
@@ -473,6 +475,7 @@ def main():
     (data / "config.json").write_text(json.dumps({"crossfade_seconds": 0, "trim_silence": False, "normalize_loudness": False,
                                                   "resume_on_start": False}), encoding="utf-8")
     engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
+                              env=dict(os.environ, RADIQ_UNUSED_GRACE_SECONDS=str(GRACE)),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     results = []
     try:
@@ -550,6 +553,46 @@ def main():
         results.append(check("a program plays from its recording on this PC at its own time",
                              show.get("files") == [str(work / "show.wav")] and show.get("time") == "23:59:30"
                              and show.get("category") == "program", show))
+        # ad files no longer used: an old one deleted after the grace (noted first), one in the queue kept, the ads' kept
+        old_file, queued_file = ads_dir / "9-old.wav", ads_dir / "8-queued.wav"
+        shutil.copy(work / "soda.wav", old_file)
+        shutil.copy(work / "soda.wav", queued_file)
+        call("POST", "/queue", {"files": [str(queued_file)]})
+
+        def synced_again():
+            # a sync asked for earlier (linking, the steps before) finishes first: idle for a moment, then this one
+            quiet = time.time()
+            while time.time() - quiet < 2.0:
+                if call("GET", "/online")[1]["state"].get("syncing"):
+                    quiet = time.time()
+                time.sleep(0.1)
+            before = call("GET", "/online")[1]["state"].get("last_sync")
+            time.sleep(1.1)   # last_sync is to the second
+            call("POST", "/online/sync")
+            return wait(lambda: (s := call("GET", "/online")[1]["state"]).get("last_sync") != before and not s.get("syncing") and s, 20) or {}
+
+        synced_again()
+        noted = json.loads((data / "online" / "unused.json").read_text(encoding="utf-8")) if (data / "online" / "unused.json").exists() else {}
+        kept_first = old_file.exists()
+        time.sleep(GRACE)
+        after = synced_again()
+        results.append(check("ad files no longer used: noted at a sync, deleted once unused long enough (told in the sync's "
+                             "message); one in the queue and the ads' own kept",
+                             kept_first and str(old_file) in noted and str(queued_file) not in noted and not old_file.exists()
+                             and queued_file.exists() and (ads_dir / "1-soda.wav").exists() and (ads_dir / "2-bank.wav").exists()
+                             and "1 old ad file deleted" in (after.get("message") or ""),
+                             (kept_first, list(noted), old_file.exists(), after.get("message"))))
+        shutil.copy(work / "soda.wav", old_file)
+        call("POST", "/online", {**setup, "api_key": "", "delete_unused": False})
+        synced_again()
+        time.sleep(GRACE)
+        synced_again()
+        results.append(check("...turned off (it is on unless turned off): nothing deleted",
+                             old_file.exists() and call("GET", "/online")[1].get("delete_unused") is False, old_file.exists()))
+        call("POST", "/online", {**setup, "api_key": ""})
+        for item in call("GET", "/queue")[1]:   # the queue as it was for what follows
+            if item.get("file") == str(queued_file):
+                call("DELETE", f"/queue/{item['id']}")
         desk = next((e for e in call("GET", "/events")[1] if e["id"] == desktop_id), {})
         refused = call("POST", "/events", {**desktop, "name": "Another"})
         edit = call("PUT", f"/events/{brk.get('id')}", {**brk, "name": "Mine"})[0]

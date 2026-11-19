@@ -67,6 +67,10 @@ pub struct OnlineConfig {
     /// Breaks start on the dot (fading out the song), else after the current song.
     #[serde(default = "yes")]
     pub hard_breaks: bool,
+    /// Deletes the ad files in online/ads that nothing uses any more (an ad's old file, an ad removed in RadiQ
+    /// Online), a day after they were found unused (`clear_unused`). On unless turned off.
+    #[serde(default = "yes")]
+    pub delete_unused: bool,
 }
 
 impl Default for OnlineConfig {
@@ -1029,6 +1033,55 @@ fn set_error(engine: &crate::player::Engine, error: Option<String>, connected: O
     }
 }
 
+/// How long a file must stay unused before it is deleted (RadiQ Bridge's: a day; the tests set it shorter).
+fn unused_grace() -> chrono::Duration {
+    let seconds = std::env::var("RADIQ_UNUSED_GRACE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(24 * 3600);
+    chrono::Duration::seconds(seconds)
+}
+
+/// After a sync (its events made): the files in online/ads that no ad RadiQ Online lists and nothing the engine may
+/// play names are noted (online/unused.json, when first found), and deleted once unused for `unused_grace`, as
+/// RadiQ Bridge's "Delete ad files no longer used". With no ads on this PC nothing is deleted. Returns how many went.
+pub fn clear_unused(engine: &crate::player::Engine) -> usize {
+    let online = &engine.online;
+    let key = |p: &str| p.replace('/', "\\").to_lowercase();
+    let mut used: std::collections::HashSet<String> = {
+        let stored = online.stored.lock().unwrap();
+        if stored.ads.is_empty() {
+            return 0;
+        }
+        stored.ads.values().filter_map(|a| a.file.as_deref()).map(key).collect()
+    };
+    used.extend(engine.files_in_use().iter().map(|f| key(f)));
+    let path = online.dir.join("unused.json");
+    let before: BTreeMap<String, String> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let now = Local::now().naive_local();
+    let mut unused = BTreeMap::new();
+    let mut deleted = 0;
+    for entry in std::fs::read_dir(online.dir.join("ads")).into_iter().flatten().flatten() {
+        let file = entry.path();
+        if !file.is_file() {
+            continue;
+        }
+        let name = file.to_string_lossy().to_string();
+        if used.contains(&key(&name)) {
+            continue;
+        }
+        let since = before.get(&name).cloned().unwrap_or_else(|| now.format("%Y-%m-%dT%H:%M:%S").to_string());
+        let due = NaiveDateTime::parse_from_str(&since, "%Y-%m-%dT%H:%M:%S").map(|t| now - t >= unused_grace()).unwrap_or(false);
+        if due && std::fs::remove_file(&file).is_ok() {
+            engine.log(&format!("RadiQ Online: deleted an ad file no longer used: {}", entry.file_name().to_string_lossy()));
+            deleted += 1;
+            continue;
+        }
+        unused.insert(name, since); // not yet a day, or open elsewhere: next sync
+    }
+    if unused != before {
+        write(&path, &unused);
+    }
+    deleted
+}
+
 /// Fetches the ads and the week, downloads what's missing, and makes the events.
 pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
     let online = &engine.online;
@@ -1036,7 +1089,6 @@ pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
     let result = fetch(engine, config);
     {
         let mut status = online.status.lock().unwrap();
-        status.syncing = false;
         status.step = None;
         status.downloads = (0, 0);
     }
@@ -1053,6 +1105,15 @@ pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
         }
     }
     apply(engine, config); // from the copy here, synced or not
+    if online.status.lock().unwrap().error.is_none() && config.delete_unused {
+        let deleted = clear_unused(engine);
+        if deleted > 0 {
+            if let Some(message) = online.status.lock().unwrap().message.as_mut() {
+                message.push_str(&format!(", {deleted} old ad file{} deleted", if deleted == 1 { "" } else { "s" }));
+            }
+        }
+    }
+    online.status.lock().unwrap().syncing = false; // done: the state, the events and the files all as this sync left them
     post_status(engine, config);
 }
 
