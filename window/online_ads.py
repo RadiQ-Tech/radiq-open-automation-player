@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices, QFont
+from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (QAbstractItemView, QButtonGroup, QDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
                              QLineEdit, QPushButton, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
                              QWidget)
@@ -79,10 +79,7 @@ class OnlineAdsDialog(QDialog):
         top = QHBoxLayout()
         names = QVBoxLayout()
         title = QLabel("RadiQ Online ads")
-        font = QFont()
-        font.setPointSize(15)
-        font.setBold(True)
-        title.setFont(font)
+        title.setStyleSheet(f"font-size: 15pt; font-weight: 600; color: {theme.TEXT_STRONG};")
         self.summary = QLabel("")
         self.summary.setObjectName("muted")
         names.addWidget(title)
@@ -144,17 +141,17 @@ class OnlineAdsDialog(QDialog):
         side.setContentsMargins(18, 8, 8, 8)
         self.ad_title = QLabel()
         self.ad_title.setWordWrap(True)
-        big = QFont()
-        big.setPointSize(13)
-        big.setBold(True)
-        self.ad_title.setFont(big)
+        self.ad_title.setStyleSheet(f"font-size: 13pt; font-weight: 600; color: {theme.TEXT_STRONG};")
         self.ad_client = QLabel()
         self.ad_client.setObjectName("muted")
         side.addWidget(self.ad_title)
         side.addWidget(self.ad_client)
         line = QFrame()
-        line.setFrameShape(QFrame.Shape.HLine)
+        line.setFixedHeight(1)
+        line.setStyleSheet(f"background: {theme.BORDER}; border: none;")
+        side.addSpacing(4)
         side.addWidget(line)
+        side.addSpacing(4)
         form = QFormLayout()
         form.setVerticalSpacing(8)
         self.fields = {}
@@ -282,7 +279,9 @@ class OnlineAdsDialog(QDialog):
                 item.setData(AD_ROLE, ad.get("id"))
                 if cell_colour:
                     item.setForeground(QColor(cell_colour))
-                if column == 3:
+                if column == 0:
+                    item.setToolTip(value)   # the whole name, when the column cuts it short
+                elif column == 3:
                     item.setToolTip(why)
                 elif column == 4:
                     item.setToolTip("Times it is booked in this week's breaks")
