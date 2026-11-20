@@ -592,6 +592,29 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.19.0", "2026-11-20", [
+        "RadiQ Online linked directly: a station on RadiQ Player needs no RadiQ Bridge. Options › RadiQ Online "
+        "syncs the ads, the week of breaks, the programs timetable and the station's profile, downloads and checks "
+        "the ad files, airs offline, and sends the proof of play for each ad.",
+        "Ads today: today's ads played, waiting and missed, with their clients; missed ads can be played late by "
+        "hand (Play next or Play now) and are reported with their break's time; a line across the main window "
+        "says when ads were missed, even right after a restart without internet.",
+        "The check before each break: 10 minutes before, every file is checked (there and playing to its end) and "
+        "a RadiQ Online break's ads all downloaded; a problem shows as a red line and goes to the alarm's people.",
+        "Break recordings: each break is recorded as it went out, with its ads and where each starts, as proof "
+        "for clients (Tools › Break recordings…, or right-click an ad in Ads today); kept 30 days.",
+        "Mentions: the script opens full-size to read on air, the music can go down while it is read, and it is "
+        "reported only when Done reading is pressed.",
+        "RadiQ OnAir: listeners' SMS and calls, pairing the studio phone, and the client SMS before their ads "
+        "(Tools › OnAir Phone…).",
+        "Jingle groups for programs (weekday and weekend programs told apart), shown while their program is on air.",
+        "Ads are played whole (no crossfade over their end) and wait for a song's fade; a song a break cut can "
+        "carry on after it (Options › Events, off by default).",
+        "Backups (Options › Backup): every day and by hand, with Restore….",
+        "The Events list shows what runs next first; streaming shows listeners and why a server isn't connected; "
+        "more SMS services for alerts (Beem, NextSMS, Twilio, Infobip).",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.18.0", "2026-11-16", [
         "Music scheduling is easier: hour clocks get a name, hours and days in one window (common names such as "
         "Morning or Drive time fill their usual hours); hours, days and moods are picked from lists with a Done "
