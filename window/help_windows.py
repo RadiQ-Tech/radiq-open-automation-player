@@ -157,6 +157,8 @@ them all, in every group.</p>"""),
 <i>Options › Events › After a break, carry on the song it cut</i> ticked (off unless turned on), the song comes back right after the break, from 2 seconds before
 where it was cut (the queue says "Carries on from 2:31"), unless less than 30 seconds of it was left.</li>
 <li><b>Soft</b>: after the current song ends.</li></ul>
+<p>The <b>Events</b> tab lists what runs next first, the soonest at the top (today's, then the next days'); then
+events that don't run any more (their last day gone), then those turned off, in grey.</p>
 <p>The <b>Events</b> menu has everything about them: <i>New timed event…</i> (Ctrl+E), <i>Show the events
 list</i>, and for the event chosen in the list <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
 <i>Run now</i> and <i>Delete</i>; <i>Reminder before events…</i> sets the reminder.</p>

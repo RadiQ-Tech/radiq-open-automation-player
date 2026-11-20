@@ -148,6 +148,8 @@ makundi yote.</p>"""),
 mara baada ya matangazo, kuanzia sekunde 2 kabla ya pale ulipokatwa (foleni inaonyesha "Carries on from 2:31"),
 isipokuwa kama zilibaki chini ya sekunde 30 zake.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
+<p>Tab ya <b>Events</b> inaorodhesha yatakayotokea kwanza, la karibu zaidi juu (ya leo, kisha ya siku zinazofuata);
+kisha matukio yasiyotokea tena (siku yao ya mwisho imepita), kisha yaliyozimwa, kwa rangi ya kijivu.</p>
 <p>Menyu ya <b>Events</b> ina kila kitu kuhusu matukio: <i>New timed event…</i> (Ctrl+E), <i>Show the events
 list</i>, na kwa tukio lililochaguliwa kwenye orodha <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
 <i>Run now</i> na <i>Delete</i>; <i>Reminder before events…</i> inaweka ukumbusho.</p>
