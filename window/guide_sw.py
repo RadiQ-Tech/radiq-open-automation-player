@@ -156,7 +156,9 @@ kurekebisha, na linatumwa pia kwa watu walio kwenye ukurasa wa Silence alarm (ba
 <p><b>Rekodi za break</b>: kila break inarekodiwa kama ilivyorushwa, kuanzia sekunde 5 kabla hadi sekunde 5 baada (MP3,
 MB chache), pamoja na matangazo yaliyomo na yalipoanzia: ushahidi kwa mteja kwamba tangazo lake lilirushwa. 
 <i>Tools › Break recordings…</i> inazionyesha kwa siku (Listen, Open the folder); kwenye <i>Ads today</i>, bofya kulia tangazo ›
-<b>Listen to its break</b>. Zinahifadhiwa siku 30, kisha zinafutwa (<i>Options › Events › Break recordings</i>: washa au
+<b>Listen to its break</b>. Matangazo yanaitwa kwa majina ya RadiQ Online; elekeza kipanya juu yake kuona kila
+moja linaanzia wapi kwenye rekodi. Break inayoanza wakati nyingine inapigwa iko kwenye rekodi hiyo hiyo, zote
+zimetajwa. Zinahifadhiwa siku 30, kisha zinafutwa (<i>Options › Events › Break recordings</i>: washa au
 zima, muda gani, folda nyingine). Rekodi ya kipindi si break na hairekodiwi.</p>
 <p>Tab ya <b>Events</b> inaorodhesha yatakayotokea kwanza, la karibu zaidi juu (ya leo, kisha ya siku zinazofuata);
 kisha matukio yasiyotokea tena (siku yao ya mwisho imepita), kisha yaliyozimwa, kwa rangi ya kijivu.</p>

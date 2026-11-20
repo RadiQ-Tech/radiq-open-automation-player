@@ -436,6 +436,8 @@ struct State {
     break_checks: Vec<Value>,
     /// A break is being recorded (`watch_aircheck`); when old recordings were last deleted.
     recording_break: bool,
+    /// The events in the break being recorded (another one joining it is named too).
+    recording_events: Vec<u64>,
     recordings_pruned: Option<Instant>,
 }
 
@@ -667,6 +669,7 @@ impl Engine {
                 script_dip: None,
                 break_checks: Vec::new(),
                 recording_break: false,
+                recording_events: Vec::new(),
                 recordings_pruned: None,
             }),
         });
@@ -2298,11 +2301,17 @@ impl Engine {
             return;
         }
         if !st.recording_break {
+            st.recording_events.clear();
+        }
+        // the break's first item starts the recording; another break's item joining it adds that break's name
+        if !st.recording_break || play.event_id.is_some_and(|id| !st.recording_events.contains(&id)) {
             st.recording_break = true;
+            st.recording_events.extend(play.event_id);
             let name = play.event_name.clone().unwrap_or_else(|| "Break".into());
             self.tell_aircheck(crate::aircheck::Msg::Start { name, root: config.root(&self.data_dir), kbps: config.kbps });
         }
-        self.tell_aircheck(crate::aircheck::Msg::Item { title: play.title.clone(), file: play.file.clone(), start_time: play.start_time.clone() });
+        let title = self.online.ad_title(&play.file).unwrap_or_else(|| play.title.clone());
+        self.tell_aircheck(crate::aircheck::Msg::Item { title, file: play.file.clone(), start_time: play.start_time.clone() });
     }
 
     /// Each tick: the break over (nothing of it on air or about to start) ends its recording (`aircheck::AFTER` later);

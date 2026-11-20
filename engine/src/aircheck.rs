@@ -150,7 +150,11 @@ pub fn run(rate: u32, mut ring: rtrb::Consumer<f32>, messages: mpsc::Receiver<Ms
             match messages.try_recv() {
                 Ok(Msg::Start { name, root, kbps }) => {
                     if let Some(t) = take.as_mut() {
-                        t.tail = None;   // the next break before this one's tail ended: one recording
+                        // another break while this one is recorded (or in its last seconds): one recording, both named
+                        t.tail = None;
+                        if !t.name.split(" + ").any(|n| n == name) {
+                            t.name = format!("{} + {name}", t.name);
+                        }
                         continue;
                     }
                     let started = Local::now() - chrono::Duration::milliseconds((back.len() / CHANNELS) as i64 * 1000 / rate as i64);

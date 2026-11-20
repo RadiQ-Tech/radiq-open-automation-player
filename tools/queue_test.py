@@ -1434,12 +1434,13 @@ def window_checks(media, appdata, engine, results):
     recordings = w.RecordingsDialog(window)
     wait(lambda: recordings.table.rowCount() == 1, 3.0)
     row = [recordings.table.item(0, c).text() for c in range(4)] if recordings.table.rowCount() else []
+    tip = recordings.table.item(0, 3).toolTip() if recordings.table.rowCount() else ""
     recordings.close()
     results.append(check("break recordings: Options › Events (on, 30 days by default, saved); Tools › Break recordings… lists "
                          "the day's, with the ads in each and where they start",
                          loaded == (True, 30) and call("GET", "/recordings")[1]["settings"]["keep_days"] == 45
-                         and row[:2] == ["12:00:00", "Ad break 12:00"] and "Vodacom (0:05)" in row[3] and "Soda (0:35)" in row[3],
-                         (loaded, row)))
+                         and row[:2] == ["12:00:00", "Ad break 12:00"] and row[3] == "2: Vodacom, Soda"
+                         and "0:05   Vodacom" in tip and "0:35   Soda" in tip, (loaded, row, tip)))
 
     # Start with Windows (Windows): one option, the player's Run entry; the engine's own Run entry (from before) is
     # taken away. Faked here, so this PC's real entries aren't touched.
