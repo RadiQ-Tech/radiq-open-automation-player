@@ -365,7 +365,19 @@ def window_checks(appdata, results):
                          and any(c[3] == "Read" for c in cells) and any(c[3] == "Missed" for c in cells) and late_row
                          and int((re.search(r"(\d+)</b> played", window.ads_summary.text()) or [0, 0])[1]) >= 5 and "missed" in window.ads_summary.text(),
                          (cells, window.ads_summary.text())))
-    # the line across the window about missed ads (linked directly only); ✕ hides it until more are missed
+    # the line across the window about missed ads: off by default (Options › RadiQ Online › Missed ads); turned on,
+    # linked directly only; ✕ hides it until more are missed
+    window.show_missed_banner(call("GET", "/online/today")[1])
+    off_by_default = not window.window_settings.get("missed_line") and not window.missed_banner.isVisibleTo(window)
+    dialog = w.options.OptionsDialog(window, "RadiQ Online")
+    unticked = not dialog.missed_line.isChecked()
+    dialog.missed_line.setChecked(True)
+    dialog.apply(False)
+    dialog.close()
+    results.append(check("the missed-ads line: off by default (not shown); Options › RadiQ Online › Missed ads turns it on",
+                         off_by_default and unticked and window.window_settings.get("missed_line") is True,
+                         (off_by_default, unticked, window.window_settings.get("missed_line"))))
+    window.show_missed_banner(call("GET", "/online/today")[1])
     banner = pump(lambda: window.missed_banner.isVisibleTo(window), 12.0)
     banner_text = window.missed_text.text()
     window.hide_missed_banner()

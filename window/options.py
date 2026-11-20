@@ -26,7 +26,7 @@ WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": Fal
                    "library_columns": [], "browser_folder": "", "engine_with_window": True,
                    "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False, "event_alert_seconds": 10, "close_to_tray": False, "restart_window": False,
                    "event_grid_minutes": 30, "window_geometry": "",
-                   "show_scripts": False, "script_mic": False, "script_dip": False, "script_dip_db": 20}
+                   "show_scripts": False, "missed_line": False, "script_mic": False, "script_dip": False, "script_dip_db": 20}
 
 
 def load_window_settings(path):
@@ -456,6 +456,8 @@ class OptionsDialog(QDialog):
         self.online_hard.setToolTip("Off: a break waits for the song on air to end")
         self.online_unused = QCheckBox("Delete ad files no longer used")
         self.online_unused.setToolTip("An ad's old file, after RadiQ Online gave it a new one, and the files of ads removed there")
+        self.missed_line = QCheckBox("Show a line across the main window when ads were missed today")
+        self.missed_line.setToolTip("How many and in which breaks, with Play them next. Ads today lists them either way.")
         self.online_test = QPushButton("Test the connection")
         self.online_test.clicked.connect(self.test_online)
         self.online_sync_now = QPushButton("Sync now")
@@ -503,7 +505,9 @@ class OptionsDialog(QDialog):
                        "off, or every ad would air twice."),
                   self.online_unused,
                   hint("Deleted after a sync, a day after no ad, break, queued item or script uses them any more. Only "
-                       "the ads this player downloaded: program recordings and call recordings are never touched.")))
+                       "the ads this player downloaded: program recordings and call recordings are never touched.")),
+            group("Missed ads", self.missed_line,
+                  hint("Off by default. The Ads today tab always lists the missed ones, to play them late.")))
 
     def online_body(self):
         return {"enabled": self.online_enabled.isChecked(), "api_url": self.online_api.text().strip() or "https://api.radiq.io/api",
@@ -997,6 +1001,7 @@ class OptionsDialog(QDialog):
             getattr(self, key).setChecked(bool(settings[key]))
         self.event_alert.setValue(int(settings["event_alert_seconds"]))
         self.show_scripts.setChecked(bool(settings.get("show_scripts")))
+        self.missed_line.setChecked(bool(settings.get("missed_line")))
         self.script_mic.setChecked(bool(settings.get("script_mic")))
         self.script_mic.setEnabled(self.show_scripts.isChecked())
         self.script_dip.setChecked(bool(settings.get("script_dip")))
@@ -1095,6 +1100,7 @@ class OptionsDialog(QDialog):
                         confirm_stop=self.confirm_stop.isChecked(), confirm_clear_queue=self.confirm_clear_queue.isChecked(),
                         confirm_delete_event=self.confirm_delete_event.isChecked(), event_alert_seconds=self.event_alert.value(),
                         show_scripts=self.show_scripts.isChecked(), script_mic=self.script_mic.isChecked(),
+                        missed_line=self.missed_line.isChecked(),
                         script_dip=self.script_dip.isChecked(), script_dip_db=self.script_dip_db.value(),
                         theme=self.theme_box.currentData(), check_updates=self.check_updates.isChecked(),
                         update_address=self.update_address.text().strip() or updates.DEFAULT_ADDRESS)
