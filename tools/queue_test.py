@@ -1284,6 +1284,23 @@ def window_checks(media, appdata, engine, results):
                          listed == ["Soon", "Later today", "Tomorrow early", "Done today", "Off one"], listed))
     window.refresh_lists()
     wait(lambda: window.events_table.rowCount() > 0 and window.events_table.item(0, 3).text() != "Soon", 4.0)
+    # the check before a break: a red line across the window, what can't play and why; ✕ hides it until it changes
+    sample = [{"event_id": 1, "name": "Ad break 12:00", "at": "2026-11-20T12:00:00", "in_seconds": 480, "online": True,
+               "problems": [{"title": "Vodacom", "file": None, "reason": "it isn't downloaded yet (left out of the break)"},
+                            {"title": "Soda", "file": "C:/ads/soda.mp3", "reason": "the file is missing"}]}]
+    window.show_break_checks(sample)
+    shown, text, sync = window.break_banner.isVisibleTo(window), window.break_text.text(), window.break_sync.isVisibleTo(window)
+    window.hide_break_banner()
+    window.show_break_checks(sample)
+    hidden = not window.break_banner.isVisibleTo(window)
+    window.show_break_checks([{**sample[0], "problems": sample[0]["problems"][:1]}])
+    changed = window.break_banner.isVisibleTo(window)
+    window.show_break_checks([])
+    results.append(check("the check before a break: a line across the window (the break, in how long, what can't play and why, "
+                         "Sync now for RadiQ Online); ✕ hides it until it changes; gone when nothing is wrong",
+                         shown and "Ad break 12:00" in text and "in 8 min" in text and "2 items" in text and "Vodacom" in text
+                         and "the file is missing" in text and sync and hidden and changed and not window.break_banner.isVisibleTo(window),
+                         (shown, text, sync, hidden, changed)))
     # events at several times (more rows than events): a row low in the list stays chosen through refreshes (the
     # list shrank to one row per event at each refresh, dropping it, so Move did nothing), and the menu's Move works
     more = [{"time": "23:40:00", "days": [1, 2, 3, 4, 5, 6, 7]}, {"time": "23:50:00", "days": [1, 2, 3, 4, 5, 6, 7]}]

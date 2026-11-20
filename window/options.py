@@ -303,6 +303,13 @@ class OptionsDialog(QDialog):
                        "nothing is downloaded or installed by itself. The download opens in the browser.")))
 
     def build_events(self):
+        self.break_check = QSpinBox()
+        self.break_check.setRange(0, 120)
+        self.break_check.setSuffix(" min before")
+        self.break_check.setSpecialValueText("Off")
+        self.break_check.setMaximumWidth(160)
+        self.break_check_alert = QCheckBox("Also tell the people on the Silence alarm page (e-mail, SMS, webhook)")
+        self.break_check.valueChanged.connect(lambda v: self.break_check_alert.setEnabled(v > 0 and self.engine is not None))
         self.resume_after_break = QCheckBox("After a break, carry on the song it cut")
         self.resume_after_break.setToolTip("The engine's setting: off by default")
         self.show_scripts = QCheckBox("Show scripts to read on air at their time (mentions)")
@@ -321,6 +328,10 @@ class OptionsDialog(QDialog):
                           hint("A calm reminder this many seconds before an event: the countdown at the top turns blue and a "
                                "line across the window says what comes up, when and how. No sound (it would go on air). "
                                "Off: no reminder.")),
+                    group("Before a break", ("Check each break", self.break_check), self.break_check_alert,
+                          hint("Every file an event will play is checked (there, and playing to its end), and a RadiQ "
+                               "Online break's ads all downloaded. A problem shows as a red line across the main window, "
+                               "in time to put it right. Off: no check.")),
                     group("After a break", self.resume_after_break,
                           hint("A break set to start at its time (hard) cuts the song playing then. With this ticked, that "
                                "song comes back right after the ads, from 2 seconds before where it was cut, faded in, and "
@@ -949,7 +960,7 @@ class OptionsDialog(QDialog):
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
         for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.trim_level,
                        self.normalize, self.target, self.limiter, self.processor, self.auto_mix, self.auto_mix_db, self.intro_overlap,
-                       self.resume_after_break):
+                       self.resume_after_break, self.break_check, self.break_check_alert):
             widget.setEnabled(False)
 
     def engine_loaded(self, settings, error):
@@ -958,9 +969,12 @@ class OptionsDialog(QDialog):
             return
         self.engine = settings
         for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.processor, self.auto_mix,
-                       self.resume_after_break):
+                       self.resume_after_break, self.break_check):
             widget.setEnabled(True)
         self.resume_after_break.setChecked(bool(settings.get("resume_after_break")))
+        self.break_check.setValue(int(round(settings.get("break_check_minutes", 10) or 0)))
+        self.break_check_alert.setChecked(settings.get("break_check_alert", True) is not False)
+        self.break_check_alert.setEnabled(self.break_check.value() > 0)
         self.resume.setChecked(bool(settings.get("resume_on_start")))
         self.delay.setValue(int(round(settings.get("output_delay_ms") or 0)))
         self.crossfade.setValue(float(settings.get("crossfade_seconds") or 0))
@@ -1065,7 +1079,8 @@ class OptionsDialog(QDialog):
                     "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),
                     "limiter": self.limiter.isChecked(), "processor": self.processor.currentData(), "auto_mix": self.auto_mix.isChecked(),
                     "auto_mix_db": self.auto_mix_db.currentData(),
-                    "intro_overlap": self.intro_overlap.value(), "resume_after_break": self.resume_after_break.isChecked()}
+                    "intro_overlap": self.intro_overlap.value(), "resume_after_break": self.resume_after_break.isChecked(),
+                    "break_check_minutes": self.break_check.value(), "break_check_alert": self.break_check_alert.isChecked()}
             self.window.api.call("POST", "/settings", body, after)
         else:
             after({}, None)

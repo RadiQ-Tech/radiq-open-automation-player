@@ -172,6 +172,10 @@ fn main() {
     }
     {
         let engine = engine.clone();
+        let _ = std::thread::Builder::new().name("radiq-break-check".into()).spawn(move || player::Engine::check_breaks(engine));
+    }
+    {
+        let engine = engine.clone();
         let _ = std::thread::Builder::new().name("radiq-backup".into()).spawn(move || backup::run(engine));
     }
     if let Err(error) = api::serve(engine.clone(), &listen, debug) {

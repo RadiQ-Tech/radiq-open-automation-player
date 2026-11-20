@@ -556,6 +556,32 @@ impl Online {
         })
     }
 
+    /// The check before a break (`Engine::check_breaks`): its ads' titles by file, and those booked in it that can't air
+    /// (not downloaded yet, or their file refused: left out of the break's event).
+    pub fn break_contents(&self, key: &str) -> (HashMap<String, String>, Vec<String>) {
+        let titles = self.links.lock().unwrap().get(key)
+            .map(|l| l.entries.iter().map(|e| (e.file.to_lowercase(), e.title.clone())).collect()).unwrap_or_default();
+        let mut parts = key.splitn(3, ' ');
+        let (Some(day), Some(block_id), Some(kind)) = (parts.next(), parts.next(), parts.next()) else { return (titles, Vec::new()) };
+        if !kind.starts_with("break") {
+            return (titles, Vec::new());
+        }
+        let stored = self.stored.lock().unwrap();
+        let left_out = stored.blocks.iter()
+            .find(|b| b["date"].as_str() == Some(day) && text(&b["id"]) == block_id)
+            .map(|b| b["events"].as_array().cloned().unwrap_or_default().iter().filter_map(|e| {
+                let id = number(&e["ad_id"])?;
+                match stored.ads.get(&id) {
+                    Some(ad) if matches!(ad.category.as_str(), "program" | "mention") => None,
+                    Some(ad) if ad.file.is_some() => None,
+                    Some(ad) => Some(if ad.title.is_empty() { text(&e["ad_title"]) } else { ad.title.clone() }),
+                    None => Some(text(&e["ad_title"])).filter(|t| !t.is_empty()).or(Some(format!("ad {id}"))),
+                }
+            }).collect())
+            .unwrap_or_default();
+        (titles, left_out)
+    }
+
     /// A break's ad not yet reported (missed): its file, category and title, to air late (`Engine::play_missed`).
     pub fn unreported(&self, key: &str, ad_id: u64, detail: Option<u64>) -> Option<(String, String, String)> {
         let links = self.links.lock().unwrap();

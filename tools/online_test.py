@@ -901,6 +901,18 @@ def main():
             Fake.offline = False
             call("POST", "/online/sync")   # back online: a clean sync for what follows
             wait(lambda: (st := call("GET", "/online")[1]["state"]) and not st.get("syncing") and not st.get("error") and st.get("connected"), 30)
+            # the check before a break: an ad booked in a break in 3 minutes whose file isn't ready is named (and RadiQ Online asked again)
+            soon = datetime.now() + timedelta(minutes=3)
+            if soon.date() == today:
+                Fake.version = "v5"
+                Fake.blocks.append({"id": 16, "day": day(today), "date": str(today), "time": soon.strftime("%H:%M:%S"),
+                                    "events": [{"ad_id": 2, "transaction_detail_id": 17}, {"ad_id": 3, "transaction_detail_id": 18}]})
+                call("POST", "/online/sync")
+                checked = wait(lambda: next((b for b in call("GET", "/status")[1].get("break_checks") or []
+                                             if b.get("name") == f"Ad break {soon.strftime('%H:%M')}"), None), 40) or {}
+                results.append(check("the check before a break: a booked ad not downloaded (left out of it) is named, the others not",
+                                     checked.get("online") is True and [p["title"] for p in checked.get("problems", [])] == ["Broken"]
+                                     and "downloaded" in checked["problems"][0]["reason"], checked))
             results.append(check("after a restart without internet, today's missed ads are listed at once (from the copy on "
                                  "this PC), the ones that aired not",
                                  bool(at_once) and seconds < 6 and after["missed"] == before["missed"] and after["played"] == before["played"],
