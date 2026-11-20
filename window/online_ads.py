@@ -226,7 +226,12 @@ class OnlineAdsDialog(QDialog):
     def loaded(self, answer, error):
         if error or not isinstance(answer, dict):
             self.ads = []
-            self.empty.setText(f"The engine didn't answer: {error or 'no answer'}")
+            if "no GET" in str(error):   # an engine older than this window (the ads list came in 0.19.1)
+                self.empty.setText("The engine running is older than this window and can't list the ads.
+"
+                                   "Close the player and open it again (or update it).")
+            else:
+                self.empty.setText(f"The engine didn't answer: {error or 'no answer'}")
             self.list_stack.setCurrentIndex(1)
             return
         self.ads = answer.get("ads") or []
