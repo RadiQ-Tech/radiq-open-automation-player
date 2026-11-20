@@ -24,7 +24,7 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
 | `POST /api/mute` | `{"value": true/false}` | This PC's output only (the stream goes on); not kept after a restart. Status: `muted`. |
 | `POST /api/repeat` | `{"value": "off"/"track"/"playlist"}` | Kept in config.json. Status: `repeat`. |
 | `POST /api/crossfade` | `{"value": seconds}` (0-6, 0 = gapless) | |
-| `GET /api/settings` | | `{device, output_delay_ms, resume_on_start, trim_silence, silence_db, normalize_loudness, limiter, auto_mix, auto_mix_db, loudness_target, crossfade_seconds, restart_needed}`; `restart_needed`: the output or its delay was changed and is used from the next start |
+| `GET /api/settings` | | `{device, output_delay_ms, resume_on_start, resume_after_break, trim_silence, silence_db, normalize_loudness, limiter, auto_mix, auto_mix_db, loudness_target, crossfade_seconds, restart_needed}`; `restart_needed`: the output or its delay was changed and is used from the next start |
 | `GET /api/connection` | | `{listen, port, allow_network, password_set, listening_on, restart_needed, radiq}`: how RadiQ Desktop reaches the API (never the password itself); `radiq` is its last request (`{at, seconds_ago, from, refused}`, null until one): RadiQ Desktop's adapter sends `X-RadiQ-Client: RadiQ Desktop`, `refused` = a wrong or missing password |
 | `POST /api/connection` | any of `{"port": 9310, "allow_network": false, "password": "..."}` | saves them in config.json; the password applies at once (`""` removes it), the port and `allow_network` (`listen` 0.0.0.0) at the next start (`restart_needed`); 400 for a port outside 1024-65535 or a password with spaces around it |
 | `POST /api/settings` | any of those fields, e.g. `{"device": null, "output_delay_ms": 31, "loudness_target": -16}` | saves them in config.json (the others stay; 400 if one is out of range: delay 0-1000 ms, silence_db -90 to -20, loudness_target -30 to -6, crossfade 0-6, auto_mix_db 6-30); `device` null or "" = the default output, "null" = none |
@@ -415,6 +415,9 @@ Proof of play: each ad of those events that goes on air is sent to `POST played/
 - `radiq-engine service install` starts the watchdog when the user logs in: the Run registry entry
   "RadiQ Player Engine" on Windows (no admin rights), a LaunchAgent on macOS, a systemd user unit on
   Linux (those two not tested yet). `uninstall`, `status`.
+- `resume_after_break` (config.json, default false; Options › Events): a song a hard event cuts comes back right
+  after the event's items, from 2 s before the cut (a 1.5 s fade-in), unless less than 30 s of it was left. The queue
+  item's `resume` (seconds into the file; its `seconds` the rest), the play's and `now_playing`'s `resumed`.
 - `resume_on_start` (config.json, default true): after a restart it plays on if it was playing
   (`state.json`); the song that was on air is not repeated, the queue goes on.
 

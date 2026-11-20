@@ -143,7 +143,10 @@ dB, ↓ music dip yake. <i>Playback › Stop all jingles</i> (au <b>Stop all</b>
 makundi yote.</p>"""),
     ("events", "Matukio ya muda", """
 <p>Tukio la muda linapiga faili au playlist saa iliyowekwa, siku za wiki na tarehe zilizochaguliwa.</p>
-<ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa.</li>
+<ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa. Ukiweka alama kwenye
+<i>Options › Events › After a break, carry on the song it cut</i> (imezimwa isipowashwa), wimbo uliokatwa unarudi
+mara baada ya matangazo, kuanzia sekunde 2 kabla ya pale ulipokatwa (foleni inaonyesha "Carries on from 2:31"),
+isipokuwa kama zilibaki chini ya sekunde 30 zake.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
 <p>Menyu ya <b>Events</b> ina kila kitu kuhusu matukio: <i>New timed event…</i> (Ctrl+E), <i>Show the events
 list</i>, na kwa tukio lililochaguliwa kwenye orodha <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,

@@ -28,6 +28,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LEAD_SECONDS: f64 = 0.15;
 /// A hard event fades out what was playing over this long, ending as it starts.
 const HARD_FADE_SECONDS: f64 = 0.5;
+
+/// Seconds as m:ss.s (for the log).
+fn minutes_seconds(seconds: f64) -> String {
+    let s = seconds.max(0.0);
+    format!("{}:{:04.1}", (s / 60.0).floor() as u64, s % 60.0)
+}
+/// A song a break cut carries on this much before where it was cut, faded in over `RESUME_FADE_SECONDS`; not when
+/// less than `RESUME_LEFT_SECONDS` of it was left (the next song instead); from its start when cut in its first seconds.
+const RESUME_BACK_SECONDS: f64 = 2.0;
+const RESUME_FADE_SECONDS: f64 = 1.5;
+const RESUME_LEFT_SECONDS: f64 = 30.0;
 /// Stop and Next fade out over this long.
 const QUICK_FADE_SECONDS: f64 = 0.3;
 /// A soft event this close after the moment the next item would start plays instead of it.
@@ -314,6 +325,9 @@ pub struct QueueItem {
     /// Picked by the music scheduler (not added by hand).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// A song a break cut, carrying on after it: where in the file it starts again (seconds), faded in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<f64>,
 }
 
 /// How a voice track sits between two songs.
@@ -344,6 +358,9 @@ pub struct Played {
     /// The music category it was picked from (music scheduling).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// Carried on after a break that cut it: from this far into the song (seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed: Option<f64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -826,7 +843,7 @@ impl Engine {
     /// voice track, and at most half of `air` (a short jingle isn't run over from its start).
     fn lead_after(&self, next: Option<&QueueItem>, this_voice: bool, air: f64) -> f64 {
         match next {
-            Some(q) if q.voice.is_none() && !this_voice => self.intro_room(&q.file).min(air / 2.0).max(0.0),
+            Some(q) if q.voice.is_none() && q.resume.is_none() && !this_voice => self.intro_room(&q.file).min(air / 2.0).max(0.0),
             _ => 0.0,
         }
     }
@@ -908,6 +925,7 @@ impl Engine {
             category: None,
             voice: None,
             auto: false,
+            resume: None,
         }
     }
 
@@ -994,6 +1012,7 @@ impl Engine {
                                 event_id: None,
                                 event_name: None,
                                 category: Some(self.carts.lock().unwrap().label(cart.group, cart.button)),
+                                resumed: None,
                             });
                         }
                         continue;
@@ -1009,6 +1028,7 @@ impl Engine {
                             event_id: active.item.event_id,
                             event_name: active.item.event_name.clone(),
                             category: active.item.category.clone(),
+                            resumed: active.item.resume,
                         });
                     }
                 }
@@ -1624,7 +1644,7 @@ impl Engine {
         plan.taken += 1;
         let next_voice = plan.items.get(plan.taken).and_then(|i| i.voice);
         plans::save(&self.data_dir, &st.plans);
-        let item = QueueItem { id, file: planned.file, title: planned.title, event_id: None, event_name: None, category: planned.category, voice: planned.voice, auto: false };
+        let item = QueueItem { id, file: planned.file, title: planned.title, event_id: None, event_name: None, category: planned.category, voice: planned.voice, auto: false, resume: None };
         Some((item, next_voice))
     }
 
@@ -1688,7 +1708,7 @@ impl Engine {
                 && st.queue.get(i + 1).is_some_and(Self::plays_whole) {
                 self.air_faded(&q.file)
             } else {
-                let air = self.air(&q.file, q.voice, next_voice);
+                let air = self.air(&q.file, q.voice, next_voice) - q.resume.unwrap_or(0.0);
                 // the next starts sooner when its intro is quiet
                 air - self.lead_after(st.queue.get(i + 1), q.voice.is_some(), air)
             };
@@ -1910,7 +1930,7 @@ impl Engine {
             if self.start_item(st, item, at, fade_in) {
                 if let Some(copy) = copy {
                     let id = Self::new_id(st);
-                    st.queue.push_back(QueueItem { id, auto: false, ..copy });
+                    st.queue.push_back(QueueItem { id, auto: false, resume: None, ..copy });
                 }
                 self.save_queue(st);
                 return true;
@@ -1922,7 +1942,13 @@ impl Engine {
 
     fn start_item(&self, st: &mut State, item: QueueItem, at: u64, fade_in: u32) -> bool {
         let id = Self::new_id(st);
-        let (how, mix) = self.how_to_open(&item.file);
+        let (mut how, mix) = self.how_to_open(&item.file);
+        let mut fade_in = fade_in;
+        if let Some(from) = item.resume {
+            how.cue_in = how.cue_in.max(from);
+            how.seek = true;   // quick to start far into the file; positions are still counted from where it lands
+            fade_in = fade_in.max(self.clock.frames(RESUME_FADE_SECONDS) as u32);
+        }
         match deck::open(id, &item.file, self.clock.rate, how.clone()) {
             Ok((shared, ring)) => {
                 shared.gain_millibels.store((20.0 * how.gain.log10() as f64 * 100.0).round() as i64, Ordering::Relaxed);
@@ -2017,6 +2043,7 @@ impl Engine {
         }
         // what would start from the fade on goes back to the queue; what starts before it (an earlier
         // event that is still to start) plays and is faded out like what is playing now
+        let carry_on = self.cut_song(st, start.saturating_sub(fade));
         self.unschedule(st, start.saturating_sub(fade));
         let fading: Vec<u64> = st.active.iter().filter(|a| !a.outgoing).map(|a| a.deck.id).collect();
         for id in fading {
@@ -2027,6 +2054,9 @@ impl Engine {
         }
         let mut items: Vec<QueueItem> = files.iter().map(|f| self.item(st, f, Some(event))).collect();
         let first = items.remove(0);
+        if let Some(song) = carry_on {
+            st.queue.push_front(song);   // after the break's other items
+        }
         for item in items.into_iter().rev() {
             st.queue.push_front(item);
         }
@@ -2037,6 +2067,36 @@ impl Engine {
             self.start_next(st, start, 0);
         }
         self.save_queue(st);
+    }
+
+    /// With `resume_after_break` on: the song on air that a break starting to fade at `cut` cuts, to carry on after
+    /// it: a song (not an event's item, a voice track or a song already carrying on that is nearly done), started,
+    /// with at least `RESUME_LEFT_SECONDS` left; from `RESUME_BACK_SECONDS` before the cut (its start if that is
+    /// within its first seconds). Positions in the file come from the deck's first frame (cue in, trimmed silence).
+    fn cut_song(&self, st: &mut State, cut: u64) -> Option<QueueItem> {
+        if !self.config.lock().map(|c| c.resume_after_break).unwrap_or(false) {
+            return None;
+        }
+        let rate = self.clock.rate as f64;
+        let a = st.active.iter().rev().find(|a| !a.outgoing && a.item.event_id.is_none() && a.item.voice.is_none())?;
+        let started = a.deck.started_at()?;
+        if started >= cut {
+            return None;
+        }
+        let length = a.deck.final_length().unwrap_or_else(|| a.deck.length_hint.load(Ordering::Acquire));
+        let left = self.clock.seconds((started + length).saturating_sub(cut));
+        if left < RESUME_LEFT_SECONDS {
+            self.log(&format!("{}: {:.0} s of it left when the break began, the next song after it", a.item.title, left));
+            return None;
+        }
+        let first = a.deck.first_frame().unwrap_or(0);
+        let at = (first + (cut - started)) as f64 / rate;
+        let from = at - RESUME_BACK_SECONDS;
+        let (item, title) = (a.item.clone(), a.item.title.clone());
+        let id = Self::new_id(st);
+        let resume = (from > RESUME_BACK_SECONDS * 2.0).then_some((from * 1000.0).round() / 1000.0);
+        self.log(&format!("{title}: cut by the break at {}, carries on after it from {}", minutes_seconds(at), minutes_seconds(resume.unwrap_or(0.0))));
+        Some(QueueItem { id, resume, ..item })
     }
 
     /// Soft events due less than `SOFT_EARLY_SECONDS` after `at` (the frame the next item would start)
@@ -2213,10 +2273,11 @@ impl Engine {
                 "position": self.clock.seconds(position), "duration": self.clock.seconds(length),
                 "remaining": self.clock.seconds(length.saturating_sub(position)),
                 "gain_db": a.deck.gain_millibels.load(Ordering::Relaxed) as f64 / 100.0,
+                "resumed": a.item.resume,
             })
         });
         let scheduled = st.active.iter().find(|a| !a.outgoing && a.deck.started_at().is_none());
-        let next = scheduled.map(|a| &a.item).or_else(|| st.queue.front()).map(|i| json!({"id": i.id, "file": i.file, "title": i.title}));
+        let next = scheduled.map(|a| &a.item).or_else(|| st.queue.front()).map(|i| json!({"id": i.id, "file": i.file, "title": i.title, "resume": i.resume}));
         let wall = Local::now().naive_local();
         let next_event = st.events.iter().filter(|e| e.enabled).filter_map(|e| e.next_at_or_after(wall).map(|at| (at, e))).min_by_key(|(at, _)| *at)
             .map(|(at, e)| json!({"id": e.id, "name": e.name, "at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "hard": e.hard, "in_seconds": (at - wall).num_milliseconds() as f64 / 1000.0}));
@@ -2405,7 +2466,7 @@ impl Engine {
             .enumerate()
             .map(|(i, q)| {
                 let mut item = json!(q);
-                item["seconds"] = json!((self.length_of(&q.file) * 10.0).round() / 10.0);
+                item["seconds"] = json!(((self.length_of(&q.file) - q.resume.unwrap_or(0.0)).max(0.0) * 10.0).round() / 10.0);
                 if let Some(at) = starts.as_ref().and_then(|s| s.get(i)) {
                     item["starts_at"] = json!(at.format("%Y-%m-%dT%H:%M:%S%.3f").to_string());
                 }
@@ -4201,7 +4262,7 @@ impl Engine {
         }
         st.repeated_deck = Some(deck);
         let id = Self::new_id(st);
-        let copy = QueueItem { id, auto: false, ..st.active[i].item.clone() };
+        let copy = QueueItem { id, auto: false, resume: None, ..st.active[i].item.clone() };
         st.queue.push_front(copy);
         st.repeat_copy = Some(id);
         self.save_queue(st);
@@ -4453,6 +4514,7 @@ impl Engine {
             "auto_mix": c.auto_mix,
             "auto_mix_db": c.auto_mix_db,
             "intro_overlap": c.intro_overlap,
+            "resume_after_break": c.resume_after_break,
             "loudness_target": c.loudness_target,
             "crossfade_seconds": c.crossfade_seconds,
             "preview_device": c.preview_device,
@@ -4594,6 +4656,7 @@ impl Engine {
         let auto_mix = flag("auto_mix")?;
         let auto_mix_db = number("auto_mix_db", 6.0, 30.0)?;
         let intro_overlap = number("intro_overlap", 0.0, INTRO_OVERLAP_MAX)?;
+        let resume_after_break = flag("resume_after_break")?;
         {
             let mut c = self.config.lock().unwrap();
             if let Some(d) = device {
@@ -4637,6 +4700,9 @@ impl Engine {
             }
             if let Some(v) = intro_overlap {
                 c.intro_overlap = v;
+            }
+            if let Some(v) = resume_after_break {
+                c.resume_after_break = v;
             }
             c.save(&self.data_dir);
         }

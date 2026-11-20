@@ -152,6 +152,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
   again, reopened for a theme, closed on purpose it ends, reopening off (`restart_window`, the default) a crash ends
   it; the start-at-logon Run entry: 10 checks.
+- `python tools/resume_test.py` - a song cut by a break carries on after it (port 9339; config `resume_after_break`, off
+  by default): off the next song, on the song again right after the ad from 2 s before the cut (play log `resumed`,
+  status, what is next during the ads), not with under 30 s left: 9 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
   left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
@@ -235,6 +238,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   crossfade, mix point or intro lead over their end; the next starts at their end (`advance`, `timeline`, `air_whole`).
   One after a song starts once the song has faded (its end, or mix point + crossfade: `air_faded`); `upcoming_events`
   counts events whole, a soft one plus the crossfade.
+- A song a break cut carrying on (config `resume_after_break`): `Engine::cut_song` (in `fire_hard`, before `unschedule`)
+  makes a copy with `QueueItem::resume` (file seconds, from `first_frame` + frames played to the fade's start, less
+  `RESUME_BACK_SECONDS`), queued after the event's items; `start_item` opens it with that cue in and `seek`, faded in;
+  no intro lead into it (`lead_after`), shorter in `timeline` and the queue's `seconds`; the play's `resumed`.
 - Pause: the mixer holds the timeline of what is paused (`Mixer::render` moves started decks'
   `start_frame`, waiting voices' `at` and pending fades later each buffer; `Clock::paused_frames`), and
   `tick` moves `Active::at` of what waits by as much; a paused status shows `consumed` as the position.

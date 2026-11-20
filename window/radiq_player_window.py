@@ -5992,7 +5992,8 @@ class StudioWindow(QMainWindow):
             self.remaining.setText("-0:00")
             self.remaining.setStyleSheet("")
         upcoming = status.get("next")
-        self.next_label.setText(upcoming["title"] if upcoming else "Nothing queued")
+        self.next_label.setText((upcoming["title"] + (f"  (carries on from {studio.length_text(upcoming['resume'])})"
+                                                      if upcoming.get("resume") is not None else "")) if upcoming else "Nothing queued")
         self.next_label.setToolTip(upcoming.get("file", "") if upcoming else "")
         seconds = next((e.get("seconds") for e in self.queue_entries if upcoming and e.get("id") == upcoming.get("id")), None)
         self.next_length.setText(studio.length_text(seconds))

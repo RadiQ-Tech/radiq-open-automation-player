@@ -153,7 +153,9 @@ again, without a gap, until you click it) or move it to another group. A button 
 them all, in every group.</p>"""),
     ("events", "Timed events", """
 <p>A timed event plays a file or a playlist at a set time, on chosen weekdays and dates.</p>
-<ul><li><b>Hard</b>: exactly on time; what is playing fades out.</li>
+<ul><li><b>Hard</b>: exactly on time; what is playing fades out. With
+<i>Options › Events › After a break, carry on the song it cut</i> ticked (off unless turned on), the song comes back right after the break, from 2 seconds before
+where it was cut (the queue says "Carries on from 2:31"), unless less than 30 seconds of it was left.</li>
 <li><b>Soft</b>: after the current song ends.</li></ul>
 <p>The <b>Events</b> menu has everything about them: <i>New timed event…</i> (Ctrl+E), <i>Show the events
 list</i>, and for the event chosen in the list <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
