@@ -28,7 +28,7 @@ import window_watchdog  # noqa: E402
 if __name__ == "__main__":
     window_watchdog.run_if_needed()   # the window runs as the watchdog's child (opened again after a crash or freeze)
 
-from PyQt6.QtCore import QByteArray, QDate, QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QByteArray, QDate, QEvent, QItemSelectionModel, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
@@ -203,6 +203,17 @@ def next_run(time, days, start=None, end=None, now=None):
         if when >= now and (not days or day.isoweekday() in days):
             return when
     return None
+
+
+def late_play(play):
+    """A play reported well after its break's time (aired late by hand): over 5 minutes after it."""
+    at, booked = (play.get("at") or "")[:19], (play.get("break_time") or "")[:5]
+    try:
+        aired = datetime.fromisoformat(at)
+        hour, minute = (int(x) for x in booked.split(":"))
+    except ValueError:
+        return False
+    return (aired - aired.replace(hour=hour, minute=minute, second=0, microsecond=0)).total_seconds() > 300
 
 
 def days_text(days):
@@ -7450,19 +7461,121 @@ class StudioWindow(QMainWindow):
             self.ads_table.setColumnWidth(column, width)
         self.ads_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.ads_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.ads_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.ads_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.ads_table.customContextMenuRequested.connect(self.ads_menu)
+        self.ads_table.itemSelectionChanged.connect(self.update_missed_buttons)
         self.ads_table.setShowGrid(False)
         self.ads_table.setWordWrap(False)
         self.ads_table.verticalHeader().hide()
         self.ads_table.verticalHeader().setDefaultSectionSize(26)
         self.ads_table.setAlternatingRowColors(True)
         layout.addWidget(self.ads_table, 1)
+        # missed ads aired late (by hand): reported to RadiQ Online as played, at the time they air
+        self.missed_bar = QWidget()
+        bar = QHBoxLayout(self.missed_bar)
+        bar.setContentsMargins(0, 4, 0, 0)
+        self.missed_note = QLabel("")
+        self.missed_note.setObjectName("muted")
+        bar.addWidget(self.missed_note, 1)
+        self.missed_next = make_button("Play next", lambda: self.play_missed(False))
+        self.missed_next.setToolTip("Play the chosen missed ads after what is on air now; each is reported to RadiQ Online "
+                                    "as played when it airs (its break's time and the real time)")
+        self.missed_now = make_button("Play now", lambda: self.play_missed(True))
+        self.missed_now.setToolTip("Play the chosen missed ads now: what is playing fades out, as for a break")
+        bar.addWidget(self.missed_next)
+        bar.addWidget(self.missed_now)
+        layout.addWidget(self.missed_bar)
         self.ads_empty = QLabel("")
         self.ads_empty.setWordWrap(True)
         self.ads_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.ads_empty.setStyleSheet(f"color: {theme.TEXT_DIM}; padding: 20px;")
         layout.addWidget(self.ads_empty)
         self.ads_shown = None
+        self.update_missed_buttons()
         return page
+
+    def chosen_missed(self):
+        """The missed ads chosen in Ads today (rows), in the list's order (oldest break first)."""
+        rows = sorted({i.row() for i in self.ads_table.selectedItems()}, reverse=True)
+        plays = [self.ads_table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in rows if self.ads_table.item(r, 0)]
+        return [p for p in plays if isinstance(p, dict) and p.get("status") == "missed" and p.get("key")]
+
+    def update_missed_buttons(self):
+        chosen = self.chosen_missed() if hasattr(self, "ads_table") else []
+        for button in (self.missed_next, self.missed_now):
+            button.setEnabled(bool(chosen))
+        missed = (self.ads_counts or {}).get("missed", 0) if hasattr(self, "ads_counts") else 0
+        said, when = getattr(self, "missed_said", ("", 0.0))   # what the last Play next/now did, for a while
+        recent = bool(said) and time.monotonic() - when < 15
+        self.missed_note.setText(said if recent else f"{len(chosen)} missed chosen" if chosen else
+                                 "Choose missed ads (Ctrl or Shift for several) to play them late" if missed else "")
+        self.missed_bar.setVisible(bool(missed) or bool(chosen) or recent)
+
+    def ads_menu(self, pos):
+        row = self.ads_table.rowAt(pos.y())
+        if row >= 0 and row not in {i.row() for i in self.ads_table.selectedItems()}:
+            self.ads_table.selectRow(row)
+        chosen = self.chosen_missed()
+        menu = QMenu(self)
+        n = len(chosen)
+        what = f"{n} missed ad{'s' if n != 1 else ''}" if n else "missed ads"
+        menu.addAction(f"Play next ({what})", lambda: self.play_missed(False)).setEnabled(bool(chosen))
+        menu.addAction(f"Play now ({what})", lambda: self.play_missed(True)).setEnabled(bool(chosen))
+        menu.addSeparator()
+        menu.addAction("Choose all missed", self.choose_all_missed)
+        menu.exec(self.ads_table.viewport().mapToGlobal(pos))
+
+    def choose_all_missed(self):
+        self.ads_table.clearSelection()
+        mode = self.ads_table.selectionMode()
+        self.ads_table.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        for row in range(self.ads_table.rowCount()):
+            play = self.ads_table.item(row, 0).data(Qt.ItemDataRole.UserRole) if self.ads_table.item(row, 0) else None
+            if isinstance(play, dict) and play.get("status") == "missed":
+                self.ads_table.selectRow(row)
+        self.ads_table.setSelectionMode(mode)
+
+    def play_missed(self, now):
+        """The chosen missed ads aired late (POST /api/online/missed/play): next, or now (what plays fades out). A mention
+        opens its script again (reported at Done reading)."""
+        chosen = list(reversed(self.chosen_missed()))   # the oldest break first
+        if not chosen:
+            return
+        mentions = [p for p in chosen if (p.get("category") or "") == "mention"]
+        if mentions and not self.window_settings.get("show_scripts"):
+            QMessageBox.information(self, "Play missed ads", "A mention's script shows only with Options › Events › Scripts › "
+                                    "Show scripts to read on air ticked: turn it on first, then play the mention again.")
+            chosen = [p for p in chosen if p not in mentions]
+            if not chosen:
+                return
+        n = len(chosen)
+        if now and QMessageBox.question(self, "Play missed ads now",
+                                        f"Play {n} missed ad{'s' if n != 1 else ''} now? What is playing fades out.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+
+        def done(answer, error):
+            if error:
+                self.missed_said = (f"⚠ {error}", time.monotonic())
+                self.missed_note.setText(self.missed_said[0])
+                return
+            parts = []
+            if answer.get("queued"):
+                parts.append(f"{answer['queued']} to play {'now' if now else 'next'}")
+            if answer.get("shown"):
+                parts.append(f"{answer['shown']} mention(s) shown")
+            if answer.get("passed"):
+                parts.append(f"{answer['passed']} passed over (already played or queued)")
+            self.missed_said = (("; ".join(parts) or "Nothing to play") + ". Each is reported to RadiQ Online when it airs.",
+                                time.monotonic())
+            self.missed_note.setText(self.missed_said[0])
+            QTimer.singleShot(15500, self.update_missed_buttons)
+            self.ads_shown = None
+            self.refresh_lists()
+
+        plays = [{"key": p["key"], "ad_id": p.get("ad_id"), "detail": p.get("detail")} for p in chosen]
+        self.api.call("POST", "/online/missed/play", {"plays": plays, "now": now}, done)
 
     def show_ads_tab(self, linked):
         """Ads today lists only RadiQ Online's ads: inactive until it is linked (a click says why)."""
@@ -7510,11 +7623,14 @@ class StudioWindow(QMainWindow):
             return
         self.ads_shown = key
         c = answer.get("counts") or {}
+        self.ads_counts = c
         parts = [f"<b>{c.get('played', 0)}</b> played"]
         if c.get("aired"):
             parts.append(f"<b>{c['aired']}</b> mentions read")
         if c.get("missed"):
             parts.append(f"<b style='color:{theme.RED}'>{c['missed']}</b> missed")
+        if c.get("queued"):
+            parts.append(f"<b style='color:{theme.CYAN}'>{c['queued']}</b> to play late")
         if c.get("waiting"):
             parts.append(f"<b style='color:{theme.AMBER}'>{c['waiting']}</b> waiting to be sent")
         if c.get("refused"):
@@ -7525,7 +7641,11 @@ class StudioWindow(QMainWindow):
         self.ads_empty.setVisible(not plays)
         self.ads_empty.setText("No ads have aired today yet." if linked else
                                "Today's ads show here once RadiQ Online is linked (Settings › Options › RadiQ Online).")
-        status_text = {"played": ("Played", theme.GREEN), "aired": ("Read", theme.GREEN), "missed": ("Missed", theme.RED)}
+        status_text = {"played": ("Played", theme.GREEN), "aired": ("Read", theme.GREEN), "missed": ("Missed", theme.RED),
+                       "queued": ("To play late", theme.CYAN)}
+        chosen = {(p.get("key"), p.get("ad_id"), p.get("detail")) for p in self.chosen_missed()}
+        self.ads_table.blockSignals(True)
+        self.ads_table.clearSelection()
         self.ads_table.setRowCount(len(plays))
         for row, play in enumerate(plays):
             at = (play.get("at") or "")[11:19]
@@ -7535,7 +7655,9 @@ class StudioWindow(QMainWindow):
             if play.get("client"):
                 title += f"  · {play['client']}"
             status, colour = status_text.get(play.get("status"), (play.get("status") or "", None))
-            if play.get("status") == "missed":
+            if play.get("status") in ("played", "aired") and late_play(play):
+                status += " late"
+            if play.get("status") in ("missed", "queued"):
                 online, online_colour = "", None
             elif play.get("error"):
                 online, online_colour = "Refused", theme.RED
@@ -7552,7 +7674,16 @@ class StudioWindow(QMainWindow):
                     item.setToolTip(f"In {play['program']}")
                 if column == 4 and play.get("error"):
                     item.setToolTip(play["error"])
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, play)
+                if column == 3 and play.get("status") == "missed":
+                    item.setToolTip("Choose it and Play next or Play now (right-click too) to air it late")
                 self.ads_table.setItem(row, column, item)
+            if (play.get("key"), play.get("ad_id"), play.get("detail")) in chosen and play.get("status") == "missed":
+                self.ads_table.selectionModel().select(self.ads_table.model().index(row, 0),
+                                                       QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+        self.ads_table.blockSignals(False)
+        self.update_missed_buttons()
 
     def build_log(self):
         """What happened, as it happens: the engine (and window) starting, each song on air, the mic, events,

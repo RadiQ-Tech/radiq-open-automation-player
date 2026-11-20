@@ -301,7 +301,12 @@ lingepigwa mara mbili; zima uunganisho wa RadiQ Bridge na player hii.</li>
 mention iliyosomwa, na break yake, na kama RadiQ Online imepata uthibitisho wake (<b>✓ Sent</b>, <b>Waiting</b>
 mtandao ukiwa haupo, au <b>Refused</b>); tangazo ambalo break yake imepita zaidi ya dakika 5 bila kupigwa
 linaonyeshwa <b>Missed</b> kwa rangi nyekundu. Kichupo hiki kinakuwa
-kijivu hadi RadiQ Online iunganishwe na player hii: ukikibofya kinaeleza hivyo, na <i>Link RadiQ Online…</i>.</p>"""),
+kijivu hadi RadiQ Online iunganishwe na player hii: ukikibofya kinaeleza hivyo, na <i>Link RadiQ Online…</i>.</p>
+<p>Tangazo lililokosa bado linaweza kupigwa leo, kwa mkono: lichague (Ctrl au Shift kwa zaidi ya moja, au bofya
+kulia › <i>Choose all missed</i>) na ubonyeze <b>Play next</b> (baada ya kinachopigwa sasa) au <b>Play now</b>
+(kinachopigwa kinafifishwa, kama kwa break). Linaonyeshwa <b>To play late</b> hadi lipigwe, kisha <b>Played
+late</b>, na RadiQ Online inalipata kama limepigwa, na muda wa break yake na muda lilipopigwa kweli. Mention
+iliyokosa inafunguka tena; inahesabiwa mtangazaji akibonyeza Done reading.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir ni app ya simu ya studio: SMS na simu za wasikilizaji zinaenda kutoka kwenye simu hadi RadiQ Online,
 na RadiQ Player inazionyesha (<a href="page:online">RadiQ Online</a> ikiwa imeunganishwa).

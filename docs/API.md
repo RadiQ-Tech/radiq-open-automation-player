@@ -376,7 +376,12 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
 - `POST /api/online/sync`: sync now (409 when not linked).
 - `GET /api/online/today`: today's ads, newest first: `{date, plays: [{at, title, category, status (played, aired,
   missed), break_time, program, sent, error}], counts: {played, aired, missed, waiting, refused}}`. Missed: a break 5
-  minutes past its time without that ad on air. Kept in `online/today.json` (today only).
+  minutes past its time without that ad on air. Kept in `online/today.json` (today only). A missed one also has
+  `key` (its break), `ad_id`, `detail`; `queued` (status and count) when it waits to air late.
+- `POST /api/online/missed/play` `{plays: [{key, ad_id, detail}], now}`: missed ads aired late, as items of their own
+  break's event ("... (late)"; played whole, reported played when they start: the break's time, the real time).
+  `now`: at once (what plays fades, as a hard event); else next. A mention's script is shown again (reported at Done
+  reading). `{queued, shown, passed, now}`; 409 when none is left to play (already played, queued or shown).
 - `GET /api/online/profile`: the station as RadiQ Online has it (`radiostation/desktop_api`, each sync):
   `{name, slogan, address, email, phone_number, logo, logo_file}` (the logo downloaded to `online/`), or null.
 - `GET /api/online/programs`: the programs timetable as synced (`GET program/desktop_api`):
