@@ -1152,8 +1152,11 @@ def online_status_text(state):
                      + (f" — {state['message']}" if state.get("message") else ""))
     else:
         lines.append(f"<span style='color:{theme.TEXT_DIM}'>○ Linked, not synced yet</span>")
+    booked, ready = state.get("ads_booked"), state.get("ads_booked_ready")
+    ads = (f"booked this week {ready} of {booked} on this PC ({state.get('ads', 0)} ads in all)" if booked is not None
+           else f"ads ready {state.get('ads_ready', 0)} of {state.get('ads', 0)}")
     lines.append(f"Breaks: {state.get('breaks_today', 0)} today, {state.get('breaks_tomorrow', 0)} tomorrow · "
-                 f"{state.get('clients', 0)} clients · ads ready {state.get('ads_ready', 0)} of {state.get('ads', 0)}")
+                 f"{state.get('clients', 0)} clients · {ads}")
     program = state.get("program_now")
     if program:
         who = ", ".join(program.get("presenters") or [])

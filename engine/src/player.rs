@@ -3084,8 +3084,10 @@ impl Engine {
         files
     }
 
-    pub fn set_online_events(&self, wanted: Vec<Event>) -> usize {
+    /// Returns RadiQ Desktop's events turned off, and the names of the new events (today's and tomorrow's, with their time).
+    pub fn set_online_events(&self, wanted: Vec<Event>) -> (usize, Vec<String>) {
         let mut files = Vec::new();
+        let mut new_events = Vec::new();
         let mut st = self.lock();
         let now = Local::now().naive_local();
         let mut changed = false;
@@ -3119,9 +3121,13 @@ impl Engine {
                         Some(at) if at < now && event.enabled => {
                             st.arrived_late.push((event.id, at));
                             self.log(&format!("RadiQ Online: new: \"{}\" at {}, {} s ago: it plays now", event.name, at.format("%H:%M:%S"), (now - at).num_seconds()));
+                            new_events.push(format!("{} (now)", event.name));
                         }
                         Some(at) if at.date() <= now.date() + Duration::days(1) => {
                             self.log(&format!("RadiQ Online: new: \"{}\" at {}", event.name, at.format("%Y-%m-%d %H:%M")));
+                            let day = if at.date() == now.date() { "" } else { " tomorrow" };
+                            let name = if event.name.contains(&at.format("%H:%M").to_string()) { event.name.clone() } else { format!("{} {}", event.name, at.format("%H:%M")) };
+                            new_events.push(format!("{name}{day}"));
                         }
                         _ => {
                             if let Some(at) = event.next_at_or_after(now - Duration::days(1)).filter(|at| *at < now) {
@@ -3149,7 +3155,7 @@ impl Engine {
         }
         drop(st);
         self.loudness.request(&files, true);
-        desktop_off
+        (desktop_off, new_events)
     }
 
     /// The link turned off: its breaks go (RadiQ Desktop's events, turned off by it, come back on).

@@ -274,6 +274,9 @@ struct Status {
     downloads: (usize, usize),
     /// Today's and tomorrow's ad breaks as made: (when, name, ads, hard), soonest first.
     upcoming: Vec<(NaiveDateTime, String, usize, bool)>,
+    /// What the last sync brought that is new (today's and tomorrow's events), and when: the status bar says so.
+    new_events: Vec<String>,
+    new_at: Option<String>,
 }
 
 pub struct Online {
@@ -381,6 +384,7 @@ impl Online {
         let wanted = wanted_ads(&stored.blocks, Local::now().date_naive());
         let missing: Vec<&str> = stored.ads.values().filter(|a| wanted.contains(&a.id) && a.file.is_none())
             .map(|a| a.title.as_str()).collect();
+        let booked = week_ads(&stored.blocks);
         json!({
             "enabled": config.enabled,
             "connected": if config.enabled { status.connected } else { None },
@@ -395,6 +399,11 @@ impl Online {
             "clients": stored.clients.len(),
             "ads": stored.ads.len(),
             "ads_ready": stored.ads.values().filter(|a| a.file.is_some()).count(),
+            // the ads booked this week (only these are downloaded) and how many of them are ready
+            "ads_booked": booked.len(),
+            "ads_booked_ready": stored.ads.values().filter(|a| booked.contains(&a.id) && a.file.is_some()).count(),
+            "new_events": status.new_events,
+            "new_at": status.new_at,
             "missing": missing,
             "plays_waiting": self.outbox.lock().unwrap().len(),
             "desktop_events_off": status.desktop_off,
@@ -406,6 +415,66 @@ impl Online {
                 .map(|b| json!({"at": b.0.format("%Y-%m-%dT%H:%M:%S").to_string(), "name": b.1, "ads": b.2, "hard": b.3})),
             "program_now": on_air(&stored.programs, Local::now().naive_local()).map(|p| json!({"id": p.id, "name": p.name, "start": p.start, "end": p.end, "presenters": p.presenters})),
         })
+    }
+
+    /// GET /api/online/ads: every ad RadiQ Online lists for the station, as kept on this PC (RadiQ Bridge's Ads window):
+    /// its client, length (from its bookings), file and whether it is ready (or why not), its size and when it came,
+    /// how often it is booked this week and when it plays next.
+    pub fn ads_json(&self) -> Value {
+        let stored = self.stored.lock().unwrap();
+        let now = Local::now().naive_local();
+        let mut seconds: HashMap<u64, f64> = HashMap::new();
+        let mut booked: HashMap<u64, usize> = HashMap::new();
+        let mut next: HashMap<u64, NaiveDateTime> = HashMap::new();
+        for block in &stored.blocks {
+            let at = NaiveDate::parse_from_str(block["date"].as_str().unwrap_or(""), "%Y-%m-%d").ok()
+                .zip(parse_time(block["time"].as_str().unwrap_or("")))
+                .map(|(d, t)| d.and_time(t));
+            for event in block["events"].as_array().into_iter().flatten() {
+                let Some(id) = number(&event["ad_id"]) else { continue };
+                *booked.entry(id).or_default() += 1;
+                if let Some(s) = event["ad_duration"].as_f64().or_else(|| event["ad_duration"].as_str().and_then(|s| s.trim().parse().ok())) {
+                    seconds.insert(id, s);
+                }
+                let own = event["start_time"].as_str().and_then(parse_time).zip(at).map(|(t, at)| at.date().and_time(t)).or(at);
+                if let Some(at) = own.filter(|at| *at >= now) {
+                    next.entry(id).and_modify(|n| *n = (*n).min(at)).or_insert(at);
+                }
+            }
+        }
+        let ads: Vec<Value> = stored.ads.values().map(|ad| {
+            let file = ad.file.as_deref().or(ad.studio_path.as_deref());
+            let meta = file.and_then(|f| std::fs::metadata(f).ok());
+            let here = ad.file.as_deref().is_some_and(|f| Path::new(f).is_file());
+            let count = booked.get(&ad.id).copied().unwrap_or(0);
+            let state = if here {
+                "ready"
+            } else if ad.problem.is_some() {
+                "problem"
+            } else if count == 0 {
+                "not_booked"
+            } else if ad.category == "program" && ad.studio_path.is_some() {
+                "missing"   // a program's recording not found where RadiQ Online says it is
+            } else {
+                "waiting"   // booked: it downloads with the next sync
+            };
+            json!({
+                "id": ad.id,
+                "title": ad.title,
+                "category": ad.category,
+                "client": ad.client.and_then(|c| stored.clients.get(&c)).map(|c| c.name.clone()),
+                "file": ad.file.clone().or_else(|| ad.studio_path.clone()),
+                "state": state,
+                "problem": ad.problem,
+                "size": meta.as_ref().filter(|_| here).map(|m| m.len()),
+                "downloaded": meta.as_ref().filter(|_| here).and_then(|m| m.modified().ok())
+                    .map(|t| chrono::DateTime::<Local>::from(t).format("%Y-%m-%dT%H:%M:%S").to_string()),
+                "seconds": seconds.get(&ad.id),
+                "booked_week": count,
+                "next": next.get(&ad.id).map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
+            })
+        }).collect();
+        json!({"ads": ads, "folder": self.dir.join("ads").to_string_lossy(), "last_sync": stored.last_sync})
     }
 
     /// GET /api/online/profile: the station's profile as synced (null before the first sync).
@@ -811,6 +880,16 @@ pub fn test(config: &OnlineConfig) -> Value {
 }
 
 /// The ads today's and tomorrow's breaks hold.
+/// The ads booked anywhere in the week held (only these are downloaded).
+fn week_ads(blocks: &[Value]) -> std::collections::HashSet<u64> {
+    blocks.iter().flat_map(|b| b["events"].as_array().cloned().unwrap_or_default()).filter_map(|e| number(&e["ad_id"])).collect()
+}
+
+/// "15:35" or "15:35:00".
+fn parse_time(text: &str) -> Option<chrono::NaiveTime> {
+    chrono::NaiveTime::parse_from_str(text, "%H:%M:%S").or_else(|_| chrono::NaiveTime::parse_from_str(text, "%H:%M")).ok()
+}
+
 fn wanted_ads(blocks: &[Value], today: NaiveDate) -> std::collections::HashSet<u64> {
     let dates = [today.to_string(), (today + chrono::Duration::days(1)).to_string()];
     blocks
@@ -1167,7 +1246,20 @@ pub fn sync(engine: &crate::player::Engine, config: &OnlineConfig) {
             set_error(engine, Some(e), Some(reached));
         }
     }
+    let new_before = online.status.lock().unwrap().new_at.clone();
     apply(engine, config); // from the copy here, synced or not
+    {
+        // what this sync brought, in its message ("1 new: Ad break 15:35")
+        let mut status = online.status.lock().unwrap();
+        if status.new_at != new_before && !status.new_events.is_empty() {
+            let names = status.new_events.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            let more = status.new_events.len().saturating_sub(3);
+            let line = format!(", {} new: {names}{}", status.new_events.len(), if more > 0 { format!(" and {more} more") } else { String::new() });
+            if let Some(message) = status.message.as_mut() {
+                message.push_str(&line);
+            }
+        }
+    }
     if online.status.lock().unwrap().error.is_none() && config.delete_unused {
         let deleted = clear_unused(engine);
         if deleted > 0 {
@@ -1344,8 +1436,12 @@ pub fn apply(engine: &crate::player::Engine, config: &OnlineConfig) {
         }
         *kept = links;
     }
-    let desktop_off = engine.set_online_events(events);
+    let (desktop_off, new_events) = engine.set_online_events(events);
     let mut status = online.status.lock().unwrap();
+    if !new_events.is_empty() {
+        status.new_at = Some(iso_now());
+        status.new_events = new_events;
+    }
     status.applied_for = Some(today);
     status.breaks = breaks;
     status.upcoming = upcoming;
