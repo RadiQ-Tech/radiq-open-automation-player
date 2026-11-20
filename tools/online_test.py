@@ -60,6 +60,7 @@ class Fake(BaseHTTPRequestHandler):
     clients = []
     plays, statuses, downloads = [], [], []
     down = False          # played/ads answers 503
+    offline = False       # every request answers 503 (no internet)
     # RadiQ OnAir
     terms_accepted = []
     devices = []
@@ -81,6 +82,8 @@ class Fake(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def route(self, method):
+        if Fake.offline:
+            return self.reply(503, {"message": "offline"})
         url = urllib.parse.urlsplit(self.path)
         if url.path.startswith("/files/"):
             name = urllib.parse.unquote(url.path[len("/files/"):])
@@ -338,6 +341,25 @@ def window_checks(appdata, results):
                          and any(c[3] == "Read" for c in cells) and any(c[3] == "Missed" for c in cells) and late_row
                          and "5</b> played" in window.ads_summary.text() and "missed" in window.ads_summary.text(),
                          (cells, window.ads_summary.text())))
+    # the line across the window about missed ads (linked directly only); ✕ hides it until more are missed
+    banner = pump(lambda: window.missed_banner.isVisibleTo(window), 12.0)
+    banner_text = window.missed_text.text()
+    window.hide_missed_banner()
+    window.ads_shown = None
+    window.refresh_lists()
+    pump(lambda: False, 2.5)
+    stays_hidden = not window.missed_banner.isVisibleTo(window)
+    window.missed_hidden = 0
+    window.online_linked = False
+    window.show_missed_banner(call("GET", "/online/today")[1])
+    unlinked_hidden = not window.missed_banner.isVisibleTo(window)
+    window.online_linked = True
+    window.show_missed_banner(call("GET", "/online/today")[1])
+    back = window.missed_banner.isVisibleTo(window)
+    results.append(check("a line across the main window about missed ads (how many, which breaks); ✕ hides it until more; "
+                         "not when RadiQ Online isn't linked",
+                         banner and "1 ad missed today" in banner_text and "break" in banner_text and stays_hidden and unlinked_hidden and back,
+                         (banner, banner_text, stays_hidden, unlinked_hidden, back)))
     # Play next on a missed ad, from the window: the buttons only with a missed one chosen; then "To play late"
     off_before = not window.missed_next.isEnabled()
     missed_row = next(r for r in range(window.ads_table.rowCount()) if window.ads_table.item(r, 3).text() == "Missed")
@@ -352,6 +374,18 @@ def window_checks(appdata, results):
                          and "reported to RadiQ Online" in window.missed_note.text(),
                          (off_before, on_after, marked, [q.get("event_name") for q in late_queued], window.missed_note.text())))
     for q in late_queued:
+        call("DELETE", f"/queue/{q['id']}")
+    # the line's Play them next: every missed ad (asks first), then the line goes
+    pump(lambda: any(window.ads_table.item(r, 3).text() == "Missed" for r in range(window.ads_table.rowCount())), 12.0)
+    real_question = w.QMessageBox.question
+    w.QMessageBox.question = lambda *a, **k: w.QMessageBox.StandardButton.Yes
+    window.play_all_missed()
+    w.QMessageBox.question = real_question
+    gone = pump(lambda: not window.missed_banner.isVisibleTo(window), 12.0)
+    all_queued = [q for q in call("GET", "/queue")[1] if (q.get("event_name") or "").endswith("(late)")]
+    results.append(check("...its Play them next: every missed ad after what is on air, then the line goes",
+                         gone and len(all_queued) == 1, (gone, [q.get("event_name") for q in all_queued])))
+    for q in all_queued:
         call("DELETE", f"/queue/{q['id']}")
     table = w.ProgramsDialog(window)
     listed = pump(lambda: table.table.rowCount() == 2)
@@ -850,6 +884,27 @@ def main():
                                 "events": [{"ad_id": 2, "transaction_detail_id": 16}]})
             call("POST", "/online/sync")
             wait(lambda: call("GET", "/online/today")[1]["counts"]["missed"] >= 1, 20)
+            # a restart without internet: the missed ad listed at once (the breaks from the copy here), those that
+            # aired still not missed
+            before = call("GET", "/online/today")[1]["counts"]
+            call("POST", "/quit", {})
+            engine.wait(10)
+            Fake.offline = True
+            engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
+                                      env=dict(os.environ, RADIQ_UNUSED_GRACE_SECONDS=str(GRACE)),
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            started = time.monotonic()
+            wait(lambda: call("GET", "/status")[0] == 200, 10)
+            at_once = wait(lambda: call("GET", "/online/today")[1]["counts"]["missed"] >= 1, 5)
+            seconds = time.monotonic() - started
+            after = call("GET", "/online/today")[1]["counts"]
+            Fake.offline = False
+            call("POST", "/online/sync")   # back online: a clean sync for what follows
+            wait(lambda: (st := call("GET", "/online")[1]["state"]) and not st.get("syncing") and not st.get("error") and st.get("connected"), 30)
+            results.append(check("after a restart without internet, today's missed ads are listed at once (from the copy on "
+                                 "this PC), the ones that aired not",
+                                 bool(at_once) and seconds < 6 and after["missed"] == before["missed"] and after["played"] == before["played"],
+                                 (before, after, round(seconds, 1))))
 
         # RadiQ OnAir through the engine (the key stays in it)
         status_code, status = call("GET", "/online/phone/status")

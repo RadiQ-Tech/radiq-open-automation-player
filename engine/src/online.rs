@@ -1017,6 +1017,14 @@ fn event(key: &str, name: &str, time: &str, weekday: u32, day: &str, files: Vec<
 /// after midnight.
 pub fn run(engine: Arc<crate::player::Engine>) {
     let online = &engine.online;
+    // at once, from the copy on this PC: today's breaks and what each should have had (Ads today's missed ones right
+    // after a start, and without internet), before the first sync
+    {
+        let config = engine.config.lock().unwrap().online.clone();
+        if config.enabled && !online.stored.lock().unwrap().blocks.is_empty() {
+            apply(&engine, &config);
+        }
+    }
     let mut next_sync = Instant::now();
     let mut next_status = Instant::now();
     loop {
@@ -1289,13 +1297,22 @@ pub fn apply(engine: &crate::player::Engine, config: &OnlineConfig) {
         .filter_map(|e| Some((e.next_at_or_after(midnight)?, e.name.clone(), e.files.len(), e.hard))).collect();
     upcoming.sort();
     {
+        // what was already reported stays claimed: from the lists before, and (after a restart) today's reported plays
+        let reported: std::collections::HashSet<(String, String)> = online.today.lock().unwrap().iter()
+            .map(|r| (text(&r["transaction_detail_id"]) + "/" + &text(&r["ad_id"]), text(&r["break_time"]))).collect();
+        let day = today.to_string();
         let mut kept = online.links.lock().unwrap();
-        // what was already reported stays claimed
         let mut links = links;
         for (key, link) in links.iter_mut() {
             if let Some(old) = kept.get(key) {
                 for (entry, was) in link.entries.iter_mut().zip(old.entries.iter()) {
                     entry.claimed = was.claimed && was.file == entry.file;
+                }
+            }
+            if key.starts_with(&day) {
+                for entry in link.entries.iter_mut() {
+                    let id = (entry.detail.map(|d| d.to_string()).unwrap_or_default() + "/" + &entry.ad_id.to_string(), link.break_time.clone());
+                    entry.claimed |= reported.contains(&id);
                 }
             }
         }
