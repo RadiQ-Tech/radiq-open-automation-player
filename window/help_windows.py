@@ -316,7 +316,8 @@ RadiQ Online as aired only when the presenter presses <b>Done reading</b> (closi
 nobody read shows <b>Missed</b> in Ads today. So for mentions, turn the scripts on. Also there, each off unless turned on: the music lowered while it is shown (how far;
 60 dB: silent) and back up at Done reading, and mic 1 opened while it is shown. Jingle buttons and the mic aren't
 lowered.</li>
-<li>The <b>programs timetable</b> comes too (<i>Tools › Programs timetable</i>, the one on air now in green): each ad's
+<li>The <b>programs timetable</b> comes too (<i>Tools › Programs timetable</i>: the week with the days across and a row per time slot, each program with
+its presenters, today's column marked and the one on air now in green): each ad's
 proof of play names the program it aired in. Programs are made in RadiQ Online.</li>
 <li>While linked, RadiQ Bridge's own events in this player are turned off, or every ad would air twice; turn off
 RadiQ Bridge's link to this player.</li>

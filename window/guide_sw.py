@@ -323,7 +323,8 @@ reading</b> (kuifunga kwa ✕ hakuhesabiwi); isiyosomwa inaonekana <b>Missed</b>
 mentions, washa scripts. Pia hapo, kila kimoja
 kimezimwa kisipowashwa: muziki kushushwa wakati inaonyeshwa (kiasi gani; dB 60: kimya) na kurudi kwenye Done
 reading, na kufungua mic 1 wakati inaonyeshwa. Vitufe vya jingle na mic havishushwi.</li>
-<li><b>Ratiba ya vipindi</b> inakuja pia (<i>Tools › Programs timetable</i>, kipindi kilicho hewani sasa kwa kijani):
+<li><b>Ratiba ya vipindi</b> inakuja pia (<i>Tools › Programs timetable</i>: wiki nzima, siku kwa upana na safu kwa kila muda, kila kipindi na
+watangazaji wake, safu ya leo imewekwa alama na kipindi kilicho hewani sasa kwa kijani):
 uthibitisho wa kupigwa wa kila tangazo unataja kipindi lilichopigwa ndani yake. Vipindi vinatengenezwa ndani ya RadiQ
 Online.</li>
 <li>Ikiwa imeunganishwa, matukio ya RadiQ Bridge ndani ya player hii yanazimwa, la sivyo kila tangazo
