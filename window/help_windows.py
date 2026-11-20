@@ -614,6 +614,22 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.20.0", "2026-11-20", [
+        "Taking over from RadiQ Bridge or the older RadiQ app: Options › RadiQ Online › Import from an earlier RadiQ… "
+        "takes its RadiQ Online link and the ad files it downloaded, so nothing is typed or downloaded again.",
+        "RadiQ Online and RadiQ Bridge one step away: Settings › RadiQ Online… (Ctrl+Shift+O) and RadiQ Bridge… "
+        "(Ctrl+Shift+B); the bottom bar shows RadiQ Online even before it is linked.",
+        "Tools › RadiQ Online ads…: every ad, whether it is on this PC, its client, when it is booked and plays next, "
+        "with Listen; the bottom bar follows each sync and says what it brought.",
+        "A break booked in RadiQ Online a few minutes before its time now airs as soon as the sync brings it.",
+        "The silence alarm can send its SMS from the studio phone paired in OnAir Phone (no SMS account needed).",
+        "The Programs timetable is a week, as in RadiQ Bridge: the days across, each program with its presenters, "
+        "today and the program on air marked.",
+        "Break recordings name the ads as RadiQ Online does, and two breaks close together share one recording.",
+        "The missed-ads line across the main window is off by default (Options › RadiQ Online › Missed ads).",
+        "Smaller fixes: OnAir Phone's client SMS wording box and list, tables' text, multi-line cells.",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.19.0", "2026-11-20", [
         "RadiQ Online linked directly: a station on RadiQ Player needs no RadiQ Bridge. Options › RadiQ Online "
         "syncs the ads, the week of breaks, the programs timetable and the station's profile, downloads and checks "
