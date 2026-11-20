@@ -4232,8 +4232,8 @@ class StudioWindow(QMainWindow):
         self.missed_play = make_button("Play them next", self.play_all_missed)
         self.missed_play.setToolTip("All of today's missed ads, after what is on air; each reported to RadiQ Online as it airs")
         hide = QPushButton("✕")
-        hide.setFlat(True)
-        hide.setFixedWidth(28)
+        hide.setObjectName("missed_close")
+        hide.setFixedSize(32, 30)
         hide.setToolTip("Hide this until more ads are missed (they stay in Ads today)")
         hide.clicked.connect(self.hide_missed_banner)
         for widget in (show, self.missed_play, hide):
