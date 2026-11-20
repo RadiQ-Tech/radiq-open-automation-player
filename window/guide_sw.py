@@ -242,8 +242,10 @@ taarifa zinatumwa.</p>
 <p>Kichupo cha <b>E-mail</b> kinatuma taarifa kwa barua pepe: chagua <b>Provider</b> (Gmail, Outlook, Microsoft 365,
 Yahoo) na server inajazwa; kwa Gmail nenosiri ni app password kutoka Google Account › Security › App passwords. Kichupo cha <b>SMS</b> kinazituma kwa SMS: chagua <b>Service</b>
 (Africa's Talking, Beem Africa, NextSMS, Twilio, Infobip, au <i>Other</i>: huduma yoyote inayotuma kwa anwani ya wavuti,
-yenye {to} na {message} ndani yake) na ujaze inachoomba (akaunti yenye salio). Namba ziwe na msimbo wa nchi:
-+255712345678. Mstari ulio kando ya <b>Send a test alert</b> unasema nani
+yenye {to} na {message} ndani yake) na ujaze inachoomba (akaunti yenye salio). Simu ya studio ikishaunganishwa
+(Tools › OnAir Phone), <i>OnAir Phone (the studio phone)</i> inaonekana pia: simu inatuma taarifa kwa laini yake
+kupitia RadiQ Online, hivyo hakuna akaunti ya SMS inayohitajika, ni salio la simu tu; inaulizwa <b>Send to</b> pekee.
+Namba ziwe na msimbo wa nchi: +255712345678. Mstari ulio kando ya <b>Send a test alert</b> unasema nani
 anaambiwa (kitufe kinabonyezeka akiwepo mtu); kinahifadhi na kuzijaribu zote.</p>"""),
     ("options", "Mipangilio", """
 <p><i>Settings › Options…</i> (Ctrl+,) ina:</p>

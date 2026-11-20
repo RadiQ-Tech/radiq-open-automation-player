@@ -240,7 +240,8 @@ Everything is JSON. Errors come back with a 4xx status and `{"error": "..."}`. W
   gateway taking the same request), "beem" (`username` the API key, `api_key` the secret key), "nextsms" (username,
   password), "twilio" (Account SID, auth token; `sender_id` the From number, needed; one request per number),
   "infobip" (`api_key`; `url` the account's base URL, e.g. xxxxx.api.infobip.com) or "other" (`url` with `{to}` and
-  `{message}`, a GET per number); `to` in the +255... form; `sender_id` when the account has one). Each is
+  `{message}`, a GET per number) or "onair" (the studio phone paired in OnAir Phone sends it from its SIM: only `to`;
+  the engine POSTs RadiQ Online's `phone/alert-sms` {numbers, text}, which queues it for the phone); `to` in the +255... form; `sender_id` when the account has one). Each is
   sent in its own thread; a failure is logged.
 - `listen_url`: the station's public stream, listened to like a listener does (curl into the
   decoder: MP3, AAC, Ogg; reconnecting after 1 s, then every 5 s). While playing, the stream quieter

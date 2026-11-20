@@ -630,6 +630,24 @@ def window_checks(media, appdata, engine, results):
                          and other == (False, False, True, False) and other_body["provider"] == "other"
                          and other_body["username"] == "" and "api_key" not in other_body and other_body["url"].endswith("{message}") and other_told,
                          (twilio, twilio_body, other, other_body, other_told)))
+    # the studio phone (OnAir Phone) as the SMS service: listed only once a phone is paired; no account fields
+    unpaired = w.SilenceDialog({"enabled": True}, api=StreamsApi()).sms_provider.findData("onair")
+
+    class PairedApi:
+        def call(self, method, path, body=None, done=None):
+            done({"devices": [{"device_id": "p1", "online": True}]} if path == "/online/phone/status" else {}, None)
+    alarm = w.SilenceDialog({"enabled": True}, api=PairedApi())
+    alarm.sms_provider.setCurrentIndex(alarm.sms_provider.findData("onair"))
+    alarm.sms_to.setText("+255711000001")
+    hidden = [alarm.sms_form.isRowVisible(f) for f in (alarm.sms_user, alarm.sms_key, alarm.sms_address, alarm.sms_sender)]
+    onair_body = alarm.alert()["sms"]
+    onair_told = alarm.test_result.text()
+    alarm.close()
+    results.append(check("Silence alarm › SMS: the OnAir Phone listed once a studio phone is paired (not before); only Send to "
+                         "asked; who is told says it",
+                         unpaired == -1 and hidden == [False] * 4 and onair_body["provider"] == "onair"
+                         and onair_body["to"] == ["+255711000001"] and "SMS to 1 phone by the OnAir Phone" in onair_told,
+                         (unpaired, hidden, onair_body, onair_told)))
     results.append(check("Silence alarm: who is told shown live (no one: Send a test alert off; e-mail once it has a password); "
                          "Provider fills in the server (Gmail 587 STARTTLS, Yahoo 465 SSL); a number without its country code and "
                          "what isn't an address warned; the alarm off said",

@@ -67,6 +67,7 @@ class Fake(BaseHTTPRequestHandler):
     devices = []
     feed = []             # events with received_at
     corrections = []
+    alert_sms = []
     sms_settings = {"enabled": False, "notice_minutes": 2, "language": "sw", "template": "Tangazo lako {ad} litarushwa baada ya dakika {minutes}.",
                     "custom": False, "templates": {"sw": "Tangazo lako {ad} litarushwa baada ya dakika {minutes}.", "en": "Your ad {ad} airs in {minutes} minutes."},
                     "defaults": {"sw": "Tangazo lako {ad} litarushwa baada ya dakika {minutes}.", "en": "Your ad {ad} airs in {minutes} minutes."},
@@ -179,6 +180,11 @@ class Fake(BaseHTTPRequestHandler):
         if (method, path) == ("GET", "phone/sms-jobs"):
             return self.reply(200, {"jobs": [{"id": "j1", "block": 10, "client": "Soda Ltd", "ad": "Soda", "number": "+255711000000",
                                               "status": "delivered", "air_at": datetime.now().astimezone().isoformat(), "corrected": True}]})
+        if (method, path) == ("POST", "phone/alert-sms"):
+            if not Fake.devices:
+                return self.reply(409, {"message": "No OnAir Phone is paired: pair the studio phone first (Tools > OnAir Phone)"})
+            Fake.alert_sms.append(body)
+            return self.reply(200, {"queued": len(body["numbers"])})
         if (method, path) == ("POST", "phone/sms-jobs/correct"):
             Fake.corrections.append({**body, "told_at": time.time()})
             return self.reply(200, {"changed": 1})
@@ -853,6 +859,22 @@ def main():
                              (Fake.corrections, expected)))
         waiting = wait(lambda: call("GET", "/online")[1]["state"]["plays_waiting"] == 0, 10)
         results.append(check("...and none waits once RadiQ Online took them", bool(waiting)))
+
+        # the silence alarm's SMS by the studio phone: no SMS account, RadiQ Online queues it for the paired phone
+        saved = call("GET", "/silence")[1]
+        code, _ = call("POST", "/silence", {**saved, "sms": {"provider": "onair", "to": ["+255711000001", "+255711000002"]}})
+        tested = call("POST", "/silence/test", {})[1]
+        devices, Fake.devices = Fake.devices, []
+        unpaired = call("POST", "/silence/test", {})[1]
+        Fake.devices = devices
+        sent = Fake.alert_sms[:1]
+        results.append(check("the silence alarm's SMS by the OnAir Phone: saved without an account, the test alert sent through "
+                             "RadiQ Online to both numbers (POST phone/alert-sms); with no phone paired its reason told",
+                             code == 200 and tested.get("sms") == "sent" and len(Fake.alert_sms) == 1
+                             and sent[0]["numbers"] == ["+255711000001", "+255711000002"] and "test alert" in sent[0]["text"]
+                             and "No OnAir Phone is paired" in str(unpaired.get("sms")),
+                             (code, tested, unpaired, Fake.alert_sms)))
+        call("POST", "/silence", saved)
 
         # synced again: "unchanged" (the version held is sent), the events kept as they were
         ids = sorted(e["id"] for e in online_events())

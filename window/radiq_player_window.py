@@ -3024,6 +3024,12 @@ SMS_PROVIDERS = {
               "note": "Any SMS service that sends with a web address: put {to} and {message} in it, e.g. "
                       "https://sms.example.co.tz/send?user=X&key=Y&to={to}&text={message}. It is called once for each "
                       "number. The address stays on this PC."},
+    # listed only once a studio phone is paired (Tools › OnAir Phone), or when it is already the one chosen
+    "onair": {"name": "OnAir Phone (the studio phone)",
+              "user": None, "key": None, "address": None, "sender": None,
+              "note": "The studio phone paired in Tools › OnAir Phone sends each alert from its own SIM, through RadiQ Online: "
+                      "no SMS account, only the phone's airtime. RadiQ Online must be linked and the phone online (if the "
+                      "internet is down, the alert waits)."},
 }
 
 
@@ -3208,8 +3214,10 @@ class SilenceDialog(QDialog):
         form = QFormLayout(page)
         self.sms_form = form
         self.sms_provider = QComboBox()
+        paired = [d for d in (getattr(parent, "phone_devices", None) or []) if isinstance(d, dict)]
         for key, setup in SMS_PROVIDERS.items():
-            self.sms_provider.addItem(setup["name"], key)
+            if key != "onair" or paired or self.sms_saved == "onair":
+                self.sms_provider.addItem(setup["name"], key)
         self.sms_provider.setCurrentIndex(max(0, self.sms_provider.findData(self.sms_saved)))
         form.addRow("Service", self.sms_provider)
         self.sms_user = QLineEdit(sms.get("username") or "")
@@ -3236,6 +3244,9 @@ class SilenceDialog(QDialog):
         self.sms_provider.currentIndexChanged.connect(lambda _: self.sms_service_changed())
         self.sms_service_changed()
         tabs.addTab(page, "SMS")
+        if api is not None and self.sms_provider.findData("onair") < 0:
+            # the main window asks every 30 s: ask now too, so a phone paired a moment ago is listed
+            api.call("GET", "/online/phone/status", done=self.phones_known)
 
         bottom = QHBoxLayout()
         self.test = make_button("Send a test alert")
@@ -3274,6 +3285,12 @@ class SilenceDialog(QDialog):
         else:
             self.smtp_server.setFocus()
 
+    def phones_known(self, answer, error):
+        """A studio phone is paired: the OnAir Phone becomes one of the SMS services."""
+        if error or not (answer or {}).get("devices") or self.sms_provider.findData("onair") >= 0:
+            return
+        self.sms_provider.addItem(SMS_PROVIDERS["onair"]["name"], "onair")
+
     def sms_service_changed(self):
         """The SMS tab shows the fields the chosen service needs, named as it names them."""
         provider = self.sms_provider.currentData()
@@ -3304,7 +3321,8 @@ class SilenceDialog(QDialog):
         key = self.sms_key.text().strip() or (self.has_api_key and self.sms_provider.currentData() == self.sms_saved)
         if phones and (not service["user"] or self.sms_user.text().strip()) and (not service["key"] or key) \
                 and (not service["address"] or self.sms_address.text().strip()):
-            told.append(f"SMS to {len(phones)} phone{'' if len(phones) == 1 else 's'}")
+            told.append(f"SMS to {len(phones)} phone{'' if len(phones) == 1 else 's'}"
+                        + (" by the OnAir Phone" if self.sms_provider.currentData() == "onair" else ""))
         return told
 
     @staticmethod
