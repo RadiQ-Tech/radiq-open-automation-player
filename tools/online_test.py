@@ -822,6 +822,12 @@ def main():
                              and abs((at(rows[1]) - log.get("1-soda.wav", datetime.min)).total_seconds()) < 0.002
                              and len({r["uuid"] for r in rows}) == 2,
                              (rows, log)))
+        # its recording (on by default) names the ads by their RadiQ Online names, not their files
+        take = wait(lambda: next((t for t in call("GET", "/recordings")[1].get("recordings", [])
+                                  if t.get("name") == f"Ad break {on_air.strftime('%H:%M')}"), None), 20) or {}
+        results.append(check("the break's recording names its ads as RadiQ Online does (Bank, Soda), not by file",
+                             [i.get("title") for i in take.get("items", [])][:2] == ["Bank", "Soda"],
+                             [(i.get("title"), Path(i.get("file", "")).name) for i in take.get("items", [])]))
         script = (call("GET", "/scripts")[1] or [{}])[-1]
         unread = list(read)   # shown, not yet read: nothing reported
         code, first = call("POST", f"/scripts/{script.get('id')}/read", {})

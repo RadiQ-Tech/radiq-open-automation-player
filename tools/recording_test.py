@@ -92,6 +92,16 @@ def main():
             results.append(check("...the sound in it is the break's: the song before, the loud ad, the quiet ad, the song after",
                                  abs(parts[0] - 0.24) < 0.05 and abs(parts[1] - 0.49) < 0.06 and abs(parts[2] - 0.12) < 0.04
                                  and abs(parts[3] - 0.24) < 0.05, parts))
+        # a break that starts while another is still on air (cut into it): one recording, both breaks named
+        at = (datetime.now() + timedelta(seconds=6)).replace(microsecond=0)
+        call("POST", "/events", {"name": "Break A", "time": at.strftime("%H:%M:%S"), "hard": True, "files": [str(media / "loud ad.wav")]})
+        call("POST", "/events", {"name": "Break B", "time": (at + timedelta(seconds=2)).strftime("%H:%M:%S"), "hard": True,
+                                 "files": [str(media / "quiet ad.wav")]})
+        joined = wait(lambda: next((t for t in call("GET", "/recordings")[1].get("recordings", []) if "Break A" in t.get("name", "")), None),
+                      (at - datetime.now()).total_seconds() + 20) or {}
+        results.append(check("a break starting while another is on air: one recording, both named (\"Break A + Break B\")",
+                             joined.get("name") == "Break A + Break B" and len(joined.get("items", [])) == 2,
+                             (joined.get("name"), [i.get("title") for i in joined.get("items", [])])))
         # the settings
         code, answer = call("POST", "/recordings/settings", {"keep_days": 60, "folder": str(work / "proof")})
         wrong = [call("POST", "/recordings/settings", body)[0] for body in ({"keep_days": 0}, {"kbps": 100}, {"enabled": "yes"})]

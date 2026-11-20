@@ -158,7 +158,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/break_check_test.py` - the check before each break (port 9338, a local webhook on 9337): missing, empty and
   cut-short files found 5 min before, one 40 min off not yet, told once (webhook), mended goes, 0 off, 500 refused: 7 checks.
 - `python tools/recording_test.py` - break recordings (port 9336): on by default, a day older than kept deleted, a break
-  recorded 5 s before to 5 s after with its ads' offsets, the sound in it (waveform), the settings, off: 6 checks.
+  recorded 5 s before to 5 s after with its ads' offsets, the sound in it (waveform), a break cutting into another (one recording, both named), the settings, off: 7 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
   left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
@@ -172,7 +172,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
   profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off); OnAir Phone opens at Phones; a jingle group for a program (picked from the timetable, shown while it is on air); the music dipped while a script is shown; a mention reported only once read (Done reading); the group window's program first, hidden when not linked; a group for a program not on air now not left shown, programs listed with their days; a missed ad played late (next, now, reported played with its break's time; the window's Play next, To play late, Played late); missed ads listed at once after a restart without internet (`online::run` applies the copy here first); the main window's missed-ads line (linked only, ✕ until more, Play them next); the check before a break names a booked ad not downloaded; a break that comes with a sync after its time played at once (`ARRIVED_LATE_SECONDS`, 5 min; `State::arrived_late`, `run_schedule`); GET /api/online/ads (`Online::ads_json`) and
   Tools › RadiQ Online ads… (`online_ads.py`, like RadiQ Bridge's Ads window), the status bar's sync line (`online_ads.sync_text`),
-  a sync naming what is new (`Status::new_events`), the missed-ads line off by default (window.json `missed_line`): 63 checks.
+  a sync naming what is new (`Status::new_events`), the missed-ads line off by default (window.json `missed_line`), a break recording naming its ads by RadiQ Online's names (`Online::ad_title`): 64 checks.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
   (offscreen): the list, Back up now, Restore… restarting the engine and the window told: 8 checks.

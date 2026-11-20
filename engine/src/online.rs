@@ -651,6 +651,15 @@ impl Online {
         (titles, left_out)
     }
 
+    /// The RadiQ Online name of the ad whose file this is (a break recording's items: "DSTV Bampa to Bampa", not
+    /// "27-1742627232_DSTV - Bampa to bampa Jingle - Mastered 2").
+    pub fn ad_title(&self, file: &str) -> Option<String> {
+        let file = file.to_lowercase();
+        self.stored.lock().unwrap().ads.values()
+            .find(|a| a.file.as_deref().or(a.studio_path.as_deref()).is_some_and(|f| f.to_lowercase() == file))
+            .map(|a| a.title.clone()).filter(|t| !t.is_empty())
+    }
+
     /// A break's ad not yet reported (missed): its file, category and title, to air late (`Engine::play_missed`).
     pub fn unreported(&self, key: &str, ad_id: u64, detail: Option<u64>) -> Option<(String, String, String)> {
         let links = self.links.lock().unwrap();

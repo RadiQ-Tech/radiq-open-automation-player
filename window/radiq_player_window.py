@@ -3967,10 +3967,12 @@ class RecordingsDialog(QDialog):
         top = QHBoxLayout()
         top.addWidget(QLabel("Day"))
         self.day = QComboBox()
+        self.day.setMinimumWidth(150)   # the whole date ("2026-11-20"), not "2026-11"
         self.day.currentIndexChanged.connect(lambda _: self.load(self.day.currentData()))
         top.addWidget(self.day)
         top.addStretch(1)
         self.folder_button = make_button("Open the folder", self.open_folder)
+        self.folder_button.setAutoDefault(False)   # an ordinary button (the dialog's default looked like the main one)
         top.addWidget(self.folder_button)
         layout.addLayout(top)
         self.table = QTableWidget(0, 4)
@@ -3991,13 +3993,26 @@ class RecordingsDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         self.listen_button = make_button("Listen", self.listen)
+        self.listen_button.setDefault(True)
         buttons.addWidget(self.listen_button)
         close = QPushButton("Close")
         close.clicked.connect(self.accept)
         buttons.addWidget(close)
         layout.addLayout(buttons)
         self.answer = {}
+        self.names = {}   # RadiQ Online's name for each ad file (recordings made before they were named so)
+        self.window.api.call("GET", "/online/ads", done=self.got_names)
         self.load(day)
+
+    def got_names(self, answer, error):
+        if error or not isinstance(answer, dict):
+            return
+        self.names = {(a.get("file") or "").lower(): a.get("title") for a in answer.get("ads") or [] if a.get("file")}
+        if self.answer:
+            self.loaded(self.answer, None)
+
+    def item_name(self, item):
+        return self.names.get((item.get("file") or "").lower()) or item.get("title") or ""
 
     def load(self, day):
         path = "/recordings" + (f"?date={day}" if day else "")
@@ -4023,12 +4038,15 @@ class RecordingsDialog(QDialog):
         chosen = None
         for row, take in enumerate(rows):
             items = take.get("items") or []
-            ads = ", ".join(f"{i.get('title')} ({studio.length_text(i.get('at_seconds'))})" for i in items)
+            names = [self.item_name(i) for i in items]
+            ads = f"{len(items)}: " + ", ".join(names) if len(items) > 1 else ", ".join(names)
+            # each one and where it starts in the recording, a line each
+            each = chr(10).join(f"{studio.length_text(i.get('at_seconds'))}   {n}" for i, n in zip(items, names))
             cells = [(take.get("started") or "")[11:19], take.get("name") or "", studio.length_text(take.get("seconds")), ads]
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, take.get("file"))
-                item.setToolTip(take.get("file") or "")
+                item.setToolTip(f"Where each starts in the recording:{chr(10)}{each}" if column == 3 and each else take.get("file") or "")
                 self.table.setItem(row, column, item)
             if self.select and take.get("file") == self.select:
                 chosen = row
@@ -4040,7 +4058,7 @@ class RecordingsDialog(QDialog):
             self.note.setText("Recording is off (Options › Events › Break recordings).")
         else:
             self.note.setText(f"{len(rows)} recording{'s' if len(rows) != 1 else ''} that day · kept {settings.get('keep_days', 30)} days "
-                              f"· {answer.get('folder', '')}. The times after each ad are where it starts in the recording.")
+                              f"· {answer.get('folder', '')}. Point at a break's ads to see where each starts in the recording.")
         self.listen_button.setEnabled(bool(rows))
 
     def chosen_file(self):
