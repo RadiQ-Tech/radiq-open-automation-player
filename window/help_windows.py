@@ -295,7 +295,12 @@ RadiQ Bridge's link to this player.</li>
 <p><b>Ads today</b> (a tab in the right column) lists today's ads: each one played or mention read, with its break,
 and whether RadiQ Online has its proof of play (<b>✓ Sent</b>, <b>Waiting</b> while the internet is down, or
 <b>Refused</b>); an ad whose break went by more than 5 minutes ago without it shows <b>Missed</b> in red. The tab is greyed
-until RadiQ Online is linked to this player: clicking it then says so, with <i>Link RadiQ Online…</i>.</p>"""),
+until RadiQ Online is linked to this player: clicking it then says so, with <i>Link RadiQ Online…</i>.</p>
+<p>A missed ad can still air today, by hand: choose it (Ctrl or Shift for several, or right-click › <i>Choose all
+missed</i>) and press <b>Play next</b> (after what is on air) or <b>Play now</b> (what is playing fades out, as for a
+break). It shows <b>To play late</b> until it airs, then <b>Played late</b>, and RadiQ Online gets it as played, with
+its break's time and the time it really aired. A missed mention opens its script again; it counts once the presenter
+presses Done reading.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir is the studio phone app: listeners' SMS and calls go from the phone to RadiQ Online, and RadiQ Player
 shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools › OnAir Phone…</i>.</p>

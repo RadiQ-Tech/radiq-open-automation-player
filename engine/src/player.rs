@@ -2147,6 +2147,114 @@ impl Engine {
         self.log(&format!("event \"{}\": a script to read on air ({})", event.name, files.len()));
     }
 
+    /// GET /api/online/today, with the missed ads queued to air late (or their script on screen, not read) marked.
+    pub fn online_today(&self) -> Value {
+        let pending = {
+            let st = self.lock();
+            let key_of = |id: Option<u64>| id.and_then(|id| st.events.iter().find(|e| e.id == id))
+                .filter(|e| e.source.as_deref() == Some(crate::online::SOURCE)).and_then(|e| e.key.clone());
+            let mut pending = std::collections::HashSet::new();
+            for item in st.queue.iter().chain(st.active.iter().filter(|a| !a.outgoing && a.deck.started_at().is_none()).map(|a| &a.item)) {
+                if let Some(key) = key_of(item.event_id) {
+                    pending.insert((key, item.file.to_lowercase()));
+                }
+            }
+            for script in st.scripts.iter().filter(|s| s["read"] != json!(true)) {
+                if let Some(key) = script["key"].as_str() {
+                    for file in script["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) {
+                        pending.insert((key.to_string(), file.to_lowercase()));
+                    }
+                }
+            }
+            pending
+        };
+        self.online.today_json(&pending)
+    }
+
+    /// POST /api/online/missed/play `{plays: [{key, ad_id, detail}], now}`: RadiQ Online ads a break went without, aired
+    /// late: as items of their own break's event (named "... (late)"), so each is played whole and reported to RadiQ Online
+    /// as played when it starts (the break's time, the real time it aired). `now`: at once (what is playing fades, as a
+    /// hard event); else next, after what is on air. A mention's script is shown again (reported at Done reading). One
+    /// already reported, queued or on screen is passed over (409 when nothing is left).
+    pub fn play_missed(&self, body: &Value) -> ApiResult {
+        let asked = body["plays"].as_array().filter(|p| !p.is_empty()).ok_or_else(|| bad("plays: the missed ads to play"))?;
+        let now_too = body["now"].as_bool().unwrap_or(false);
+        let pending = self.online_today()["plays"].as_array().cloned().unwrap_or_default().into_iter()
+            .filter(|p| p["status"] == "queued").map(|p| (p["key"].as_str().unwrap_or("").to_string(), p["ad_id"].as_u64(), p["detail"].as_u64())).collect::<Vec<_>>();
+        let mut st = self.lock();
+        let now = Local::now().naive_local();
+        // by break, in the order asked
+        let mut breaks: Vec<(Event, Vec<String>, Vec<String>)> = Vec::new();
+        let mut passed = 0;
+        for play in asked {
+            let key = play["key"].as_str().unwrap_or("").to_string();
+            let ad_id = play["ad_id"].as_u64().ok_or_else(|| bad("each play needs its key and ad_id"))?;
+            let detail = play["detail"].as_u64();
+            let Some((file, _category, _title)) = self.online.unreported(&key, ad_id, detail) else { passed += 1; continue };
+            if pending.iter().any(|(k, a, d)| *k == key && *a == Some(ad_id) && (detail.is_none() || *d == detail)) {
+                passed += 1;
+                continue;
+            }
+            let Some(event) = st.events.iter().find(|e| e.key.as_deref() == Some(key.as_str()) && e.source.as_deref() == Some(crate::online::SOURCE)).cloned() else {
+                passed += 1;
+                continue;
+            };
+            let sound = !crate::schedule::sounds(std::slice::from_ref(&file)).is_empty();
+            let slot = match breaks.iter().position(|(e, _, _)| e.id == event.id) {
+                Some(i) => i,
+                None => {
+                    breaks.push((event, Vec::new(), Vec::new()));
+                    breaks.len() - 1
+                }
+            };
+            if sound { breaks[slot].1.push(file) } else { breaks[slot].2.push(file) }
+        }
+        if breaks.is_empty() {
+            return Err((409, "nothing to play: already played, queued or no longer in today's breaks".to_string()));
+        }
+        let (mut queued, mut shown) = (0, 0);
+        let mut later: Vec<QueueItem> = Vec::new();
+        let mut first_now: Option<Event> = None;
+        for (event, files, scripts) in breaks {
+            let mut late = event.clone();
+            late.name = format!("{} (late)", event.name);
+            if !scripts.is_empty() {
+                shown += scripts.len();
+                self.show_script(&mut st, &Event { files: scripts, ..late.clone() }, now);
+            }
+            if files.is_empty() {
+                continue;
+            }
+            queued += files.len();
+            self.log(&format!("{}: {} missed ad(s) to air late, {}", event.name, files.len(), if now_too { "now" } else { "next" }));
+            if now_too && first_now.is_none() {
+                first_now = Some(Event { files, hard: true, ..late });   // through a hard start, now
+            } else {
+                later.extend(files.iter().map(|f| self.item(&mut st, f, Some(&late))).collect::<Vec<_>>());   // each its own break's
+            }
+        }
+        // after the first break's items (with "now"), before a song the break cut (carrying on)
+        let mut at = 0;
+        if let Some(event) = first_now {
+            let before = st.fired.get(&event.id).copied();
+            self.fire_hard(&mut st, &event, now);
+            match before {
+                Some(at) => {
+                    st.fired.insert(event.id, at);
+                }
+                None => {
+                    st.fired.remove(&event.id);
+                }
+            }
+            at = st.queue.iter().take_while(|q| q.event_id == Some(event.id)).count();
+        }
+        for (n, item) in later.into_iter().enumerate() {
+            st.queue.insert(at + n, item);
+        }
+        self.save_queue(&st);
+        Ok(json!({"queued": queued, "shown": shown, "passed": passed, "now": now_too}))
+    }
+
     /// POST /api/scripts/{id}/read: the presenter read it (Done reading). A RadiQ Online mention is reported as
     /// aired then, at the time it was shown; once (a second read changes nothing). 404 for a script not kept.
     pub fn script_read(&self, id: u64) -> ApiResult {

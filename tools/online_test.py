@@ -330,12 +330,29 @@ def window_checks(appdata, results):
     window.side_tabs.setCurrentWidget(window.ads_page)
     shown = pump(lambda: window.ads_table.rowCount() >= 5 and window.ads_table.isVisibleTo(window))
     cells = [[window.ads_table.item(r, c).text() for c in range(5)] for r in range(window.ads_table.rowCount())]
-    results.append(check("the Ads today tab (right column): each ad (its client), its break, Played / Read / Missed, sent; the day's counts",
+    late_row = any(c[3] == "Played late" and c[1].startswith("Soda") for c in cells)
+    results.append(check("the Ads today tab (right column): each ad (its client), its break, Played / Read / Missed / Played late, "
+                         "sent; the day's counts",
                          shown and window.side_tabs.tabText(window.side_tabs.currentIndex()) == "Ads today"
                          and any(c[3] == "Played" and c[4] == "✓ Sent" and c[1].startswith("Bank") and "Benki Yetu" in c[1] for c in cells)
-                         and any(c[3] == "Read" for c in cells) and any(c[3] == "Missed" for c in cells)
-                         and "4</b> played" in window.ads_summary.text() and "missed" in window.ads_summary.text(),
+                         and any(c[3] == "Read" for c in cells) and any(c[3] == "Missed" for c in cells) and late_row
+                         and "5</b> played" in window.ads_summary.text() and "missed" in window.ads_summary.text(),
                          (cells, window.ads_summary.text())))
+    # Play next on a missed ad, from the window: the buttons only with a missed one chosen; then "To play late"
+    off_before = not window.missed_next.isEnabled()
+    missed_row = next(r for r in range(window.ads_table.rowCount()) if window.ads_table.item(r, 3).text() == "Missed")
+    window.ads_table.selectRow(missed_row)
+    on_after = window.missed_next.isEnabled() and window.missed_now.isEnabled()
+    window.play_missed(False)
+    marked = pump(lambda: any(window.ads_table.item(r, 3).text() == "To play late" for r in range(window.ads_table.rowCount())), 8.0)
+    late_queued = [q for q in call("GET", "/queue")[1] if (q.get("event_name") or "").endswith("(late)")]
+    results.append(check("...a missed ad chosen there: Play next / Play now (off until one is chosen); Play next queues it "
+                         "(\"(late)\") and the list says To play late",
+                         off_before and on_after and marked and len(late_queued) == 1 and "to play late" in window.ads_summary.text()
+                         and "reported to RadiQ Online" in window.missed_note.text(),
+                         (off_before, on_after, marked, [q.get("event_name") for q in late_queued], window.missed_note.text())))
+    for q in late_queued:
+        call("DELETE", f"/queue/{q['id']}")
     table = w.ProgramsDialog(window)
     listed = pump(lambda: table.table.rowCount() == 2)
     rows = {table.table.item(r, 0).text(): [table.table.item(r, c).text() for c in range(4)] for r in range(table.table.rowCount())}
@@ -800,6 +817,39 @@ def main():
                              and any(p["title"] == "Soda" and p["break_time"] == past.strftime("%H:%M") for p in missed)
                              and [p["at"][:19] for p in ads["plays"]] == sorted((p["at"][:19] for p in ads["plays"]), reverse=True)),
                              ads))
+        # a missed ad played late, by hand: next (queued, to play late), then now; reported as played, the break's time
+        soda = next((p for p in missed if p["title"] == "Soda" and p["break_time"] == past.strftime("%H:%M")), None)
+        if soda:
+            sent_before = len(Fake.plays)
+            call("POST", "/stop")
+            code, queued = call("POST", "/online/missed/play", {"plays": [{"key": soda["key"], "ad_id": soda["ad_id"], "detail": soda["detail"]}]})
+            listed = call("GET", "/online/today")[1]
+            marked = next((p for p in listed["plays"] if p.get("key") == soda["key"] and p.get("ad_id") == soda["ad_id"]), {})
+            in_queue = [q for q in call("GET", "/queue")[1] if (q.get("event_name") or "").endswith("(late)")]
+            again = call("POST", "/online/missed/play", {"plays": [{"key": soda["key"], "ad_id": soda["ad_id"], "detail": soda["detail"]}]})[0]
+            # now: it plays at once
+            for q in in_queue:
+                call("DELETE", f"/queue/{q['id']}")
+            code_now, answer_now = call("POST", "/online/missed/play", {"plays": [{"key": soda["key"], "ad_id": soda["ad_id"], "detail": soda["detail"]}], "now": True})
+            started = datetime.now()
+            row = wait(lambda: next((p for p in Fake.plays[sent_before:] if p["ad_id"] == 1 and p["transaction_detail_id"] == 15), None), 20)
+            after = call("GET", "/online/today")[1]
+            results.append(check("a missed ad played late by hand (POST /api/online/missed/play): queued next as \"(late)\", listed to "
+                                 "play late, not twice; now: on air at once and reported played, its break's time and the real time; "
+                                 "no longer missed",
+                                 code == 200 and queued.get("queued") == 1 and marked.get("status") == "queued" and listed["counts"]["queued"] == 1
+                                 and len(in_queue) == 1 and again == 409 and code_now == 200 and answer_now.get("now") is True and bool(row)
+                                 and row["status"] == "played" and row["break_time"] == past.strftime("%H:%M")
+                                 and abs((datetime.fromisoformat(row["played_at"]).replace(tzinfo=None) - started).total_seconds()) < 3
+                                 and not any(p["status"] == "missed" and p.get("detail") == 15 for p in after["plays"]),
+                                 (code, queued, marked.get("status"), len(in_queue), again, code_now, answer_now, row)))
+            call("POST", "/stop")
+            # another break gone by without its ad, for the window's Ads today (missed, then Play next there)
+            Fake.version = "v4"
+            Fake.blocks.append({"id": 15, "day": day(today), "date": str(today), "time": (past + timedelta(minutes=1)).strftime("%H:%M:%S"),
+                                "events": [{"ad_id": 2, "transaction_detail_id": 16}]})
+            call("POST", "/online/sync")
+            wait(lambda: call("GET", "/online/today")[1]["counts"]["missed"] >= 1, 20)
 
         # RadiQ OnAir through the engine (the key stays in it)
         status_code, status = call("GET", "/online/phone/status")

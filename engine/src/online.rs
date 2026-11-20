@@ -483,7 +483,9 @@ impl Online {
 
     /// GET /api/online/today: today's ads that aired (newest first; `sent`, or `error` when refused) and the breaks
     /// gone by without them ("missed"), with the counts.
-    pub fn today_json(&self) -> Value {
+    /// GET /api/online/today. `pending`: (break key, file lower-cased) of missed ads queued or on screen to air late
+    /// (`Engine::online_today`): listed as queued, not missed.
+    pub fn today_json(&self, pending: &std::collections::HashSet<(String, String)>) -> Value {
         let now = Local::now().naive_local();
         let day = now.date().to_string();
         let mut today = self.today.lock().unwrap().clone();
@@ -510,8 +512,11 @@ impl Online {
             for e in &link.entries {
                 let id = (e.detail.map(|d| d.to_string()).unwrap_or_default() + "/" + &e.ad_id.to_string(), link.break_time.clone());
                 if !e.claimed && !aired.contains(&id) {
+                    let queued = pending.contains(&(key.clone(), e.file.to_lowercase()));
                     missed.push(json!({"at": at.format("%Y-%m-%dT%H:%M:%S").to_string(), "title": e.title, "category": e.category,
-                                       "client": client_of(&json!(e.ad_id)), "break_time": link.break_time, "status": "missed"}));
+                                       "client": client_of(&json!(e.ad_id)), "break_time": link.break_time,
+                                       "status": if queued { "queued" } else { "missed" },
+                                       "key": key, "ad_id": e.ad_id, "detail": e.detail}));
                 }
             }
         }
@@ -519,7 +524,8 @@ impl Online {
         let counts = json!({
             "played": count(&|r| r["status"] == "played"),
             "aired": count(&|r| r["status"] == "aired"),
-            "missed": missed.len(),
+            "missed": missed.iter().filter(|m| m["status"] == "missed").count(),
+            "queued": missed.iter().filter(|m| m["status"] == "queued").count(),
             "waiting": count(&|r| r["sent"] != json!(true) && r["error"].is_null()),
             "refused": count(&|r| !r["error"].is_null()),
         });
@@ -548,6 +554,13 @@ impl Online {
             "break_time": break_time,
             "player": "radiqplayer",
         })
+    }
+
+    /// A break's ad not yet reported (missed): its file, category and title, to air late (`Engine::play_missed`).
+    pub fn unreported(&self, key: &str, ad_id: u64, detail: Option<u64>) -> Option<(String, String, String)> {
+        let links = self.links.lock().unwrap();
+        let entry = links.get(key)?.entries.iter().find(|e| !e.claimed && e.ad_id == ad_id && (detail.is_none() || e.detail == detail))?;
+        Some((entry.file.clone(), entry.category.clone(), entry.title.clone()))
     }
 
     /// A play of an event made from a break: queued for RadiQ Online (proof of play).
