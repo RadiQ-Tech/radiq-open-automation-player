@@ -372,6 +372,22 @@ def window_checks(media, appdata, engine, results):
                          and "RadiQ Online" in told_ads[2] and "Link RadiQ Online…" in told_ads[3]
                          and not bar.tabIcon(ads).isNull(),
                          (off_at_first, stayed, linked_on, unlinked_left, told_ads)))
+    # the links one step away: Settings › RadiQ Online… / RadiQ Bridge… (shortcuts), the bottom bar's light shown unlinked
+    opened = []
+    real_options = window.show_options
+    window.show_options = lambda page=None: opened.append(page)
+    settings_menu = next(m.menu() for m in window.menuBar().actions() if m.text() == "&Settings")
+    items = {a.text(): a for a in settings_menu.actions()}
+    items["RadiQ Online…"].trigger()
+    items["RadiQ Bridge…"].trigger()
+    keys = (items["RadiQ Online…"].shortcut().toString(), items["RadiQ Bridge…"].shortcut().toString())
+    light = (window.online_button.isVisibleTo(window), window.online_button.text())
+    window.online_button.click()
+    window.show_options = real_options
+    results.append(check("Settings › RadiQ Online… and RadiQ Bridge… open their Options pages (Ctrl+Shift+O, Ctrl+Shift+B); "
+                         "unlinked, the bottom bar says RadiQ Online: not linked and a click opens its page",
+                         opened == ["RadiQ Online", "RadiQ Bridge", "RadiQ Online"] and keys == ("Ctrl+Shift+O", "Ctrl+Shift+B")
+                         and light == (True, "○ RadiQ Online: not linked"), (opened, keys, light)))
     # Voice tracks with none recorded: the list says how to make one, Edit… and Put after are off; the boxes
     # show their whole text ("10 s", then "before its end" beside it; "2.00 s")
     voice = w.VoiceTrackDialog(window)
