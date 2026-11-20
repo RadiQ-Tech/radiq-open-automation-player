@@ -328,7 +328,7 @@ class OnAirPhoneDialog(QDialog):
         self.window = window
         self.api = window.api
         self.setWindowTitle("OnAir Phone")
-        self.resize(900, 620)
+        self.resize(900, 760)   # room for today's client SMS under their settings
         layout = QVBoxLayout(self)
         self.status = QLabel("")
         self.status.setWordWrap(True)
@@ -600,6 +600,7 @@ class OnAirPhoneDialog(QDialog):
         self.sms_language.currentIndexChanged.connect(self.language_changed)
         self.sms_template = QPlainTextEdit()
         self.sms_template.setMaximumHeight(90)
+        self.sms_template.setToolTip("Empty: RadiQ's wording (shown faintly) is sent. Type here to send your own.")
         self.sms_template.textChanged.connect(self.show_preview)
         self.sms_preview = hint("")
         layout.addWidget(self.sms_enabled)
@@ -608,17 +609,17 @@ class OnAirPhoneDialog(QDialog):
         form.addRow("Message", self.sms_template)
         form.addRow("", self.sms_preview)
         layout.addLayout(form)
-        layout.addWidget(hint("{ad} the ad, {client} the client, {station} the station, {minutes} the notice, {time} when "
-                              "it airs. Empty: RadiQ's wording. The player tells RadiQ Online when each break is really "
-                              "expected, so the SMS goes the set minutes before it."))
         row = QHBoxLayout()
-        self.sms_note = hint("")
-        row.addWidget(self.sms_note, 1)
+        words = hint("{ad} the ad, {client} the client, {station} the station, {minutes} the notice, {time} when it airs. "
+                     "The player tells RadiQ Online when each break is really expected, so the SMS goes the set minutes before it.")
+        row.addWidget(words, 1)
         save = QPushButton("Save")
         save.setObjectName("primary")
         save.clicked.connect(self.save_sms)
-        row.addWidget(save)
+        row.addWidget(save, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(row)
+        self.sms_note = hint("")
+        layout.addWidget(self.sms_note)
         layout.addWidget(QLabel("Today's client SMS"))
         self.jobs_table = table(["Airs", "Client", "Ad", "Number", "How it went"])
         layout.addWidget(self.jobs_table, 1)
@@ -658,10 +659,13 @@ class OnAirPhoneDialog(QDialog):
     def show_preview(self):
         if not self.sms_settings:
             return
+        own = bool(self.sms_template.toPlainText().strip())
+        wording = ("Your own wording." if own else
+                   "RadiQ's wording (shown faintly): type in the box to send your own; empty it to go back.")
         template = self.sms_template.toPlainText().strip() or self.sms_template.placeholderText()
         text = render_sms(template, station=self.sms_settings.get("station") or "", minutes=self.sms_minutes.value())
         length, count = sms_parts(text)
-        self.sms_preview.setText(f"A client gets: “{text}”  ({length} characters, {count} SMS)")
+        self.sms_preview.setText(wording + chr(10) + f"A client gets: “{text}”  ({length} characters, {count} SMS)")
 
     def save_sms(self):
         body = {"enabled": self.sms_enabled.isChecked(), "notice_minutes": self.sms_minutes.value(),
@@ -681,16 +685,28 @@ class OnAirPhoneDialog(QDialog):
             return
         jobs = (answer or {}).get("jobs") or []
         self.jobs_table.setRowCount(len(jobs))
+        upcoming = None   # the first SMS for an ad still to air: the list opens there, not at the morning's
         for r, j in enumerate(jobs):
             at = local(j.get("air_at"))
             state = {"delivered": "Delivered", "sent": "Sent", "failed": f"Not sent ({j.get('reason') or 'failed'})",
                      "pending": "Waiting", "cancelled": "Cancelled"}.get(j.get("status"), j.get("status") or "")
             if j.get("corrected"):
                 state += " · time corrected"
+            if upcoming is None and at and at.replace(tzinfo=None) >= datetime.now() - timedelta(minutes=10):
+                upcoming = r
+            colour = {"delivered": theme.GREEN, "failed": theme.RED, "cancelled": theme.TEXT_DIM}.get(j.get("status"))
             for c, text in enumerate([at.strftime("%H:%M") if at else "", j.get("client") or "", j.get("ad") or "",
                                       j.get("number") or "", state]):
-                self.jobs_table.setItem(r, c, QTableWidgetItem(text))
+                item = QTableWidgetItem(text)
+                if c == 4 and colour:
+                    item.setForeground(QColor(colour))
+                self.jobs_table.setItem(r, c, item)
         self.jobs_table.resizeColumnsToContents()
+        target = upcoming if upcoming is not None else len(jobs) - 1   # none still to air: the latest
+        if target >= 0:
+            # once the table is laid out (scrolling before it is drawn does nothing)
+            QTimer.singleShot(0, lambda: self.jobs_table.item(target, 0) and self.jobs_table.scrollToItem(
+                self.jobs_table.item(target, 0), QAbstractItemView.ScrollHint.PositionAtTop))
 
     # --- each second ---
 
