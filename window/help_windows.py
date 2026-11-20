@@ -259,7 +259,7 @@ a USB disk. <i>Restore…</i> puts a backup back: the engine restarts from it, a
 first, so it can be undone.</li>
 <li><b>RadiQ Online</b>: the direct link (see <a href="page:online">RadiQ Online</a>), and the station as RadiQ
 Online has it (name, slogan, contacts, logo).</li>
-<li><b>RadiQ Bridge</b>: what to enter in RadiQ Bridge's player settings (choose RadiQ Player; the IP
+<li><b>RadiQ Bridge</b> (straight there: <i>Settings › RadiQ Bridge…</i>, Ctrl+Shift+B): what to enter in RadiQ Bridge's player settings (choose RadiQ Player; the IP
 address, with <i>Copy</i>, the port and the password), whether RadiQ Bridge is connected and when it was last
 in touch (or refused: a wrong password). The password is optional on a PC of its own and applies at once;
 <i>Allow other PCs on the network</i> lets RadiQ Bridge on another PC connect, at this PC's address shown
@@ -271,7 +271,8 @@ again (<i>File › Restart the engine</i>).</li>
 </ul>"""),
     ("online", "RadiQ Online", """
 <p>A station that runs RadiQ Player needs no RadiQ Bridge: the player links to the station's RadiQ Online account
-itself. In <i>Settings › Options › RadiQ Online</i> tick <b>Link this player to RadiQ Online</b>, enter the
+itself. In <i>Settings › Options › RadiQ Online</i> (straight there: <i>Settings › RadiQ Online…</i>, Ctrl+Shift+O, or
+click <b>RadiQ Online</b> at the bottom of the window) tick <b>Link this player to RadiQ Online</b>, enter the
 station's <b>account id</b> and <b>API key</b> (the ones RadiQ Bridge uses), press <b>Test the connection</b>,
 then <b>Save</b>.</p>
 <p>Taking over from RadiQ Bridge or the older RadiQ app on this PC? Press <b>Import from an earlier RadiQ…</b> on the

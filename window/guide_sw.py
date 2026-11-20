@@ -261,7 +261,7 @@ diski nyingine au USB. <i>Restore…</i> inarudisha nakala: engine inaanza upya 
 inatengenezwa kwanza, ili iweze kurudishwa.</li>
 <li><b>RadiQ Online</b>: uunganisho wa moja kwa moja (tazama <a href="page:online">RadiQ Online</a>), na kituo kama
 RadiQ Online inavyokijua (jina, kauli mbiu, mawasiliano, nembo).</li>
-<li><b>RadiQ Bridge</b>: cha kuweka kwenye mipangilio ya player ya RadiQ Bridge (chagua RadiQ Player; IP
+<li><b>RadiQ Bridge</b> (moja kwa moja: <i>Settings › RadiQ Bridge…</i>, Ctrl+Shift+B): cha kuweka kwenye mipangilio ya player ya RadiQ Bridge (chagua RadiQ Player; IP
 address, kwa <i>Copy</i>, port na password), kama RadiQ Bridge imeunganishwa na mara ya mwisho ilipowasiliana
 (au ilikataliwa: password si sahihi). Password si lazima kwenye kompyuta ya peke yake na inaanza kazi papo hapo;
 <i>Allow other PCs on the network</i> inaruhusu RadiQ Bridge kwenye kompyuta nyingine kuunganisha, kwa anwani
@@ -274,7 +274,8 @@ unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine iki
 </ul>"""),
     ("online", "RadiQ Online", """
 <p>Kituo kinachotumia RadiQ Player hakihitaji RadiQ Bridge: player inaunganishwa yenyewe na akaunti ya kituo ya
-RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> weka alama kwenye <b>Link this player to RadiQ
+RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> (moja kwa moja: <i>Settings › RadiQ Online…</i>,
+Ctrl+Shift+O, au bonyeza <b>RadiQ Online</b> chini ya dirisha) weka alama kwenye <b>Link this player to RadiQ
 Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Bridge), bonyeza
 <b>Test the connection</b>, kisha <b>Save</b>.</p>
 <p>Unahamia kutoka RadiQ Bridge au app ya zamani ya RadiQ kwenye PC hii? Bonyeza <b>Import from an earlier RadiQ…</b>

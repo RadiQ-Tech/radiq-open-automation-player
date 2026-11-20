@@ -4864,6 +4864,12 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Open the engine log", "file", self.open_engine_log))
         menu = bar.addMenu("&Settings")
         menu.addAction(a["options"])
+        # the two links, one click away (they are pages of Options)
+        menu.addAction(self.action("RadiQ Online…", "cloud", lambda: self.show_options("RadiQ Online"), "Ctrl+Shift+O",
+                                   "Link this player to the station's RadiQ Online account, or import an earlier RadiQ's link"))
+        menu.addAction(self.action("RadiQ Bridge…", "link", lambda: self.show_options("RadiQ Bridge"), "Ctrl+Shift+B",
+                                   "How RadiQ Bridge reaches this player: the port, other PCs, the password, its last contact"))
+        menu.addSeparator()
         themes = menu.addMenu(theme.icon("palette"), "Theme")
         self.theme_actions = {}
         for key, name in theme.THEMES.items():
@@ -5184,13 +5190,18 @@ class StudioWindow(QMainWindow):
         """The bottom bar's RadiQ Online light: green linked, amber a problem (the breaks kept here still air)."""
         state = (answer or {}).get("state") if isinstance(answer, dict) else None
         linked = bool(not error and state and state.get("enabled"))
-        self.online_button.setVisible(linked)
+        # shown unlinked too (dim): one click to link
+        self.online_button.setVisible(linked or not error)
         if not error:
             self.online_linked = linked
             self.show_ads_tab(linked)
             self.watch_first_link(answer, linked)
-        self.online_divider.setVisible(linked)
+        self.online_divider.setVisible(linked or not error)
         if not linked:
+            if not error:
+                self.online_button.setText("○ RadiQ Online: not linked")
+                self.online_button.setToolTip("Link this player to the station's RadiQ Online account (Settings › RadiQ Online…)")
+                self.online_button.setStyleSheet(f"color: {theme.TEXT_DIM}; padding: 0 4px; border: none;")
             if not error:   # unlinked: no phone either (an engine slow to answer changes nothing)
                 self.show_phone_light({"devices": []}, None)
                 self.end_ringing()
@@ -5220,7 +5231,10 @@ class StudioWindow(QMainWindow):
         self.online_button.setToolTip(re.sub(r"<[^>]+>", "", tip) + chr(10) + "Click: the ads, Sync now, Options")
 
     def online_menu(self):
-        """The status bar's RadiQ Online: its ads, Sync now, its Options page."""
+        """The status bar's RadiQ Online: its ads, Sync now, its Options page (straight there when not linked)."""
+        if not getattr(self, "online_linked", False):
+            self.show_options("RadiQ Online")
+            return
         menu = QMenu(self)
         menu.addAction("RadiQ Online ads…", self.show_online_ads)
         menu.addAction("Ads today", lambda: self.side_tabs.setCurrentWidget(self.ads_page))
