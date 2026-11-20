@@ -137,7 +137,10 @@ of its jingles is playing). F1 to F12 play the first twelve buttons of the group
 <p>With <a href="page:online">RadiQ Online</a> linked, a group can be a program's: in <i>Add a group</i> (or
 <i>Rename this group</i>) pick the program at the top from RadiQ Online's timetable (its name fills in, e.g. "The Trend
 jingles"). When that program starts, its group is shown by itself; after it, the first group not for a program comes
-back. A group you choose by hand stays until the next program begins. The pencil's <i>Show each program's group
+back. A program's days count as well as its time: a Saturday 09:00 program's group is shown only on Saturdays,
+and the list says each program's days (e.g. "Mon–Fri 09:00 – 11:00", "Sat 09:00 – 11:00"). A group made for a
+program not on air now isn't left shown: you are told when it will be, and you can pick it from the list to add its
+buttons. A group you choose by hand stays until the next program begins. The pencil's <i>Show each program's group
 while it is on air</i> turns this off.</p>
 <p>A jingle plays at once over the music. Click it again to stop it. <b>Volume</b> is the volume of the
 group's jingles (each group has its own; on top of the loudness levelling: 0 dB plays them as loud as the music), and <b>Music dips</b>
