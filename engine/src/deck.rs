@@ -131,6 +131,56 @@ pub fn probe(path: &str) -> Result<FileInfo, String> {
     })
 }
 
+/// Whether a file plays through (the check before a break): decoded to its end. Its seconds, or why it can't play
+/// ("the file is missing", "empty", "damaged: only 0:12 of 0:30 plays"...).
+pub fn check(path: &str) -> Result<f64, String> {
+    let meta = std::fs::metadata(path).map_err(|_| "the file is missing".to_string())?;
+    if meta.len() == 0 {
+        return Err("the file is empty".into());
+    }
+    let mut format = open_format(path).map_err(|e| format!("it can't be read ({})", e.trim_start_matches(&format!("{path}: "))))?;
+    let (track_id, params, expected) = {
+        let track = format.default_track(TrackType::Audio).ok_or("there is no sound in it")?;
+        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("there is no sound in it")?;
+        (track.id, params.clone(), track.num_frames)
+    };
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
+        .map_err(|e| format!("it can't be decoded ({e})"))?;
+    let rate = params.sample_rate.unwrap_or(44100).max(1) as f64;
+    let (mut frames, mut packets, mut errors) = (0u64, 0u64, 0u64);
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            // a read error ends it (a file cut short ends early: its length says so below)
+            Ok(None) | Err(_) => break,
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        packets += 1;
+        match decoder.decode(&packet) {
+            Ok(buf) => frames += buf.frames() as u64,
+            Err(_) => errors += 1,
+        }
+    }
+    let seconds = frames as f64 / rate;
+    let clock = |s: f64| format!("{}:{:02}", (s / 60.0) as u64, (s % 60.0) as u64);
+    if frames == 0 {
+        return Err("it is damaged: no sound decodes".into());
+    }
+    if errors > 3 && errors * 10 > packets {
+        return Err(format!("it is damaged ({errors} bad parts)"));
+    }
+    if let Some(total) = expected.filter(|t| *t > 0) {
+        let whole = total as f64 / rate;
+        if seconds + 2.0 < whole * 0.95 {
+            return Err(format!("it is damaged: only {} of {} plays", clock(seconds), clock(whole)));
+        }
+    }
+    Ok(seconds)
+}
+
 /// A file's tags (empty when it has none).
 #[derive(Default, Debug, Clone)]
 pub struct Tags {

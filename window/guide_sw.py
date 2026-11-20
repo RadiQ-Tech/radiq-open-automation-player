@@ -148,6 +148,11 @@ makundi yote.</p>"""),
 mara baada ya matangazo, kuanzia sekunde 2 kabla ya pale ulipokatwa (foleni inaonyesha "Carries on from 2:31"),
 isipokuwa kama zilibaki chini ya sekunde 30 zake.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
+<p>Kila tukio linakaguliwa dakika 10 kabla (<i>Options › Events › Before a break</i>): kila faili litakalopigwa lipo
+na linapigika hadi mwisho, na break ya RadiQ Online ina matangazo yake yote yamepakuliwa. Tatizo linaonekana kama
+mstari mwekundu kwenye dirisha kuu (break ipi, baada ya muda gani, tangazo lipi na kwa nini), kwa wakati wa
+kurekebisha, na linatumwa pia kwa watu walio kwenye ukurasa wa Silence alarm (barua pepe, SMS). Kwa RadiQ Online,
+<b>Sync now</b> inaomba tena tangazo ambalo halijapakuliwa.</p>
 <p>Tab ya <b>Events</b> inaorodhesha yatakayotokea kwanza, la karibu zaidi juu (ya leo, kisha ya siku zinazofuata);
 kisha matukio yasiyotokea tena (siku yao ya mwisho imepita), kisha yaliyozimwa, kwa rangi ya kijivu.</p>
 <p>Menyu ya <b>Events</b> ina kila kitu kuhusu matukio: <i>New timed event…</i> (Ctrl+E), <i>Show the events

@@ -4218,6 +4218,29 @@ class StudioWindow(QMainWindow):
         self.event_alert.setTextFormat(Qt.TextFormat.RichText)
         self.event_alert.hide()
         outer.addWidget(self.event_alert)
+        # the check before each break (the engine's break_checks): a line across the window while a break can't play everything
+        self.break_banner = QFrame()
+        self.break_banner.setObjectName("missed_bar")
+        row = QHBoxLayout(self.break_banner)
+        row.setContentsMargins(12, 4, 8, 4)
+        self.break_text = QLabel("")
+        self.break_text.setObjectName("missed_text")
+        self.break_text.setTextFormat(Qt.TextFormat.RichText)
+        self.break_text.setWordWrap(True)
+        row.addWidget(self.break_text, 1)
+        self.break_sync = make_button("Sync now", lambda: self.api.call("POST", "/online/sync", {}))
+        self.break_sync.setToolTip("Ask RadiQ Online again: an ad not downloaded may come now")
+        self.break_events = make_button("Events", self.show_events_tab)
+        self.break_events.setToolTip("The Events tab: the event and its files")
+        hide = QPushButton("✕")
+        hide.setObjectName("missed_close")
+        hide.setFixedSize(32, 30)
+        hide.setToolTip("Hide this until something else is found")
+        hide.clicked.connect(self.hide_break_banner)
+        for widget in (self.break_sync, self.break_events, hide):
+            row.addWidget(widget)
+        self.break_banner.hide()
+        outer.addWidget(self.break_banner)
         # RadiQ Online's ads missed today (linked directly only): a line across the window until they air late or are hidden
         self.missed_banner = QFrame()
         self.missed_banner.setObjectName("missed_bar")
@@ -6049,6 +6072,7 @@ class StudioWindow(QMainWindow):
         event = status.get("next_event")
         self.next_event.setText(f"{event['name']}  {clock_text(event['in_seconds'])}" if event else "None")
         self.show_event_alert(event, state)
+        self.show_break_checks(status.get("break_checks"))
         self.next_event.setToolTip((f"At {event['at'][11:19]}: " + ("exactly at its time (hard)" if event['hard'] else "after the song (soft)"))
                                    if event else "")
         if not self.volume.isSliderDown():
@@ -7634,6 +7658,33 @@ class StudioWindow(QMainWindow):
         box.exec()
         if box.clickedButton() is link:
             self.show_options("RadiQ Online")
+
+    def show_break_checks(self, checks):
+        """The check before each break: the first break that can't play everything, what and why (✕ hides it until the
+        problems change)."""
+        checks = [c for c in checks or [] if c.get("problems")]
+        key = json.dumps([[c.get("event_id"), c.get("at"), [(p.get("title"), p.get("reason")) for p in c["problems"]]] for c in checks])
+        show = bool(checks) and key != getattr(self, "break_hidden", None)
+        if show:
+            first = checks[0]
+            minutes = max(0, int(round((first.get("in_seconds") or 0) / 60)))
+            when = f"in {minutes} min" if minutes else "now"
+            problems = first["problems"]
+            n = len(problems)
+            items = "; ".join(f"<b>{html.escape(p.get('title') or '')}</b>: {html.escape(p.get('reason') or '')}" for p in problems[:3])
+            more = f"; and {n - 3} more" if n > 3 else ""
+            others = f"  (and {len(checks) - 1} more break{'s' if len(checks) > 2 else ''} after it)" if len(checks) > 1 else ""
+            name, at = first.get("name") or "", (first.get("at") or "")[11:16]
+            when = when if at in name else f"at {at}, {when}"   # "Ad break 12:00 (in 8 min)", "Morning news (at 07:00, in 8 min)"
+            self.break_text.setText(f"<b style='color:{theme.RED}'>⚠ {html.escape(name)} ({when}): {n} item{'s' if n != 1 else ''} "
+                                    f"can't play</b> — {items}{more}{others}")
+            self.break_sync.setVisible(any(c.get("online") for c in checks))
+        self.break_banner.setVisible(show)
+        self.break_key = key
+
+    def hide_break_banner(self):
+        self.break_hidden = getattr(self, "break_key", None)
+        self.break_banner.hide()
 
     def missed_breaks(self, answer):
         """Today's missed ads (not queued to air late): their count and their breaks' times, in order."""

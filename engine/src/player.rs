@@ -427,6 +427,8 @@ struct State {
     scripts: VecDeque<Value>,
     /// The music dipped while a script is read (dB), and when it comes back up by itself if nothing lifts it.
     script_dip: Option<(f64, Instant)>,
+    /// The check before each break (`check_breaks`): the problems found in what comes in the next minutes.
+    break_checks: Vec<Value>,
 }
 
 /// What the music scheduler picks with (`Engine::picker`, `Engine::pick`).
@@ -651,6 +653,7 @@ impl Engine {
                 plans,
                 scripts: VecDeque::new(),
                 script_dip: None,
+                break_checks: Vec::new(),
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -2147,6 +2150,93 @@ impl Engine {
         self.log(&format!("event \"{}\": a script to read on air ({})", event.name, files.len()));
     }
 
+    /// The check before each break, every 15 s (a thread of its own, `main.rs`): each enabled event that plays something
+    /// due within `break_check_minutes`: every file there and decoding to its end (`deck::check`, kept until the file
+    /// changes), and a RadiQ Online break's booked ads all in it (`Online::break_contents`). The problems go in the
+    /// status (`break_checks`); each new one is logged and sent once to the silence alarm's people
+    /// (`break_check_alert`); an ad not downloaded asks RadiQ Online again (a sync).
+    pub fn check_breaks(engine: Arc<Engine>) {
+        let mut checked: HashMap<String, (Option<std::time::SystemTime>, u64, Result<f64, String>)> = HashMap::new();
+        let mut told: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut synced: std::collections::HashSet<String> = std::collections::HashSet::new();
+        loop {
+            let (minutes, alert_on, alert) = engine.config.lock().map(|c| (c.break_check_minutes, c.break_check_alert, c.silence_alert.clone()))
+                .unwrap_or((0.0, false, Default::default()));
+            if minutes <= 0.0 {
+                engine.lock().break_checks.clear();
+                std::thread::sleep(StdDuration::from_secs(15));
+                continue;
+            }
+            let now = Local::now().naive_local();
+            let until = now + Duration::seconds((minutes * 60.0) as i64);
+            let coming: Vec<(Event, NaiveDateTime)> = engine.lock().events.iter().filter(|e| e.enabled && !e.files.is_empty())
+                .filter_map(|e| e.next_at_or_after(now).filter(|at| *at <= until).map(|at| (e.clone(), at))).collect();
+            let mut found = Vec::new();
+            for (event, at) in coming {
+                let online = event.source.as_deref() == Some(crate::online::SOURCE);
+                let (titles, left_out) = match (&event.key, online) {
+                    (Some(key), true) => engine.online.break_contents(key),
+                    _ => (HashMap::new(), Vec::new()),
+                };
+                let mut problems = Vec::new();
+                for file in expand(&event.files) {
+                    let meta = std::fs::metadata(&file).ok();
+                    let stamp = (meta.as_ref().and_then(|m| m.modified().ok()), meta.as_ref().map(|m| m.len()).unwrap_or(0));
+                    let sound = !sounds(std::slice::from_ref(&file)).is_empty();
+                    let result = match checked.get(&file) {
+                        Some((modified, len, result)) if (*modified, *len) == stamp => result.clone(),
+                        _ => {
+                            let result = if sound {
+                                deck::check(&file)
+                            } else if meta.is_none() {
+                                Err("the file is missing".to_string())
+                            } else if stamp.1 == 0 {
+                                Err("the file is empty".to_string())
+                            } else {
+                                Ok(0.0)
+                            };
+                            checked.insert(file.clone(), (stamp.0, stamp.1, result.clone()));
+                            result
+                        }
+                    };
+                    if let Err(reason) = result {
+                        let title = titles.get(&file.to_lowercase()).cloned()
+                            .or_else(|| engine.library.display(&file)).unwrap_or_else(|| deck::title_of(&file));
+                        problems.push(json!({"title": title, "file": file, "reason": reason}));
+                    }
+                }
+                for title in &left_out {
+                    problems.push(json!({"title": title, "file": null, "reason": "it isn't downloaded yet (left out of the break)"}));
+                }
+                if problems.is_empty() {
+                    continue;
+                }
+                let at_text = at.format("%Y-%m-%dT%H:%M:%S").to_string();
+                let mut new = Vec::new();
+                for p in &problems {
+                    let id = format!("{} {} {} {}", event.id, at_text, p["title"], p["reason"]);
+                    if told.insert(id) {
+                        new.push(format!("{}: {}", p["title"].as_str().unwrap_or(""), p["reason"].as_str().unwrap_or("")));
+                    }
+                }
+                if !new.is_empty() {
+                    let message = format!("{} at {} can't play everything: {}", event.name, at.format("%H:%M"), new.join("; "));
+                    engine.log(&format!("check before the break: {message}"));
+                    if alert_on {
+                        engine.send_alerts(&alert, "break_problem", &message, (at - now).num_seconds() as f64);
+                    }
+                }
+                if !left_out.is_empty() && synced.insert(format!("{} {}", event.id, at_text)) {
+                    engine.online.sync_soon();   // the ad may download now
+                }
+                found.push(json!({"event_id": event.id, "name": event.name, "at": at_text,
+                                  "in_seconds": (at - now).num_seconds(), "online": online, "problems": problems}));
+            }
+            engine.lock().break_checks = found;
+            std::thread::sleep(StdDuration::from_secs(15));
+        }
+    }
+
     /// GET /api/online/today, with the missed ads queued to air late (or their script on screen, not read) marked.
     pub fn online_today(&self) -> Value {
         let pending = {
@@ -2425,6 +2515,7 @@ impl Engine {
             "streams": streams,
             "carts_playing": carts_on,
             "script_dip_db": st.script_dip.map(|d| d.0),
+            "break_checks": st.break_checks,
             "music": {
                 "enabled": music.enabled,
                 "clock": music.clock_at(wall).map(|c| c.name.clone()),
@@ -4623,6 +4714,8 @@ impl Engine {
             "auto_mix_db": c.auto_mix_db,
             "intro_overlap": c.intro_overlap,
             "resume_after_break": c.resume_after_break,
+            "break_check_minutes": c.break_check_minutes,
+            "break_check_alert": c.break_check_alert,
             "loudness_target": c.loudness_target,
             "crossfade_seconds": c.crossfade_seconds,
             "preview_device": c.preview_device,
@@ -4765,6 +4858,8 @@ impl Engine {
         let auto_mix_db = number("auto_mix_db", 6.0, 30.0)?;
         let intro_overlap = number("intro_overlap", 0.0, INTRO_OVERLAP_MAX)?;
         let resume_after_break = flag("resume_after_break")?;
+        let break_check_minutes = number("break_check_minutes", 0.0, 120.0)?;
+        let break_check_alert = flag("break_check_alert")?;
         {
             let mut c = self.config.lock().unwrap();
             if let Some(d) = device {
@@ -4811,6 +4906,12 @@ impl Engine {
             }
             if let Some(v) = resume_after_break {
                 c.resume_after_break = v;
+            }
+            if let Some(v) = break_check_minutes {
+                c.break_check_minutes = v;
+            }
+            if let Some(v) = break_check_alert {
+                c.break_check_alert = v;
             }
             c.save(&self.data_dir);
         }

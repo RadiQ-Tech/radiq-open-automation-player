@@ -72,6 +72,13 @@ pub struct Config {
     /// faded in), unless little of it was left. Off by default.
     #[serde(default)]
     pub resume_after_break: bool,
+    /// Each event that plays something is checked this many minutes before it (every file there and decoding to its
+    /// end; a RadiQ Online break's ads all downloaded); 0: off.
+    #[serde(default = "default_break_check_minutes")]
+    pub break_check_minutes: f64,
+    /// A problem found then is also sent to the people the silence alarm tells (e-mail, SMS, webhook).
+    #[serde(default = "yes")]
+    pub break_check_alert: bool,
     /// The loudness files are brought to, in LUFS.
     #[serde(default = "default_loudness_target")]
     pub loudness_target: f64,
@@ -266,6 +273,10 @@ fn default_auto_mix_db() -> f64 {
     15.0
 }
 
+fn default_break_check_minutes() -> f64 {
+    10.0
+}
+
 fn default_intro_overlap() -> f64 {
     4.0
 }
@@ -284,7 +295,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), intro_overlap: default_intro_overlap(), resume_after_break: false, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), processor: default_processor(), repeat: default_repeat(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new(), online: crate::online::OnlineConfig::default(), backup: crate::backup::BackupConfig::default() }
+        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), intro_overlap: default_intro_overlap(), resume_after_break: false, break_check_minutes: default_break_check_minutes(), break_check_alert: true, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), processor: default_processor(), repeat: default_repeat(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new(), online: crate::online::OnlineConfig::default(), backup: crate::backup::BackupConfig::default() }
     }
 }
 

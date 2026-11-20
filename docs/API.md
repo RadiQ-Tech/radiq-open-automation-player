@@ -421,6 +421,11 @@ Proof of play: each ad of those events that goes on air is sent to `POST played/
 - `radiq-engine service install` starts the watchdog when the user logs in: the Run registry entry
   "RadiQ Player Engine" on Windows (no admin rights), a LaunchAgent on macOS, a systemd user unit on
   Linux (those two not tested yet). `uninstall`, `status`.
+- `break_check_minutes` (config.json, default 10; 0 off) and `break_check_alert` (default true): each enabled event that
+  plays something is checked that long before it, every 15 s (a thread): each file there, not empty and decoding to its
+  end (`deck::check`), and a RadiQ Online break's booked ads all downloaded. The status' `break_checks`: `[{event_id,
+  name, at, in_seconds, online, problems: [{title, file, reason}]}]`; each new problem logged and sent once to the silence
+  alarm's webhook/e-mail/SMS (event `break_problem`); an ad not downloaded asks RadiQ Online again.
 - `resume_after_break` (config.json, default false; Options › Events): a song a hard event cuts comes back right
   after the event's items, from 2 s before the cut (a 1.5 s fade-in), unless less than 30 s of it was left. The queue
   item's `resume` (seconds into the file; its `seconds` the rest), the play's and `now_playing`'s `resumed`.

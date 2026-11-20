@@ -157,6 +157,10 @@ them all, in every group.</p>"""),
 <i>Options › Events › After a break, carry on the song it cut</i> ticked (off unless turned on), the song comes back right after the break, from 2 seconds before
 where it was cut (the queue says "Carries on from 2:31"), unless less than 30 seconds of it was left.</li>
 <li><b>Soft</b>: after the current song ends.</li></ul>
+<p>Each event is checked 10 minutes before it (<i>Options › Events › Before a break</i>): every file it will play
+is there and plays to its end, and a RadiQ Online break has all its ads downloaded. A problem shows as a red line across
+the main window (the break, in how long, which ad and why), in time to put it right, and goes to the people on the
+Silence alarm page too (e-mail, SMS). For RadiQ Online, <b>Sync now</b> asks again for an ad not downloaded.</p>
 <p>The <b>Events</b> tab lists what runs next first, the soonest at the top (today's, then the next days'); then
 events that don't run any more (their last day gone), then those turned off, in grey.</p>
 <p>The <b>Events</b> menu has everything about them: <i>New timed event…</i> (Ctrl+E), <i>Show the events
