@@ -52,6 +52,8 @@ def item_kind(entry):
         return entry.get("event_name") or "Event"
     if entry.get("voice"):
         return "Voice track"
+    if entry.get("resume") is not None:   # a song a break cut, carrying on after it
+        return f"Carries on from {length_text(entry['resume'])}"
     return entry.get("category") or "Added"
 
 

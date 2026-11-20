@@ -68,6 +68,10 @@ pub struct Config {
     /// `auto_mix_db` under its loudness; it needs `auto_mix`.
     #[serde(default = "default_intro_overlap")]
     pub intro_overlap: f64,
+    /// After a hard event (an ad break) that cut a song, the song carries on from where it was cut (a little before,
+    /// faded in), unless little of it was left. Off by default.
+    #[serde(default)]
+    pub resume_after_break: bool,
     /// The loudness files are brought to, in LUFS.
     #[serde(default = "default_loudness_target")]
     pub loudness_target: f64,
@@ -280,7 +284,7 @@ fn yes() -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), intro_overlap: default_intro_overlap(), loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), processor: default_processor(), repeat: default_repeat(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new(), online: crate::online::OnlineConfig::default(), backup: crate::backup::BackupConfig::default() }
+        Config { listen: default_listen(), device: None, preview_device: None, crossfade_seconds: default_crossfade(), password: None, volume: default_volume(), output_delay_ms: 0.0, resume_on_start: true, trim_silence: true, silence_db: default_silence_db(), music_folders: Vec::new(), normalize_loudness: true, limiter: true, auto_mix: true, auto_mix_db: default_auto_mix_db(), intro_overlap: default_intro_overlap(), resume_after_break: false, loudness_target: default_loudness_target(), silence_alert: SilenceAlert::default(), processor: default_processor(), repeat: default_repeat(), input: InputConfig::default(), more_inputs: Vec::new(), stream: crate::stream::StreamConfig::default(), more_streams: Vec::new(), online: crate::online::OnlineConfig::default(), backup: crate::backup::BackupConfig::default() }
     }
 }
 
