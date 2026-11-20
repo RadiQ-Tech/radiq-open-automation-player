@@ -281,6 +281,9 @@ QLineEdit, QAbstractSpinBox, QComboBox, QTimeEdit {{ background: {FIELD}; border
     padding: 5px 8px; selection-background-color: {BLUE}; min-height: 18px; }}
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus {{ border-color: {CYAN}; }}
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {{ color: {TEXT_FAINT}; border-color: {LINE}; }}
+QPlainTextEdit {{ background: {FIELD}; border: 1px solid {BORDER}; border-radius: 6px; padding: 4px 6px;
+    selection-background-color: {BLUE}; color: {TEXT}; }}
+QPlainTextEdit:focus {{ border-color: {CYAN}; }}
 QAbstractSpinBox {{ padding-right: 22px; }}
 QAbstractSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right; width: 20px;
     border-left: 1px solid {BORDER}; border-top-right-radius: 6px; background: {CARD}; }}
