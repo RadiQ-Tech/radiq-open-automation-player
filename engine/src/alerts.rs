@@ -23,8 +23,10 @@ const BEEM: &str = "https://apisms.beem.africa";
 const NEXTSMS: &str = "https://messaging-service.co.tz";
 const TWILIO: &str = "https://api.twilio.com";
 /// The SMS services: (config name, the name told in errors).
-pub const SMS_PROVIDERS: [(&str, &str); 6] = [("africastalking", "Africa's Talking"), ("beem", "Beem"), ("nextsms", "NextSMS"),
-                                                ("twilio", "Twilio"), ("infobip", "Infobip"), ("other", "the SMS gateway")];
+/// "onair": the studio phone paired in OnAir Phone sends it, through RadiQ Online (`online::alert_sms`; no account here).
+pub const SMS_PROVIDERS: [(&str, &str); 7] = [("africastalking", "Africa's Talking"), ("beem", "Beem"), ("nextsms", "NextSMS"),
+                                                ("twilio", "Twilio"), ("infobip", "Infobip"), ("other", "the SMS gateway"),
+                                                ("onair", "the OnAir Phone")];
 
 fn default_sms_provider() -> String {
     "africastalking".into()
@@ -139,6 +141,11 @@ fn looks_like_email(address: &str) -> bool {
 }
 
 impl Sms {
+    /// The numbers to send to, cleaned.
+    pub fn numbers(&self) -> Vec<String> {
+        clean_list(&self.to)
+    }
+
     fn url_text(&self) -> &str {
         self.url.as_deref().map(str::trim).unwrap_or("")
     }
@@ -158,6 +165,7 @@ impl Sms {
         let account = match self.provider.as_str() {
             "infobip" => !self.url_text().is_empty() && !self.api_key.trim().is_empty(),
             "other" => !self.url_text().is_empty(),
+            "onair" => true,
             _ => !self.username.trim().is_empty(),
         };
         account && !clean_list(&self.to).is_empty()
@@ -169,6 +177,7 @@ impl Sms {
         }
         let account_given = match self.needs_username() {
             Some(_) => !self.username.trim().is_empty(),
+            None if self.provider == "onair" => false,   // nothing but the numbers
             None => !self.url_text().is_empty(),
         };
         if !account_given && self.to.iter().all(|t| t.trim().is_empty()) {

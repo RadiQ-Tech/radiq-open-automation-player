@@ -242,8 +242,10 @@ this player sends) and the player listens to it like a listener does. If listene
 <p>The <b>E-mail</b> tab sends the alerts by e-mail: choose the <b>Provider</b> (Gmail, Outlook, Microsoft 365, Yahoo)
 and the server is filled in; for Gmail the password is an app password from Google Account › Security › App passwords. The <b>SMS</b> tab sends them by SMS: choose the <b>Service</b>
 (Africa's Talking, Beem Africa, NextSMS, Twilio, Infobip, or <i>Other</i>: any service that sends with a web address,
-with {to} and {message} in it) and fill in what it asks for (an account with credit). Numbers go with the country
-code: +255712345678. The line beside <b>Send a test alert</b> says who is told (it can be clicked once someone is); it saves and tries them all.</p>"""),
+with {to} and {message} in it) and fill in what it asks for (an account with credit). Once a studio phone is paired
+(Tools › OnAir Phone), <i>OnAir Phone (the studio phone)</i> is listed too: the phone sends the alerts from its own SIM
+through RadiQ Online, so no SMS account is needed, only the phone's airtime; only <b>Send to</b> is asked. Numbers go
+with the country code: +255712345678. The line beside <b>Send a test alert</b> says who is told (it can be clicked once someone is); it saves and tries them all.</p>"""),
     ("options", "Options", """
 <p><i>Settings › Options…</i> (Ctrl+,) has:</p>
 <ul>

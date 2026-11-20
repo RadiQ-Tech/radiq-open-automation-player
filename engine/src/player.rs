@@ -1377,12 +1377,25 @@ impl Engine {
             });
         }
         if alert.sms.is_set() {
-            let (sms, data_dir) = (alert.sms.clone(), data_dir.clone());
+            let (sms, data_dir, online) = (alert.sms.clone(), data_dir.clone(), self.online_config());
             let _ = std::thread::Builder::new().name("radiq-sms".into()).spawn(move || {
-                if let Err(e) = crate::alerts::send_sms(&sms, &text) {
+                if let Err(e) = Self::send_sms(&sms, &online, &text) {
                     log_line(&data_dir, &format!("alert SMS: {e}"));
                 }
             });
+        }
+    }
+
+    fn online_config(&self) -> crate::online::OnlineConfig {
+        self.config.lock().map(|c| c.online.clone()).unwrap_or_default()
+    }
+
+    /// An alarm's SMS: through the SMS service, or by the studio phone (OnAir Phone, through RadiQ Online).
+    fn send_sms(sms: &crate::alerts::Sms, online: &crate::online::OnlineConfig, text: &str) -> Result<(), String> {
+        if sms.provider == "onair" {
+            crate::online::alert_sms(online, &sms.numbers(), text)
+        } else {
+            crate::alerts::send_sms(sms, text)
         }
     }
 
@@ -1394,10 +1407,11 @@ impl Engine {
             Ok(()) => json!("sent"),
             Err(e) => json!(e),
         };
+        let online = self.online_config();
         std::thread::scope(|scope| {
             let hook = alert.webhook.as_deref().is_some_and(|h| !h.trim().is_empty()).then(|| scope.spawn(|| Self::call_webhook(&alert, "test", &text, &pc, 0.0)));
             let email = alert.email.is_set().then(|| scope.spawn(|| crate::alerts::send_email(&alert.email, &text, &text)));
-            let sms = alert.sms.is_set().then(|| scope.spawn(|| crate::alerts::send_sms(&alert.sms, &text)));
+            let sms = alert.sms.is_set().then(|| scope.spawn(|| Self::send_sms(&alert.sms, &online, &text)));
             let join = |h: Option<std::thread::ScopedJoinHandle<Result<(), String>>>| match h {
                 None => Value::Null,
                 Some(h) => outcome(h.join().unwrap_or_else(|_| Err("failed".into()))),

@@ -787,6 +787,23 @@ pub fn phone(config: &OnlineConfig, method: &str, path: &str, query: &str, body:
     }
 }
 
+/// An alarm's SMS sent by the studio phone (the SMS service "onair"): RadiQ Online queues it for the paired phone
+/// (POST phone/alert-sms), which sends it within seconds and reports it in the OnAir Phone feed.
+pub fn alert_sms(config: &OnlineConfig, numbers: &[String], text: &str) -> Result<(), String> {
+    if !config.enabled {
+        return Err("the OnAir Phone sends through RadiQ Online, which isn't linked (Settings › Options › RadiQ Online)".into());
+    }
+    let body = json!({"numbers": numbers, "text": text.chars().take(480).collect::<String>()});
+    let (code, text) = request(config, "POST", "phone/alert-sms", Some(&body), 20)?;
+    match code {
+        200..=299 => Ok(()),
+        401 | 403 => Err("RadiQ Online refused the API key".into()),
+        404 => Err("RadiQ Online can't send alarms by the OnAir Phone yet (it needs updating)".into()),
+        _ => Err(serde_json::from_str::<Value>(&text).ok().and_then(|v| v["message"].as_str().map(String::from))
+            .unwrap_or_else(|| format!("RadiQ Online answered {code}"))),
+    }
+}
+
 /// What the phone's QR code holds: radiqphone://pair?api=...&station=...&code=... (it pairs at {api}/{station}/phone/pair).
 pub fn pairing_link(config: &OnlineConfig, code: &str) -> String {
     let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
