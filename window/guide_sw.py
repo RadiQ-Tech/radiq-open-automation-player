@@ -154,8 +154,8 @@ mstari mwekundu kwenye dirisha kuu (break ipi, baada ya muda gani, tangazo lipi 
 kurekebisha, na linatumwa pia kwa watu walio kwenye ukurasa wa Silence alarm (barua pepe, SMS). Kwa RadiQ Online,
 <b>Sync now</b> inaomba tena tangazo ambalo halijapakuliwa.</p>
 <p><b>Rekodi za break</b>: kila break inarekodiwa kama ilivyorushwa, kuanzia sekunde 5 kabla hadi sekunde 5 baada (MP3,
-MB chache), pamoja na matangazo yaliyomo na yalipoanzia: ushahidi kwa mteja kwamba tangazo lake lilirushwa. <i>Tools ›
-Break recordings…</i> inazionyesha kwa siku (Listen, Open the folder); kwenye <i>Ads today</i>, bofya kulia tangazo ›
+MB chache), pamoja na matangazo yaliyomo na yalipoanzia: ushahidi kwa mteja kwamba tangazo lake lilirushwa. 
+<i>Tools › Break recordings…</i> inazionyesha kwa siku (Listen, Open the folder); kwenye <i>Ads today</i>, bofya kulia tangazo ›
 <b>Listen to its break</b>. Zinahifadhiwa siku 30, kisha zinafutwa (<i>Options › Events › Break recordings</i>: washa au
 zima, muda gani, folda nyingine). Rekodi ya kipindi si break na hairekodiwi.</p>
 <p>Tab ya <b>Events</b> inaorodhesha yatakayotokea kwanza, la karibu zaidi juu (ya leo, kisha ya siku zinazofuata);
