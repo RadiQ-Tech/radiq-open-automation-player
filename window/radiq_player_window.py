@@ -189,6 +189,22 @@ def time_12(text):
     return f"{hour % 12 or 12}:" + ":".join(f"{x:02d}" for x in rest) + (" PM" if hour >= 12 else " AM")
 
 
+def next_run(time, days, start=None, end=None, now=None):
+    """When a time slot ("09:00:00", days 1 = Monday, none = every day; an event's dates) runs next, or None."""
+    now = now or datetime.now()
+    first = max(now.date(), datetime.strptime(start, "%Y-%m-%d").date()) if start else now.date()
+    last = datetime.strptime(end, "%Y-%m-%d").date() if end else None
+    at = datetime.strptime(full_time(time), "%H:%M:%S").time()
+    for n in range(8):
+        day = first + timedelta(days=n)
+        if last and day > last:
+            return None
+        when = datetime.combine(day, at)
+        if when >= now and (not days or day.isoweekday() in days):
+            return when
+    return None
+
+
 def days_text(days):
     """[1, 2, 3, 4, 5] -> "Mon Tue Wed Thu Fri"; all or none -> "Every day"."""
     return "Every day" if not days or len(days) == 7 else " ".join(DAYS[d - 1] for d in days)
@@ -7262,7 +7278,17 @@ class StudioWindow(QMainWindow):
             slots = [(event["time"], event.get("days") or [])] + [(m["time"], m.get("days") or []) for m in event.get("more_times") or []]
             for time, days in slots:
                 rows.append((full_time(time), index, event, days))
-        rows.sort(key=lambda r: (r[0], r[1]))
+        # what runs next first (the soonest at the top; a block's events at one moment in the list's order), then
+        # what doesn't run any more (finished, expired), then what is turned off; those by time
+        now = datetime.now()
+
+        def order(row):
+            time, index, event, days = row
+            nxt = next_run(time, days, event.get("start_date"), event.get("end_date"), now) if event.get("enabled", True) else None
+            group = 0 if nxt else 1 if event.get("enabled", True) else 2
+            return group, nxt or datetime.max, time, index
+
+        rows.sort(key=order)
         blocks = {}
         for time, _index, _event, _days in rows:
             blocks[time] = blocks.get(time, 0) + 1

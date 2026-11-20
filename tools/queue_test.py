@@ -1265,6 +1265,25 @@ def window_checks(media, appdata, engine, results):
         wait(lambda: False, 0.4)
     chosen = [window.events_table.item(i.row(), 0).data(w.Qt.ItemDataRole.UserRole) for i in window.events_table.selectionModel().selectedRows()]
     results.append(check("...after a move (even one the engine refused), the row chosen stays chosen through refreshes", chosen == [ids[2]], chosen))
+    # the list's order: what runs next first (soonest at the top), then finished ones, then those turned off
+    from datetime import date as _date, timedelta as _td
+    later = (datetime.now() + _td(minutes=30)).strftime("%H:%M:%S")
+    sooner = (datetime.now() + _td(minutes=10)).strftime("%H:%M:%S")
+    past = (datetime.now() - _td(minutes=30)).strftime("%H:%M:%S") if datetime.now().hour > 0 else "00:00:00"
+    today, tomorrow = _date.today().isoformat(), (_date.today() + _td(days=1)).isoformat()
+    sample = [
+        {"id": 9001, "name": "Off one", "time": "00:01:00", "files": [], "enabled": False},
+        {"id": 9002, "name": "Done today", "time": past, "files": [], "start_date": today, "end_date": today},
+        {"id": 9003, "name": "Tomorrow early", "time": "00:05:00", "files": [], "start_date": tomorrow, "end_date": tomorrow},
+        {"id": 9004, "name": "Later today", "time": later, "files": []},
+        {"id": 9005, "name": "Soon", "time": sooner, "files": []},
+    ]
+    window.show_events(sample, None)
+    listed = [window.events_table.item(r, 3).text().split("  (")[0] for r in range(window.events_table.rowCount())]
+    results.append(check("Events: what runs next first, the soonest at the top (tomorrow's after today's), then finished, then off",
+                         listed == ["Soon", "Later today", "Tomorrow early", "Done today", "Off one"], listed))
+    window.refresh_lists()
+    wait(lambda: window.events_table.rowCount() > 0 and window.events_table.item(0, 3).text() != "Soon", 4.0)
     # events at several times (more rows than events): a row low in the list stays chosen through refreshes (the
     # list shrank to one row per event at each refresh, dropping it, so Move did nothing), and the menu's Move works
     more = [{"time": "23:40:00", "days": [1, 2, 3, 4, 5, 6, 7]}, {"time": "23:50:00", "days": [1, 2, 3, 4, 5, 6, 7]}]
