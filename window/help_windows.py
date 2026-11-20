@@ -274,6 +274,12 @@ again (<i>File › Restart the engine</i>).</li>
 itself. In <i>Settings › Options › RadiQ Online</i> tick <b>Link this player to RadiQ Online</b>, enter the
 station's <b>account id</b> and <b>API key</b> (the ones RadiQ Bridge uses), press <b>Test the connection</b>,
 then <b>Save</b>.</p>
+<p>Taking over from RadiQ Bridge or the older RadiQ app on this PC? Press <b>Import from an earlier RadiQ…</b> on the
+same page and pick its folder (where its Radiq.exe is, e.g. C:\\radiq_app). The player shows what it found (the
+station, its RadiQ Online account, how many ad files), then takes its link (tested first: nothing is saved if it
+doesn't connect) and copies the ad files it downloaded, so nothing is typed or downloaded again. The breaks,
+programs and clients come from RadiQ Online at the first sync. The earlier RadiQ's folder is only read: close it
+afterwards (or turn its RadiQ Online sync off), or both would air the same breaks.</p>
 <p>The first time the player is linked to an account, a <b>Connected to RadiQ Online</b> window shows the station's
 name and logo (not your station? check the account id) and follows the first sync line by line: the profile, the ads'
 audio downloading, today's and tomorrow's breaks and the next one, the programs timetable. It says whether the player

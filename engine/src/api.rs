@@ -139,6 +139,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "scripts", id, "read"]) => engine.script_read(id.parse().map_err(|_| (400, "the script's id is a number".to_string()))?),
         (Method::Post, ["api", "online"]) => engine.set_online(parse::<crate::online::OnlineConfig>(body)?),
         (Method::Post, ["api", "online", "sync"]) => engine.sync_online(),
+        (Method::Post, ["api", "online", "import-ads"]) => engine.import_online_ads(&parse::<Value>(body)?),
         (Method::Get, ["api", "online", "programs"]) => Ok(engine.online.programs_json()),
         (Method::Get, ["api", "online", "ads"]) => Ok(engine.online.ads_json()),
         (Method::Get, ["api", "online", "today"]) => Ok(engine.online_today()),

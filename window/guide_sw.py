@@ -277,6 +277,13 @@ unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine iki
 RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> weka alama kwenye <b>Link this player to RadiQ
 Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Bridge), bonyeza
 <b>Test the connection</b>, kisha <b>Save</b>.</p>
+<p>Unahamia kutoka RadiQ Bridge au app ya zamani ya RadiQ kwenye PC hii? Bonyeza <b>Import from an earlier RadiQ…</b>
+kwenye ukurasa huo huo na uchague folda yake (yenye Radiq.exe, mfano C:\\radiq_app). Player inaonyesha ilichokipata
+(kituo, akaunti yake ya RadiQ Online, idadi ya faili za matangazo), kisha inachukua muunganisho wake (unajaribiwa
+kwanza: hakuna kinachohifadhiwa usipounganika) na kunakili faili za matangazo ilizopakua, hivyo hakuna cha kuandika
+wala kupakua upya. Breaks, vipindi na wateja vinakuja kutoka RadiQ Online kwenye sync ya kwanza. Folda ya RadiQ ya
+zamani inasomwa tu: ifunge baadaye (au zima sync yake ya RadiQ Online), la sivyo zote mbili zitarusha breaks zile
+zile.</p>
 <p>Mara ya kwanza player inapounganishwa na akaunti, dirisha la <b>Connected to RadiQ Online</b> linaonyesha jina na
 nembo ya kituo (si kituo chako? hakiki account id) na kufuatilia sync ya kwanza hatua kwa hatua: wasifu wa kituo,
 sauti za matangazo zikipakuliwa, vipindi vya matangazo vya leo na kesho na kinachofuata, na ratiba ya vipindi.

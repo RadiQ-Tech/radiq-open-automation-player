@@ -172,7 +172,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
   profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off); OnAir Phone opens at Phones; a jingle group for a program (picked from the timetable, shown while it is on air); the music dipped while a script is shown; a mention reported only once read (Done reading); the group window's program first, hidden when not linked; a group for a program not on air now not left shown, programs listed with their days; a missed ad played late (next, now, reported played with its break's time; the window's Play next, To play late, Played late); missed ads listed at once after a restart without internet (`online::run` applies the copy here first); the main window's missed-ads line (linked only, ✕ until more, Play them next); the check before a break names a booked ad not downloaded; a break that comes with a sync after its time played at once (`ARRIVED_LATE_SECONDS`, 5 min; `State::arrived_late`, `run_schedule`); GET /api/online/ads (`Online::ads_json`) and
   Tools › RadiQ Online ads… (`online_ads.py`, like RadiQ Bridge's Ads window), the status bar's sync line (`online_ads.sync_text`),
-  a sync naming what is new (`Status::new_events`), the missed-ads line off by default (window.json `missed_line`), a break recording naming its ads by RadiQ Online's names (`Online::ad_title`), the silence alarm's SMS by the OnAir Phone: 65 checks.
+  a sync naming what is new (`Status::new_events`), the missed-ads line off by default (window.json `missed_line`), a break recording naming its ads by RadiQ Online's names (`Online::ad_title`), the silence alarm's SMS by the OnAir Phone, taking over from an earlier RadiQ (its folder read, its link, its ad files not downloaded again; Options' Import…): 68 checks.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
   (offscreen): the list, Back up now, Restore… restarting the engine and the window told: 8 checks.
@@ -327,7 +327,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   clients (`Stored::clients`, users/client/desktop_api; `Ad::client`, named in /online/today), ads, week, programs, downloads;
   then `clear_unused` (RadiQ Bridge's ad_files.py: `OnlineConfig::delete_unused`, on by default; in use = listed ads'
   files + `Engine::files_in_use`; online/unused.json; a day's grace); another account clears the profile
-  (`Online::forget_station`).
+  (`Online::forget_station`). Taking over from an earlier RadiQ (Bridge or the older app): `window/radiq_import.py` reads
+  its folder (Bridge's first_start places; settings.db shelve `radiq_online`, radiq.db `ad`), Options › RadiQ Online ›
+  Import from an earlier RadiQ… tests the link, POST /api/online/import-ads (`online::import_files`, `{id}-{name}`; the
+  sync's `kept_file` uses them), then saves the link.
 - Backups (`backup.rs`, config `backup`, the `zip` crate): `make`, `list`, `prune`, `stage_restore` (restore_pending.json)
   and `apply_pending` in `main.rs` before `Config::load`; the daily thread `backup::run`. The window's Options › Backup;
   after a restore `StudioWindow::await_restore` asks GET /api/backups every 2 s (the engine_up edge isn't reliable for a
