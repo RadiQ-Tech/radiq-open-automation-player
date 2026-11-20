@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QDialogButtonBox, QLineEdit, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QTreeView, QWidget
 
@@ -472,10 +472,15 @@ class TextColours(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         colour = index.data(Qt.ItemDataRole.ForegroundRole)
-        if colour is None:
-            super().paint(painter, option, index)
-            return
         opt = QStyleOptionViewItem(option)
+        if colour is None:
+            # every cell's text drawn here too: the style moved a selected row's text a few pixels right (its selection
+            # mark), so a chosen row didn't line up with the others; in the table's own text colour
+            self.initStyleOption(opt, index)
+            if not opt.text:
+                super().paint(painter, option, index)
+                return
+            colour = opt.palette.color(QPalette.ColorRole.Text)
         self.initStyleOption(opt, index)
         widget = opt.widget
         style = widget.style() if widget else QApplication.style()
