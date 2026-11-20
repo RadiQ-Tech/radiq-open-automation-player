@@ -331,6 +331,29 @@ def window_checks(appdata, results):
     gone = pump(lambda: not window.call_bar.isVisibleTo(window), 25.0)
     results.append(check("...the bar goes when the call ends", gone, window.call_bar.text()))
 
+    # the status bar says when it synced; Tools › RadiQ Online ads… lists them (Not ready: why), the selected one's details
+    window.api.call("GET", "/online", done=window.show_online)
+    bar = pump(lambda: "synced" in window.online_button.text(), 5.0) and window.online_button.text()
+    ads_window = w.online_ads.OnlineAdsDialog(window)
+    pump(lambda: ads_window.table.rowCount() >= 6, 5.0)
+    titles = [ads_window.table.item(r, 0).text().split("  ·  ")[0] for r in range(ads_window.table.rowCount())]
+    not_ready = next(b for b in ads_window.chips.buttons() if b.text() == "Not ready")
+    not_ready.click()
+    pump(lambda: False, 0.3)
+    shown_not_ready = [ads_window.table.item(r, 0).text() for r in range(ads_window.table.rowCount())]
+    next(b for b in ads_window.chips.buttons() if b.text() == "All").click()
+    ads_window.search.setText("bank")
+    ads_window.table.selectRow(0)
+    pump(lambda: False, 0.3)
+    details = (ads_window.ad_title.text(), ads_window.ad_client.text(), ads_window.fields["length"].text(),
+               ads_window.listen_button.isVisibleTo(ads_window), ads_window.summary.text())
+    ads_window.close()
+    results.append(check("the status bar: RadiQ Online synced at its time; Tools › RadiQ Online ads…: every ad (booked first), "
+                         "Not ready shows the one that couldn't download, a search, the selected one's details and Listen",
+                         bool(bar) and len(titles) == 6 and titles[-1] in ("Old offer", "Read me", "Show", "Broken")
+                         and shown_not_ready == ["Broken"] and details[0] == "Bank" and details[1] == "Benki Yetu"
+                         and details[2] == "0:13" and details[3] and "booked this week on this PC" in details[4],
+                         (bar, titles, shown_not_ready, details)))
     window.side_tabs.setCurrentWidget(window.ads_page)
     shown = pump(lambda: window.ads_table.rowCount() >= 5 and window.ads_table.isVisibleTo(window))
     cells = [[window.ads_table.item(r, c).text() for c in range(5)] for r in range(window.ads_table.rowCount())]
@@ -575,6 +598,7 @@ def main():
         {"id": 3, "title": "Broken", "category": "jingle", "file_url": f"{files}/broken.mp3", "studio_path": None},
         {"id": 4, "title": "Show", "category": "program", "file_url": None, "studio_path": str(work / "show.wav")},
         {"id": 5, "title": "Read me", "category": "mention", "file_url": f"{files}/script.pdf", "studio_path": None},
+        {"id": 6, "title": "Old offer", "category": "jingle", "file_url": f"{files}/old.wav", "studio_path": None, "client_id": 7},
     ]
     Fake.clients = [{"id": 7, "display_name": "Soda Ltd", "has_agent": False, "agents": [],
                      "user": {"email": "soda@example.com", "phone_number": "+255700000007"}},
@@ -589,7 +613,7 @@ def main():
     day = lambda d: d.strftime("%a")
     Fake.blocks = [
         {"id": 10, "day": day(today), "date": str(today), "time": on_air.strftime("%H:%M:%S"), "events": [
-            {"ad_id": 2, "transaction_detail_id": 21}, {"ad_id": 1, "transaction_detail_id": 11},
+            {"ad_id": 2, "transaction_detail_id": 21, "ad_duration": "12.5"}, {"ad_id": 1, "transaction_detail_id": 11},
             {"ad_id": 3, "transaction_detail_id": 31}, {"ad_id": 5, "transaction_detail_id": 51}]},
         {"id": 11, "day": day(today), "date": str(today), "time": "23:59", "events": [
             {"ad_id": 1, "transaction_detail_id": 12}, {"ad_id": 4, "transaction_detail_id": 41, "start_time": "23:59:30"}]},
@@ -654,7 +678,7 @@ def main():
         ads_dir = data / "online" / "ads"
         kept = sorted(p.name for p in ads_dir.iterdir()) if ads_dir.exists() else []
         results.append(check("synced: the ad files downloaded and checked (the broken one not kept, told missing)",
-                             state.get("connected") is True and state.get("ads") == 5 and "Broken" in state.get("missing", [])
+                             state.get("connected") is True and state.get("ads") == 6 and "Broken" in state.get("missing", [])
                              and kept == ["1-soda.wav", "2-bank.wav", "5-script.pdf"], (state, kept)))
         order = [p for p in Fake.asked if p in ("radiostation/desktop_api", "users/client/desktop_api", "ads/desktop_api",
                                                 "event/desktop_api/blocks", "program/desktop_api")]
@@ -697,6 +721,21 @@ def main():
         results.append(check("a program plays from its recording on this PC at its own time",
                              show.get("files") == [str(work / "show.wav")] and show.get("time") == "23:59:30"
                              and show.get("category") == "program", show))
+        # GET /api/online/ads: every ad as kept here (RadiQ Bridge's Ads window): downloaded or why not, its client,
+        # length (from its bookings), size, how often booked this week and when it plays next
+        listed = {a["title"]: a for a in call("GET", "/online/ads")[1].get("ads", [])}
+        bank, soda_ad = listed.get("Bank", {}), listed.get("Soda", {})
+        results.append(check("RadiQ Online's ads listed (GET /api/online/ads): downloaded (size, when), not downloaded with "
+                             "why, not booked this week (not downloaded), a program's recording found; client, length, "
+                             "booked, next; the status counts only the booked ones",
+                             sorted(listed) == ["Bank", "Broken", "Old offer", "Read me", "Show", "Soda"]
+                             and bank.get("state") == "ready" and bank.get("seconds") == 12.5 and (bank.get("size") or 0) > 1000
+                             and bank.get("client") == "Benki Yetu" and bank.get("booked_week", 0) >= 1 and bool(bank.get("next"))
+                             and listed["Broken"]["state"] == "problem" and listed["Broken"].get("problem")
+                             and listed["Old offer"]["state"] == "not_booked" and listed["Old offer"]["booked_week"] == 0
+                             and listed["Show"]["state"] == "ready" and soda_ad.get("client") == "Soda Ltd"
+                             and call("GET", "/online")[1]["state"].get("ads_booked") == 5,
+                             {k: (v.get("state"), v.get("seconds"), v.get("booked_week"), v.get("client")) for k, v in listed.items()}))
         # ad files no longer used: an old one deleted after the grace (noted first), one in the queue kept, the ads' kept
         old_file, queued_file = ads_dir / "9-old.wav", ads_dir / "8-queued.wav"
         shutil.copy(work / "soda.wav", old_file)
@@ -909,6 +948,11 @@ def main():
                 Fake.blocks.append({"id": 16, "day": day(today), "date": str(today), "time": soon.strftime("%H:%M:%S"),
                                     "events": [{"ad_id": 2, "transaction_detail_id": 17}, {"ad_id": 3, "transaction_detail_id": 18}]})
                 call("POST", "/online/sync")
+                news = wait(lambda: (s := call("GET", "/online")[1]["state"]) and not s.get("syncing") and s.get("new_events") and s, 20) or {}
+                results.append(check("a sync names what it brought that is new (its message, the state's new_events)",
+                                     f"Ad break {soon.strftime('%H:%M')}" in (news.get("new_events") or [])
+                                     and f"1 new: Ad break {soon.strftime('%H:%M')}" in (news.get("message") or ""),
+                                     (news.get("new_events"), news.get("message"))))
                 checked = wait(lambda: next((b for b in call("GET", "/status")[1].get("break_checks") or []
                                              if b.get("name") == f"Ad break {soon.strftime('%H:%M')}"), None), 40) or {}
                 results.append(check("the check before a break: a booked ad not downloaded (left out of it) is named, the others not",

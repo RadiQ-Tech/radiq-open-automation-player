@@ -374,6 +374,11 @@ with the endpoints RadiQ Desktop uses (`{api_url}/{station}/...`, the key in `x-
 - `POST /api/online/test` (settings, or `{}` for the saved ones): `{connected, message}`
   (`GET desktop/connection/`).
 - `POST /api/online/sync`: sync now (409 when not linked).
+- `GET /api/online/ads`: every ad RadiQ Online lists, as kept here: `{ads: [{id, title, category, client, file, state
+  (ready, problem, waiting: booked and to download, not_booked: not downloaded until booked, missing: a program's
+  recording not found), problem, size, downloaded, seconds (from its bookings), booked_week, next}], folder, last_sync}`.
+  GET /api/online's state also has `ads_booked`, `ads_booked_ready`, and `new_events`/`new_at` (what the last sync
+  brought that is new; its message ends ", 1 new: Ad break 15:35").
 - `GET /api/online/today`: today's ads, newest first: `{date, plays: [{at, title, category, status (played, aired,
   missed), break_time, program, sent, error}], counts: {played, aired, missed, waiting, refused}}`. Missed: a break 5
   minutes past its time without that ad on air. Kept in `online/today.json` (today only). A missed one also has

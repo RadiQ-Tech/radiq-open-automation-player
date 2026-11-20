@@ -28,7 +28,7 @@ import window_watchdog  # noqa: E402
 if __name__ == "__main__":
     window_watchdog.run_if_needed()   # the window runs as the watchdog's child (opened again after a crash or freeze)
 
-from PyQt6.QtCore import QByteArray, QDate, QEvent, QItemSelectionModel, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QByteArray, QDate, QEvent, QItemSelectionModel, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
@@ -48,6 +48,7 @@ import browser  # noqa: E402
 import scripts  # noqa: E402
 import onair_phone  # noqa: E402
 import online_welcome  # noqa: E402
+import online_ads  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.19.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -4810,6 +4811,8 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Music scheduling", "music", self.show_music_window, None,
                                    "Categories, hour clocks and the week"))
         menu.addAction(self.action("Jingle buttons", "grid", lambda: self.side_tabs.setCurrentIndex(2)))
+        menu.addAction(self.action("RadiQ Online ads…", "download", self.show_online_ads, None,
+                                   "Every ad from RadiQ Online: downloaded or not, its client, when it plays next"))
         menu.addAction(self.action("Programs timetable", "calendar", self.show_programs, None,
                                    "The station's programs from RadiQ Online, and the one on air now"))
         menu.addAction(self.action("Break recordings…", "mic", self.show_recordings, None,
@@ -4952,7 +4955,7 @@ class StudioWindow(QMainWindow):
         self.online_button = QPushButton("")
         self.online_button.setFlat(True)
         self.online_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.online_button.clicked.connect(lambda: self.show_options("RadiQ Online"))
+        self.online_button.clicked.connect(self.online_menu)
         self.online_button.hide()
         self.online_divider = divider()
         self.online_divider.hide()
@@ -5156,22 +5159,48 @@ class StudioWindow(QMainWindow):
                 self.show_phone_light({"devices": []}, None)
                 self.end_ringing()
             return
+        # the sync as it goes (each step, the downloads), then when it last synced and what it brought
+        text = online_ads.sync_text(state, short=True)
         if state.get("error"):
-            text, colour = "⚠ RadiQ Online", theme.AMBER
+            colour = theme.AMBER
         elif state.get("syncing"):
-            text, colour = "⟳ RadiQ Online", theme.CYAN
+            colour = theme.CYAN
         elif state.get("connected"):
-            text, colour = "● RadiQ Online", theme.GREEN
+            colour = theme.GREEN
         else:
-            text, colour = "○ RadiQ Online", theme.TEXT_DIM
+            colour = theme.TEXT_DIM
         self.online_button.setText(text)
+        # every second while it syncs (to follow it), else every 10 s
+        self.online_timer.setInterval(1000 if state.get("syncing") else 10000)
         self.online_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
         self.follow_program(state)
         station = state.get("station")
         self.setWindowTitle(f"RadiQ Player {APP_VERSION} — {station}" if station else f"RadiQ Player {APP_VERSION}")
         self.watch_phone()
         tip = options.online_status_text(state).replace("<br>", chr(10))
-        self.online_button.setToolTip(re.sub(r"<[^>]+>", "", tip))
+        news = online_ads.fresh_news(state)
+        if news:
+            tip += chr(10) + "New from the last sync: " + ", ".join(news)
+        self.online_button.setToolTip(re.sub(r"<[^>]+>", "", tip) + chr(10) + "Click: the ads, Sync now, Options")
+
+    def online_menu(self):
+        """The status bar's RadiQ Online: its ads, Sync now, its Options page."""
+        menu = QMenu(self)
+        menu.addAction("RadiQ Online ads…", self.show_online_ads)
+        menu.addAction("Ads today", lambda: self.side_tabs.setCurrentWidget(self.ads_page))
+        menu.addAction("Sync now", self.sync_online_now)
+        menu.addSeparator()
+        menu.addAction("Options › RadiQ Online…", lambda: self.show_options("RadiQ Online"))
+        menu.exec(self.online_button.mapToGlobal(self.online_button.rect().topLeft()) - QPoint(0, menu.sizeHint().height()))
+
+    def sync_online_now(self):
+        self.api.call("POST", "/online/sync", {})
+        self.online_button.setText("⟳ Syncing RadiQ Online…")
+        self.online_button.setStyleSheet(f"color: {theme.CYAN}; padding: 0 4px; border: none;")
+        self.online_timer.setInterval(1000)
+
+    def show_online_ads(self):
+        online_ads.OnlineAdsDialog(self).exec()
 
     def watch_first_link(self, answer, linked):
         """The "Connected to RadiQ Online" window, once per account (its address and account id, window.json's

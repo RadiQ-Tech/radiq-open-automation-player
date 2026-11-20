@@ -140,6 +140,7 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Post, ["api", "online"]) => engine.set_online(parse::<crate::online::OnlineConfig>(body)?),
         (Method::Post, ["api", "online", "sync"]) => engine.sync_online(),
         (Method::Get, ["api", "online", "programs"]) => Ok(engine.online.programs_json()),
+        (Method::Get, ["api", "online", "ads"]) => Ok(engine.online.ads_json()),
         (Method::Get, ["api", "online", "today"]) => Ok(engine.online_today()),
         (Method::Post, ["api", "online", "missed", "play"]) => engine.play_missed(&parse::<Value>(body)?),
         (Method::Get, ["api", "recordings"]) => engine.recordings(query),

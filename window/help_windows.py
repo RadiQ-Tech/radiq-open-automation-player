@@ -290,6 +290,14 @@ asks every 5 minutes (or press <b>Sync now</b>): a break or program booked just 
 minutes late still plays, at once (the log says "it plays now"); later than that it is missed (Ads today).</li>
 <li>Everything is kept on this PC: the breaks air when the internet is down, and the proof of play (each ad, when
 it really started) waits here until RadiQ Online is back.</li>
+<li><i>Tools › RadiQ Online ads…</i> lists every ad RadiQ Online has for the station, like RadiQ Bridge's Ads window:
+its client, length, whether it is on this PC (<b>✓ Downloaded</b>; <b>Not booked</b>: an ad not booked this week isn't
+downloaded until it is; <b>⚠ Not downloaded</b> with why), how often it is booked this week and when it plays next.
+Search, the types, <b>Not ready</b>; the selected one's details, <b>Listen</b> on the headphones (never on air), <b>View
+script</b> for a mention, and <b>Sync now</b>.</li>
+<li>The bottom bar follows each sync as it goes (<b>⟳ Syncing RadiQ Online: downloading ads 3 of 7</b>), then says when
+it last synced and how many new breaks it brought (<b>● RadiQ Online · synced 15:41 · 1 new</b>; the new ones in its
+tip). Click it for the ads, Ads today, Sync now and its Options page.</li>
 <li>The light at the bottom of the window: <b>● RadiQ Online</b> green linked, <b>⚠</b> amber a problem (the
 breaks already here still air). Click it to open the page.</li>
 <li>A <b>mention</b> (a script the presenter reads) opens full-size at its time, a tab each, with

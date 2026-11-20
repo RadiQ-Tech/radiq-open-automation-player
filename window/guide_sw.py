@@ -294,6 +294,14 @@ kinapigwa kutoka kwenye rekodi yake kwenye PC hii kwa muda wake. Player inauliza
 wake, bado kinapigwa mara moja (log inasema "it plays now"); baada ya hapo kinahesabiwa kimekosa (Ads today).</li>
 <li>Kila kitu kinahifadhiwa kwenye PC hii: matangazo yanapigwa hata intaneti ikikatika, na uthibitisho wa
 kupigwa (kila tangazo, lilipoanza hasa) unasubiri hapa hadi RadiQ Online irudi.</li>
+<li><i>Tools › RadiQ Online ads…</i> inaonyesha kila tangazo ambalo RadiQ Online inalo kwa kituo, kama dirisha la Ads
+la RadiQ Bridge: mteja wake, urefu, kama liko kwenye PC hii (<b>✓ Downloaded</b>; <b>Not booked</b>: tangazo ambalo
+halijapangwa wiki hii halipakuliwi mpaka lipangwe; <b>⚠ Not downloaded</b> na sababu), mara ngapi limepangwa wiki hii na
+litapigwa lini tena. Tafuta, aina, <b>Not ready</b>; maelezo ya lililochaguliwa, <b>Listen</b> kwenye headphones (kamwe
+si hewani), <b>View script</b> kwa tangazo la kusoma, na <b>Sync now</b>.</li>
+<li>Upau wa chini unafuatilia kila sync inavyoendelea (<b>⟳ Syncing RadiQ Online: downloading ads 3 of 7</b>), kisha
+unasema mara ya mwisho ilipo-sync na break ngapi mpya imeleta (<b>● RadiQ Online · synced 15:41 · 1 new</b>; mpya
+zimetajwa kwenye maelezo yake). Ubofye kupata matangazo, Ads today, Sync now na ukurasa wake wa Options.</li>
 <li>Taa iliyo chini ya dirisha: <b>● RadiQ Online</b> kijani imeunganishwa, <b>⚠</b> njano kuna tatizo (matangazo
 yaliyopo tayari bado yanapigwa). Bonyeza ili kufungua ukurasa.</li>
 <li><b>Mention</b> (maandishi yanayosomwa na mtangazaji) inafunguka kwenye skrini nzima kwa muda wake, kila moja
