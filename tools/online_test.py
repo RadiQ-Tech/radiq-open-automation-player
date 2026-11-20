@@ -398,6 +398,27 @@ def window_checks(appdata, results):
                          now_id == 2 and on_news == news and back == 0 and kept == news and off == 0
                          and window.cart_group_box.currentText().endswith("Radio jingles"),
                          (now_id, on_news, back, kept, off, news)))
+    # a group for a program not on air now (another time or day): not left shown, its program's days and time said
+    told_later = []
+    real_information = w.QMessageBox.information
+    w.QMessageBox.information = lambda parent, title, text, *a, **k: told_later.append(text)
+
+    def pick_morning(self):
+        pump(lambda: self.program.count() == 3 and self.program.isEnabled())
+        self.program.setCurrentIndex(self.program.findData(1))
+        return QDialog.DialogCode.Accepted
+
+    w.CartGroupDialog.exec = pick_morning
+    window.follow_program({"program_now": {"id": 2}})   # News on air
+    window.add_cart_group()
+    w.QMessageBox.information = real_information
+    morning = [i for i, g in enumerate(window.cart_groups) if g.get("program") == 1]
+    results.append(check("...a group made for a program not on air now isn't left shown (News's group back), told when it "
+                         "shows; the programs listed with their days",
+                         len(morning) == 1 and window.cart_group == news and len(told_later) == 1
+                         and "Morning Show" in told_later[0] and "Every day" in told_later[0]
+                         and all("Every day" in t for t in picked["listed"][1:]),
+                         (morning, window.cart_group, news, told_later, picked.get("listed"))))
     dialog.online_sync.setValue(9)
     dialog.apply(False)
     saved = pump(lambda: call("GET", "/online")[1].get("sync_minutes") == 9)

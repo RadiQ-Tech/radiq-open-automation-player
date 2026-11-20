@@ -665,6 +665,18 @@ def hours_text(hours):
     return ", ".join(runs)
 
 
+def program_days_text(names):
+    """A program's days from RadiQ Online ("monday"...): "Every day", "Mon–Fri", "Mon–Fri, Sun", "Sat", "Sat, Sun"."""
+    order = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    days = [d for d in order if d in {str(n).lower() for n in names or []}]
+    if not days or len(days) == 7:
+        return "Every day"
+    short = lambda d: d[:3].title()
+    if all(d in days for d in order[:5]):
+        return ", ".join(["Mon–Fri"] + [short(d) for d in days if d in order[5:]])
+    return ", ".join(short(d) for d in days)
+
+
 def clock_days_text(days):
     """Days (1 = Monday): "Every day", "Weekdays", "Weekend", or their names."""
     days = sorted(set(days))
@@ -3879,7 +3891,8 @@ class CartGroupDialog(QDialog):
     def programs_loaded(self, answer, error):
         programs = ((answer or {}).get("programs") or []) if not error else []
         for p in sorted(programs, key=lambda p: (p.get("start") or "", p.get("name") or "")):
-            self.program.addItem(f"{p.get('name')}  ({(p.get('start') or '')[:5]} – {(p.get('end') or '')[:5]})", p.get("id"))
+            self.program.addItem(f"{p.get('name')}  ({program_days_text(p.get('days'))} {(p.get('start') or '')[:5]} – "
+                                 f"{(p.get('end') or '')[:5]})", p.get("id"))
             self.program.setItemData(self.program.count() - 1, p.get("name"), Qt.ItemDataRole.UserRole + 1)
         found = self.program.findData(self.program_id) if self.program_id is not None else 0
         self.program.blockSignals(True)
@@ -3907,6 +3920,8 @@ class CartGroupDialog(QDialog):
 
     def chosen(self):
         """(name, program id or None). Not linked: the program it had is kept (the list isn't shown)."""
+        if self.linked:
+            self.program_text = self.program.currentText().strip()   # e.g. "Safari Bonanza  (Sat 09:00 – 11:00)"
         return self.name.text().strip(), self.program.currentData() if self.linked else self.program_id
 
 
@@ -6330,6 +6345,21 @@ class StudioWindow(QMainWindow):
             self.cart_group = len(self.cart_groups) - 1
             self.carts = self.cart_groups[-1]["carts"]
             self.save_carts()
+            self.program_group_later(name, program)
+
+    def program_group_later(self, name, program):
+        """A group just made for a program not on air now (another time, or another day: Saturday's 09:00 program on a
+        Friday) isn't left shown: the group for what is on air comes back, and its own is shown at its program's time."""
+        if program is None or self.window_settings.get("carts_follow_program", True) is False:
+            return
+        now = getattr(self, "program_now_id", None)
+        if program == now:
+            return
+        self.program_seen = "unset"
+        self.follow_program({"program_now": {"id": now}})
+        when = getattr(self.group_dialog, "program_text", "") or "its program"
+        QMessageBox.information(self, "Jingle groups", f"{name} is shown while its program is on air: {when}.\n\n"
+                                f"To add or change its buttons now, pick it from the list of groups.")
 
     def rename_cart_group(self):
         group = self.cart_groups[self.cart_group]
@@ -6339,8 +6369,11 @@ class StudioWindow(QMainWindow):
         name, program = self.group_dialog.chosen()
         if name:
             group["name"] = name
+            changed = group.get("program") != program
             group["program"] = program
             self.save_carts()
+            if changed:
+                self.program_group_later(name, program)
 
     def follow_program(self, state):
         """Each program's jingle group shown while it is on air (RadiQ Online's timetable; the groups' menu turns it
@@ -6348,6 +6381,7 @@ class StudioWindow(QMainWindow):
         own leaves a program's group for the first group not for a program."""
         program = (state or {}).get("program_now") or {}
         now = program.get("id")
+        self.program_now_id = now
         if now == getattr(self, "program_seen", "unset"):
             return
         self.program_seen = now

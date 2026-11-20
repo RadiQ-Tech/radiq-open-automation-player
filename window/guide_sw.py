@@ -128,7 +128,10 @@ linaloonekana.</p>
 <p><a href="page:online">RadiQ Online</a> ikiwa imeunganishwa, kundi linaweza kuwa la kipindi: katika <i>Add a
 group</i> (au <i>Rename this group</i>) chagua kipindi juu kabisa kutoka ratiba ya vipindi ya RadiQ Online (jina lake linajazwa,
 mfano "The Trend jingles"). Kipindi hicho kikianza, kundi lake linaonyeshwa lenyewe; kikiisha, kundi la kwanza
-lisilo la kipindi linarudi. Kundi unalochagua mwenyewe linabaki hadi kipindi kinachofuata kianze. <i>Show each
+lisilo la kipindi linarudi. Siku za kipindi zinahesabiwa pamoja na muda wake: kundi la kipindi cha Jumamosi saa 3
+asubuhi (09:00) linaonyeshwa Jumamosi tu, na orodha inaonyesha siku za kila kipindi (mfano "Mon–Fri 09:00 – 11:00",
+"Sat 09:00 – 11:00"). Kundi lililotengenezwa kwa kipindi kisicho hewani sasa haliachwi likionyeshwa: unaambiwa
+litaonyeshwa lini, na unaweza kulichagua kwenye orodha kuongeza vitufe vyake. Kundi unalochagua mwenyewe linabaki hadi kipindi kinachofuata kianze. <i>Show each
 program's group while it is on air</i> kwenye penseli inazima hili.</p>
 <p>Jingle inapigwa papo hapo juu ya muziki. Ibofye tena kuisimamisha. <b>Volume</b> ni sauti ya jingle za kundi
 hilo (kila kundi lina yake), juu ya usawazishaji wa sauti (0 dB: sawa na muziki), na <b>Music dips</b> ni kiasi muziki (playlist)

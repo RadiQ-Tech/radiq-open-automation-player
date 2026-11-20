@@ -1431,6 +1431,15 @@ mod tests {
         assert_eq!(on_air(&programs, at(16, "23:30")).map(|p| p.id), Some(3));
         assert_eq!(on_air(&programs, at(17, "01:30")).map(|p| p.id), Some(3), "overnight: Monday's show on Tuesday morning");
         assert_eq!(on_air(&programs, at(17, "08:05")).map(|p| p.id), Some(1));
+        // one time, weekdays and the weekend apart (a station's On Target and Safari Bonanza, 09:00-11:00)
+        let weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday"];
+        let station = vec![p(2, &[&weekdays[..], &["sunday"]].concat(), "09:00", "11:00"), p(10, &["saturday"], "09:00", "11:00"),
+                           p(8, &weekdays, "23:00", "01:00")];
+        assert_eq!(on_air(&station, at(20, "09:30")).map(|p| p.id), Some(2), "Friday: the weekday program");
+        assert_eq!(on_air(&station, at(21, "09:30")).map(|p| p.id), Some(10), "Saturday: the weekend one");
+        assert_eq!(on_air(&station, at(22, "09:30")).map(|p| p.id), Some(2), "Sunday");
+        assert_eq!(on_air(&station, at(21, "00:30")).map(|p| p.id), Some(8), "Friday night's program on Saturday at 00:30");
+        assert_eq!(on_air(&station, at(22, "00:30")).map(|p| p.id), None, "not on Sunday at 00:30 (no Saturday night)");
         let from = Program::from_online(&json!({"id": 9, "name": "Breakfast", "code": "", "days": "Monday, friday,xyz", "start_time": "06:00:00",
             "end_time": "10:00", "presenters": [{"display_name": "Asha", "email": "a@x"}, {"display_name": "", "first_name": "Juma", "last_name": "Ali"}]})).unwrap();
         assert_eq!((from.days.clone(), from.presenters.clone(), from.code.clone()), (vec!["monday".to_string(), "friday".to_string()], vec!["Asha".to_string(), "Juma Ali".to_string()], None));
