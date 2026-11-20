@@ -315,11 +315,14 @@ def window_checks(appdata, results):
     results.append(check("...Test the connection: with the key kept here, and a wrong one typed refused", tested and refused,
                          dialog.online_test_result.text()))
     # Import from an earlier RadiQ…: no RadiQ in a folder said; the earlier one's link tested, its files copied, saved
-    dialog.import_earlier(str(appdata))
+    # through the button, as the station does (the folder from the dialog)
+    picked = [str(appdata), str(EARLIER["folder"])]
+    w.options.QFileDialog.getExistingDirectory = lambda *a, **k: picked.pop(0)
+    dialog.online_import.click()
     no_radiq = "No RadiQ data" in dialog.online_test_result.text()
     shown = []
     dialog.confirm_import = lambda about: shown.append(about) or True
-    dialog.import_earlier(str(EARLIER["folder"]))
+    dialog.online_import.click()
     done = pump(lambda: "Linked as the earlier RadiQ was" in dialog.online_test_result.text(), 20.0)
     results.append(check("Options › RadiQ Online › Import from an earlier RadiQ…: a folder without one told; the earlier one's "
                          "link filled in, tested and saved, its ad files copied (here already), the earlier RadiQ to close told",
