@@ -303,6 +303,9 @@ struct CartPlaying {
 const PREPARE_SECONDS: i64 = 3;
 /// An event whose time passed less than this ago (e.g. the engine was busy starting) still runs.
 const LATE_GRACE_SECONDS: i64 = 5;
+/// A RadiQ Online break or program that comes with a sync after its time (booked a few minutes before it, and the
+/// sync is every few minutes) is still played, at once, if it is no later than this; later it counts as missed.
+const ARRIVED_LATE_SECONDS: i64 = 5 * 60;
 const PLAYED_KEPT: usize = 2000;
 /// Streaming servers at once.
 const MAX_STREAMS: usize = 4;
@@ -394,6 +397,8 @@ struct State {
     events: Vec<Event>,
     /// Each event's last occurrence that ran.
     fired: HashMap<u64, NaiveDateTime>,
+    /// RadiQ Online events that came after their time (`set_online_events`), played at once by `run_schedule`.
+    arrived_late: Vec<(u64, NaiveDateTime)>,
     played: VecDeque<Played>,
     next_id: u64,
     last_error: Option<String>,
@@ -638,6 +643,7 @@ impl Engine {
                 active: Vec::new(),
                 events,
                 fired: HashMap::new(),
+                arrived_late: Vec::new(),
                 played,
                 next_id,
                 last_error: None,
@@ -2008,6 +2014,19 @@ impl Engine {
 
     fn run_schedule(&self, st: &mut State) {
         let now = Local::now().naive_local();
+        // RadiQ Online's events that came after their time: at once (hard: what plays fades; soft: after it)
+        for (id, at) in std::mem::take(&mut st.arrived_late) {
+            let Some(event) = st.events.iter().find(|e| e.id == id && e.enabled).cloned() else { continue };
+            if st.fired.get(&id) == Some(&at) {
+                continue;
+            }
+            if event.hard {
+                self.fire_hard(st, &event, now);
+            } else {
+                self.fire_soft(st, &event, now);
+            }
+            st.fired.insert(id, at);
+        }
         let due: Vec<(Event, NaiveDateTime)> = st
             .events
             .iter()
@@ -3093,10 +3112,21 @@ impl Engine {
                 }
                 None => {
                     event.id = Self::new_id(&mut st);
-                    // a break whose time already passed today isn't played late
-                    if let Some(at) = event.next_at_or_after(now - Duration::seconds(LATE_GRACE_SECONDS)) {
-                        if at < now {
-                            st.fired.insert(event.id, at);
+                    // a break whose time already passed: played at once if it came only just late (booked shortly
+                    // before its time), else not (it is missed: Ads today plays it late by hand)
+                    let next = event.next_at_or_after(now - Duration::seconds(ARRIVED_LATE_SECONDS));
+                    match next {
+                        Some(at) if at < now && event.enabled => {
+                            st.arrived_late.push((event.id, at));
+                            self.log(&format!("RadiQ Online: new: \"{}\" at {}, {} s ago: it plays now", event.name, at.format("%H:%M:%S"), (now - at).num_seconds()));
+                        }
+                        Some(at) if at.date() <= now.date() + Duration::days(1) => {
+                            self.log(&format!("RadiQ Online: new: \"{}\" at {}", event.name, at.format("%Y-%m-%d %H:%M")));
+                        }
+                        _ => {
+                            if let Some(at) = event.next_at_or_after(now - Duration::days(1)).filter(|at| *at < now) {
+                                st.fired.insert(event.id, at);
+                            }
                         }
                     }
                     files.extend(sounds(&event.files));

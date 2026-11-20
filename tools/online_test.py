@@ -11,6 +11,7 @@ RadiQ Online.
     python tools/online_test.py [engine.exe] [--log]
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -339,7 +340,7 @@ def window_checks(appdata, results):
                          shown and window.side_tabs.tabText(window.side_tabs.currentIndex()) == "Ads today"
                          and any(c[3] == "Played" and c[4] == "✓ Sent" and c[1].startswith("Bank") and "Benki Yetu" in c[1] for c in cells)
                          and any(c[3] == "Read" for c in cells) and any(c[3] == "Missed" for c in cells) and late_row
-                         and "5</b> played" in window.ads_summary.text() and "missed" in window.ads_summary.text(),
+                         and int((re.search(r"(\d+)</b> played", window.ads_summary.text()) or [0, 0])[1]) >= 5 and "missed" in window.ads_summary.text(),
                          (cells, window.ads_summary.text())))
     # the line across the window about missed ads (linked directly only); ✕ hides it until more are missed
     banner = pump(lambda: window.missed_banner.isVisibleTo(window), 12.0)
@@ -913,6 +914,23 @@ def main():
                 results.append(check("the check before a break: a booked ad not downloaded (left out of it) is named, the others not",
                                      checked.get("online") is True and [p["title"] for p in checked.get("problems", [])] == ["Broken"]
                                      and "downloaded" in checked["problems"][0]["reason"], checked))
+            # booked just before its time: the sync brings it 40 s after its time, and it plays at once (hard), reported
+            # with its break's time; one 10 minutes late (block 14 above) wasn't
+            just = datetime.now() - timedelta(seconds=40)
+            if just.date() == today:
+                sent_before = len(Fake.plays)
+                call("POST", "/play")
+                Fake.version = "v6"
+                Fake.blocks.append({"id": 17, "day": day(today), "date": str(today), "time": just.strftime("%H:%M:%S"),
+                                    "events": [{"ad_id": 1, "transaction_detail_id": 19}]})
+                synced = datetime.now()
+                call("POST", "/online/sync")
+                row = wait(lambda: next((p for p in Fake.plays[sent_before:] if p["transaction_detail_id"] == 19), None), 30) or {}
+                results.append(check("a break that comes with a sync after its time (booked a moment before it) plays at once, "
+                                     "reported with its break's time",
+                                     row.get("status") == "played" and row.get("break_time") == just.strftime("%H:%M")
+                                     and 0 <= (datetime.fromisoformat(row["played_at"]).replace(tzinfo=None) - synced).total_seconds() < 10, row))
+                call("POST", "/stop")
             results.append(check("after a restart without internet, today's missed ads are listed at once (from the copy on "
                                  "this PC), the ones that aired not",
                                  bool(at_once) and seconds < 6 and after["missed"] == before["missed"] and after["played"] == before["played"],

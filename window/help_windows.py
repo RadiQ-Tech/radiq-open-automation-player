@@ -285,7 +285,9 @@ timetable. It downloads the ad files and checks that each plays. <b>Ads today</b
 new one, and the files of ads removed there: after a sync, a day after nothing (no ad, break, queued item or script)
 uses them. Program and call recordings are never touched. A file that doesn't is left out of its break and named on the page.</li>
 <li>Today's and tomorrow's breaks become <a href="page:events">timed events</a> (made by RadiQ Online: change them
-in RadiQ Online, the next sync brings it). A program plays from its recording on this PC at its own time.</li>
+in RadiQ Online, the next sync brings it). A program plays from its recording on this PC at its own time. The player
+asks every 5 minutes (or press <b>Sync now</b>): a break or program booked just before its time that comes up to 5
+minutes late still plays, at once (the log says "it plays now"); later than that it is missed (Ads today).</li>
 <li>Everything is kept on this PC: the breaks air when the internet is down, and the proof of play (each ad, when
 it really started) waits here until RadiQ Online is back.</li>
 <li>The light at the bottom of the window: <b>● RadiQ Online</b> green linked, <b>⚠</b> amber a problem (the
