@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialo
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
                              QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+import radiq_import
 import theme
 import updates
 
@@ -462,15 +463,19 @@ class OptionsDialog(QDialog):
         self.online_test.clicked.connect(self.test_online)
         self.online_sync_now = QPushButton("Sync now")
         self.online_sync_now.clicked.connect(self.sync_online)
+        self.online_import = QPushButton("Import from an earlier RadiQ…")
+        self.online_import.setToolTip("Take the link and the ad files of the RadiQ Bridge (or older RadiQ app) this PC used")
+        self.online_import.clicked.connect(self.import_earlier)
         buttons = QWidget()
         row = QHBoxLayout(buttons)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.online_test)
         row.addWidget(self.online_sync_now)
         row.addStretch()
+        row.addWidget(self.online_import)
         self.online_test_result = hint("")
         self.online_widgets = (self.online_enabled, self.online_api, self.online_station, self.online_key, self.online_sync,
-                               self.online_hard, self.online_unused, self.online_test, self.online_sync_now)
+                               self.online_hard, self.online_unused, self.online_test, self.online_sync_now, self.online_import)
         for widget in self.online_widgets:
             widget.setEnabled(False)   # until the engine answers
         self.station_logo = QLabel()
@@ -493,7 +498,10 @@ class OptionsDialog(QDialog):
             group("Account", self.online_enabled, ("Address", self.online_api), ("Account id", self.online_station),
                   ("API key", key_row), buttons, self.online_test_result,
                   hint("The account id and the API key are the ones RadiQ Bridge's Settings › RadiQ Online uses (RadiQ "
-                       "Online › Settings › API keys). The key is kept on this PC and never shown again.")),
+                       "Online › Settings › API keys). The key is kept on this PC and never shown again."),
+                  hint("Taking over from RadiQ Bridge (or the older RadiQ app)? Import from an earlier RadiQ… takes its "
+                       "link and the ad files it downloaded, so nothing is typed or downloaded again; the breaks, programs "
+                       "and clients come at the first sync. Its folder is only read.")),
             group("Sync and ad breaks", ("Sync every", self.online_sync),
                   hint("Each sync brings, in this order as RadiQ Bridge does: the station's profile, the clients, the "
                        "ads (each a client's) and the week of breaks (events), then the programs timetable, and "
@@ -576,6 +584,67 @@ class OptionsDialog(QDialog):
                 self.online_test_result.setText(f"<span style='color:{theme.AMBER}'>⚠ {answer.get('message')}</span>")
 
         self.window.api.call("POST", "/online/test", self.online_body(), done)
+
+    def import_earlier(self, folder=None):
+        """Import from an earlier RadiQ…: its folder picked, what it holds confirmed, its link tested, its ad files copied,
+        then the link saved (the first sync starts)."""
+        if folder is None:
+            folder = QFileDialog.getExistingDirectory(self, "The earlier RadiQ's folder (where its Radiq.exe is)", "C:\\")
+            if not folder:
+                return
+        found = radiq_import.find(folder)
+        if not found:
+            self.online_test_result.setText(f"<span style='color:{theme.AMBER}'>⚠ No RadiQ data in that folder: pick the "
+                                            "folder with the earlier RadiQ's Radiq.exe in it.</span>")
+            return
+        about = radiq_import.describe(found)
+        if not about["link"]:
+            self.online_test_result.setText(f"<span style='color:{theme.AMBER}'>⚠ That RadiQ was never linked to RadiQ Online "
+                                            "(no account id and API key in it): fill them in here.</span>")
+            return
+        if getattr(self, "confirm_import", None) is not None:   # tests answer for the station
+            yes = self.confirm_import(about)
+        else:
+            yes = QMessageBox.question(self, "Import from an earlier RadiQ?",
+                                       radiq_import.summary(found, about) + chr(10) * 2 + "Link this player to that RadiQ Online account "
+                                       "and copy its ad files here? The earlier RadiQ is left as it is.") == QMessageBox.StandardButton.Yes
+        if not yes:
+            return
+        link = about["link"]
+        self.online_api.setText(link["api_url"])
+        self.online_station.setText(link["station"])
+        self.online_key.setText(link["api_key"])
+        self.online_enabled.setChecked(True)
+        self.online_import.setEnabled(False)
+        self.online_test_result.setText("Testing the earlier RadiQ's link…")
+
+        def tested(answer, error):
+            if error or not isinstance(answer, dict) or not answer.get("connected"):
+                self.online_import.setEnabled(True)
+                why = error or (answer or {}).get("message") or "no answer"
+                self.online_test_result.setText(f"<span style='color:{theme.AMBER}'>⚠ The earlier RadiQ's link doesn't reach "
+                                                f"RadiQ Online: {why}. Nothing was saved; check the fields above.</span>")
+                return
+            self.online_test_result.setText(f"Copying {len(about['ads'])} ad files…")
+            self.window.api.call("POST", "/online/import-ads", {"ads": [{k: a[k] for k in ("id", "url", "file")} for a in about["ads"]]},
+                                 copied, timeout=600000)
+
+        def copied(answer, error):
+            self.online_import.setEnabled(True)
+            if error:
+                answer = {"copied": 0, "had": 0, "problems": [error]}
+            self.apply_online()
+            parts = [f"{answer.get('copied', 0)} ad files copied"]
+            if answer.get("had"):
+                parts.append(f"{answer['had']} here already")
+            if answer.get("problems"):
+                parts.append(f"{len(answer['problems'])} not used (they download at the sync)")
+            self.online_test_result.setText(
+                f"<span style='color:{theme.GREEN}'>● Linked as the earlier RadiQ was: {', '.join(parts)}.</span> The first "
+                "sync starts now. Close the earlier RadiQ (or turn its RadiQ Online sync off) so it doesn't air the same "
+                "breaks too.")
+
+        self.window.api.call("POST", "/online/test", self.online_body(), tested)
 
     def sync_online(self):
         if not (self.online or {}).get("enabled"):

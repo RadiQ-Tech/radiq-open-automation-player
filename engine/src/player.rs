@@ -3347,6 +3347,18 @@ impl Engine {
         Ok(crate::online::test(&online))
     }
 
+    /// POST /api/online/import-ads {ads: [{id, url, file}]}: an earlier RadiQ's ad files copied in (`online::import_files`),
+    /// so linking with its account doesn't download them again.
+    pub fn import_online_ads(&self, body: &Value) -> ApiResult {
+        let ads = body["ads"].as_array().ok_or_else(|| bad("ads: a list of {id, url, file}"))?;
+        let (copied, had, problems) = crate::online::import_files(&self.data_dir.join("online"), ads);
+        self.log(&format!("RadiQ Online: an earlier RadiQ's ad files: {copied} copied, {had} here already, {} not used", problems.len()));
+        for problem in problems.iter().take(20) {
+            self.log(&format!("RadiQ Online: not imported: {problem}"));
+        }
+        Ok(json!({"copied": copied, "had": had, "problems": problems}))
+    }
+
     pub fn sync_online(&self) -> ApiResult {
         if !self.config.lock().unwrap().online.enabled {
             return Err((409, "RadiQ Online isn't linked (Settings › RadiQ Online)".into()));

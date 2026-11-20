@@ -220,6 +220,43 @@ def online_events():
     return [e for e in call("GET", "/events")[1] if e.get("source") == "radiq-online"]
 
 
+EARLIER = {}   # the earlier RadiQ's install folder (made in main)
+
+
+def make_earlier(work):
+    """An earlier RadiQ as the older RadiQ app keeps it (its watchdog package): <folder>/_internal/radiq_app/_internal/
+    {Database/settings.db (shelve), Database/radiq.db, files/ads}. Its file paths are another PC's (the folder was
+    moved), so the files are found in files/ads; a broken one is refused by the engine."""
+    import shelve
+    import sqlite3
+    folder = work / "radiq_app_old"
+    root = folder / "_internal" / "radiq_app" / "_internal"
+    (root / "Database").mkdir(parents=True)
+    (root / "files" / "ads").mkdir(parents=True)
+    (folder / "Radiq.exe").write_bytes(b"")
+    with shelve.open(str(root / "Database" / "settings.db"), flag="c") as saved:
+        saved["radiq_online"] = {"account_id": STATION, "api_url": ONLINE + "/", "api_key": KEY}
+        saved["app"] = {"installed_version": "1.0.0"}
+    (root / "files" / "ads" / "1739869473_soda.wav").write_bytes(Fake.files["soda.wav"])
+    (root / "files" / "ads" / "1739869999_broken.mp3").write_bytes(Fake.files["broken.mp3"])
+    db = sqlite3.connect(root / "Database" / "radiq.db")
+    db.execute("CREATE TABLE radio (id INTEGER PRIMARY KEY, name TEXT)")
+    db.execute("INSERT INTO radio (name) VALUES ('Radio Test FM')")
+    db.execute("CREATE TABLE ad (id INTEGER PRIMARY KEY, online_id INTEGER, title TEXT, file_path TEXT, file_url TEXT)")
+    files = f"http://127.0.0.1:{FAKE}/files"
+    old = "C:/radiq_app/_internal/radiq_app/_internal/files/ads/".replace("/", chr(92))   # another PC's paths
+    db.executemany("INSERT INTO ad (online_id, title, file_path, file_url) VALUES (?, ?, ?, ?)", [
+        (1, "Soda", old + "1739869473_soda.wav", f"{files}/soda.wav"),
+        (3, "Broken", old + "1739869999_broken.mp3", f"{files}/broken.mp3"),
+        (9, "Gone", old + "gone.mp3", f"{files}/gone.mp3")])
+    db.execute("CREATE TABLE eventrunninglog (id INTEGER PRIMARY KEY, date TEXT)")
+    db.execute("INSERT INTO eventrunninglog (date) VALUES ('2026-03-03')")
+    db.commit()
+    db.close()
+    EARLIER["folder"] = folder
+    return folder
+
+
 def window_checks(appdata, results):
     """Options › RadiQ Online and the light, against the engine (linked at this point)."""
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -276,6 +313,20 @@ def window_checks(appdata, results):
     refused = pump(lambda: "refused the API key" in dialog.online_test_result.text())
     dialog.online_key.clear()
     results.append(check("...Test the connection: with the key kept here, and a wrong one typed refused", tested and refused,
+                         dialog.online_test_result.text()))
+    # Import from an earlier RadiQ…: no RadiQ in a folder said; the earlier one's link tested, its files copied, saved
+    dialog.import_earlier(str(appdata))
+    no_radiq = "No RadiQ data" in dialog.online_test_result.text()
+    shown = []
+    dialog.confirm_import = lambda about: shown.append(about) or True
+    dialog.import_earlier(str(EARLIER["folder"]))
+    done = pump(lambda: "Linked as the earlier RadiQ was" in dialog.online_test_result.text(), 20.0)
+    results.append(check("Options › RadiQ Online › Import from an earlier RadiQ…: a folder without one told; the earlier one's "
+                         "link filled in, tested and saved, its ad files copied (here already), the earlier RadiQ to close told",
+                         no_radiq and done and len(shown) == 1 and dialog.online_station.text() == STATION
+                         and dialog.online_api.text() == ONLINE and dialog.online_enabled.isChecked()
+                         and "here already" in dialog.online_test_result.text()
+                         and "Close the earlier RadiQ" in dialog.online_test_result.text(),
                          dialog.online_test_result.text()))
     # the studio phone: its light, the window's three tabs, pairing after the terms, a recording queued
     light = pump(lambda: window.phone_button.isVisibleTo(window) and "battery low" in window.phone_button.text(), 15.0)
@@ -684,7 +735,29 @@ def main():
         desktop = {"name": "Desktop break", "time": "23:58", "files": [str(work / "soda.wav")], "source": "radiq"}
         desktop_id = call("POST", "/events", desktop)[1].get("id")
         bad = [call("POST", "/online", {**setup, "station": ""})[0], call("POST", "/online", {**setup, "api_url": "ftp://x"})[0]]
+        # taking over from an earlier RadiQ: its link read, its ad files copied in, not downloaded again at the sync
+        sys.path.insert(0, str(ROOT / "window"))
+        import radiq_import
+        earlier = make_earlier(work)
+        found = radiq_import.find(earlier)
+        about = radiq_import.describe(found) if found else {}
+        by_db = radiq_import.find(found / "Database") if found else None
+        none_here = radiq_import.find(work / "data")
+        imported = call("POST", "/online/import-ads", {"ads": [{k: a[k] for k in ("id", "url", "file")} for a in about.get("ads", [])]})[1]
+        again = call("POST", "/online/import-ads", {"ads": [{k: a[k] for k in ("id", "url", "file")} for a in about.get("ads", [])]})[1]
+        results.append(check("an earlier RadiQ (the older app's folder): found from its install folder and its Database, not "
+                             "in another; its link read (address, account, key); its ad files found where the folder is now "
+                             "(one gone left out); copied in under the download's name, a broken one refused; again: here already",
+                             found is not None and by_db == found and none_here is None
+                             and about.get("link") == {"api_url": ONLINE, "station": STATION, "api_key": KEY}
+                             and about.get("station") == "Radio Test FM" and about.get("version") == "1.0.0" and about.get("plays") == 1
+                             and [a["id"] for a in about.get("ads", [])] == [1, 3]
+                             and imported.get("copied") == 1 and len(imported.get("problems", [])) == 1
+                             and "broken" in imported["problems"][0] and again.get("had") == 1 and again.get("copied") == 0
+                             and (data / "online" / "ads" / "1-soda.wav").is_file(),
+                             (found, about, imported, again)))
         Fake.asked.clear()
+        Fake.downloads.clear()
         code, answer = call("POST", "/online", setup)
         results.append(check("linked: saved, the key never given back; refused without a station or with a bad address",
                              code == 200 and answer.get("enabled") is True and answer.get("has_key") is True and "api_key" not in answer
@@ -695,6 +768,8 @@ def main():
         brk = by_name.get(f"Ad break {on_air.strftime('%H:%M')}", {})
         ads_dir = data / "online" / "ads"
         kept = sorted(p.name for p in ads_dir.iterdir()) if ads_dir.exists() else []
+        results.append(check("...the first sync used the imported file (soda.wav not downloaded), downloaded the others",
+                             "soda.wav" not in Fake.downloads and "bank.wav" in Fake.downloads, Fake.downloads))
         results.append(check("synced: the ad files downloaded and checked (the broken one not kept, told missing)",
                              state.get("connected") is True and state.get("ads") == 6 and "Broken" in state.get("missing", [])
                              and kept == ["1-soda.wav", "2-bank.wav", "5-script.pdf"], (state, kept)))

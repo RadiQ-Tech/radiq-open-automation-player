@@ -959,6 +959,40 @@ fn web_url(url: &str) -> String {
     out
 }
 
+/// The file an ad's download is kept as in online/ads ("{id}-{name}"), when it is there already.
+fn kept_file(dir: &Path, id: u64, url: &str) -> Option<PathBuf> {
+    let path = dir.join(format!("{id}-{}", file_name(url)?));
+    path.is_file().then_some(path)
+}
+
+/// An earlier RadiQ's ad files (RadiQ Bridge's or the older RadiQ app's `files/ads`, POST /api/online/import-ads
+/// {ads: [{id, url, file}]}) copied into online/ads under the names a download would get, each checked like a download,
+/// so the first sync uses them instead of downloading them: (copied, already here, refused or missing).
+pub fn import_files(dir: &Path, ads: &[Value]) -> (usize, usize, Vec<String>) {
+    let folder = dir.join("ads");
+    let _ = std::fs::create_dir_all(&folder);
+    let (mut copied, mut had, mut problems) = (0, 0, Vec::new());
+    for ad in ads {
+        let (Some(id), Some(url), Some(file)) = (number(&ad["id"]), ad["url"].as_str(), ad["file"].as_str()) else { continue };
+        let Some(name) = file_name(url).map(|n| format!("{id}-{n}")) else { continue };
+        if folder.join(&name).is_file() {
+            had += 1;
+            continue;
+        }
+        let checking = folder.join(format!("checking-{name}"));
+        let result = std::fs::copy(file, &checking).map_err(|e| e.to_string()).and_then(|_| check_file(&checking));
+        match result.and_then(|()| std::fs::rename(&checking, folder.join(&name)).map_err(|e| e.to_string())) {
+            Ok(()) => copied += 1,
+            Err(e) => {
+                let _ = std::fs::remove_file(&checking);
+                let shown = Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string());
+                problems.push(format!("{shown}: {e}"));
+            }
+        }
+    }
+    (copied, had, problems)
+}
+
 /// The file name a download is kept under (the URL's last part, made safe).
 fn file_name(url: &str) -> Option<String> {
     let last = url.split(['?', '#']).next()?.rsplit('/').next()?;
@@ -1356,6 +1390,8 @@ fn fetch(engine: &crate::player::Engine, config: &OnlineConfig) -> Result<String
                 if Path::new(path).is_file() { ad.file = Some(path.clone()) } else { ad.problem = Some(format!("the recording isn't on this PC: {path}")) }
             } else if let Some(old) = old.filter(|o| o.file_url == ad.file_url && o.file.as_deref().is_some_and(|f| Path::new(f).is_file())) {
                 ad.file = old.file;
+            } else if let Some(kept) = ad.file_url.as_deref().and_then(|url| kept_file(&online.dir.join("ads"), id, url)) {
+                ad.file = Some(kept.to_string_lossy().to_string()); // already here (imported from an earlier RadiQ)
             }
             ads.insert(id, ad);
         }
