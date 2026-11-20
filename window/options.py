@@ -465,7 +465,7 @@ class OptionsDialog(QDialog):
         self.online_sync_now.clicked.connect(self.sync_online)
         self.online_import = QPushButton("Import from an earlier RadiQ…")
         self.online_import.setToolTip("Take the link and the ad files of the RadiQ Bridge (or older RadiQ app) this PC used")
-        self.online_import.clicked.connect(self.import_earlier)
+        self.online_import.clicked.connect(lambda: self.import_earlier())   # not clicked's checked flag as the folder
         buttons = QWidget()
         row = QHBoxLayout(buttons)
         row.setContentsMargins(0, 0, 0, 0)
