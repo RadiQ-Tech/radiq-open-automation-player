@@ -329,7 +329,8 @@ late</b>, na RadiQ Online inalipata kama limepigwa, na muda wa break yake na mud
 iliyokosa inafunguka tena; inahesabiwa mtangazaji akibonyeza Done reading.</p>
 <p>Matangazo yakikosa, mstari kwenye dirisha kuu unaeleza hivyo (mangapi, break zipi), na <b>Show them</b> (Ads
 today, yaliyokosa yamechaguliwa) na <b>Play them next</b> (yote, baada ya kinachopigwa sasa). ✕ inauficha hadi
-matangazo mengine yakose. Unaonekana tu RadiQ Online ikiwa imeunganishwa na player hii. Yaliyokosa yanajulikana mara
+matangazo mengine yakose. Umezimwa mwanzoni: uwashe kwenye
+<i>Options › RadiQ Online › Missed ads</i>; na unaonekana tu RadiQ Online ikiwa imeunganishwa na player hii. Yaliyokosa yanajulikana mara
 baada ya kuwasha upya, hata bila mtandao: break za wiki zinahifadhiwa kwenye kompyuta hii.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir ni app ya simu ya studio: SMS na simu za wasikilizaji zinaenda kutoka kwenye simu hadi RadiQ Online,

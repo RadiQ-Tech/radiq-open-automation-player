@@ -7872,7 +7872,8 @@ class StudioWindow(QMainWindow):
         hidden_at = getattr(self, "missed_hidden", 0)
         if count < hidden_at:
             self.missed_hidden = count   # fewer now (some aired late): a new one shows it again
-        show = linked and count > 0 and count > getattr(self, "missed_hidden", 0)
+        wanted = bool(self.window_settings.get("missed_line"))   # Options › RadiQ Online › Missed ads (off by default)
+        show = wanted and linked and count > 0 and count > getattr(self, "missed_hidden", 0)
         if show:
             if len(breaks) > 3:
                 where = f"{len(breaks)} breaks, from {breaks[0]} to {breaks[-1]}"
