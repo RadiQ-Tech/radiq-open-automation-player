@@ -306,7 +306,11 @@ kijivu hadi RadiQ Online iunganishwe na player hii: ukikibofya kinaeleza hivyo, 
 kulia › <i>Choose all missed</i>) na ubonyeze <b>Play next</b> (baada ya kinachopigwa sasa) au <b>Play now</b>
 (kinachopigwa kinafifishwa, kama kwa break). Linaonyeshwa <b>To play late</b> hadi lipigwe, kisha <b>Played
 late</b>, na RadiQ Online inalipata kama limepigwa, na muda wa break yake na muda lilipopigwa kweli. Mention
-iliyokosa inafunguka tena; inahesabiwa mtangazaji akibonyeza Done reading.</p>"""),
+iliyokosa inafunguka tena; inahesabiwa mtangazaji akibonyeza Done reading.</p>
+<p>Matangazo yakikosa, mstari kwenye dirisha kuu unaeleza hivyo (mangapi, break zipi), na <b>Show them</b> (Ads
+today, yaliyokosa yamechaguliwa) na <b>Play them next</b> (yote, baada ya kinachopigwa sasa). ✕ inauficha hadi
+matangazo mengine yakose. Unaonekana tu RadiQ Online ikiwa imeunganishwa na player hii. Yaliyokosa yanajulikana mara
+baada ya kuwasha upya, hata bila mtandao: break za wiki zinahifadhiwa kwenye kompyuta hii.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir ni app ya simu ya studio: SMS na simu za wasikilizaji zinaenda kutoka kwenye simu hadi RadiQ Online,
 na RadiQ Player inazionyesha (<a href="page:online">RadiQ Online</a> ikiwa imeunganishwa).

@@ -300,7 +300,11 @@ until RadiQ Online is linked to this player: clicking it then says so, with <i>L
 missed</i>) and press <b>Play next</b> (after what is on air) or <b>Play now</b> (what is playing fades out, as for a
 break). It shows <b>To play late</b> until it airs, then <b>Played late</b>, and RadiQ Online gets it as played, with
 its break's time and the time it really aired. A missed mention opens its script again; it counts once the presenter
-presses Done reading.</p>"""),
+presses Done reading.</p>
+<p>While ads are missed, a line across the main window says so (how many, which breaks), with <b>Show them</b> (Ads
+today, the missed ones chosen) and <b>Play them next</b> (all of them, after what is on air). ✕ hides it until more
+are missed. It shows only when RadiQ Online is linked to this player. The missed ones are known right after a restart,
+even without internet: the week's breaks are kept on this PC.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir is the studio phone app: listeners' SMS and calls go from the phone to RadiQ Online, and RadiQ Player
 shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools › OnAir Phone…</i>.</p>

@@ -4218,6 +4218,28 @@ class StudioWindow(QMainWindow):
         self.event_alert.setTextFormat(Qt.TextFormat.RichText)
         self.event_alert.hide()
         outer.addWidget(self.event_alert)
+        # RadiQ Online's ads missed today (linked directly only): a line across the window until they air late or are hidden
+        self.missed_banner = QFrame()
+        self.missed_banner.setObjectName("missed_bar")
+        row = QHBoxLayout(self.missed_banner)
+        row.setContentsMargins(12, 4, 8, 4)
+        self.missed_text = QLabel("")
+        self.missed_text.setObjectName("missed_text")
+        self.missed_text.setTextFormat(Qt.TextFormat.RichText)
+        row.addWidget(self.missed_text, 1)
+        show = make_button("Show them", self.show_missed_ads)
+        show.setToolTip("Ads today, the missed ones chosen")
+        self.missed_play = make_button("Play them next", self.play_all_missed)
+        self.missed_play.setToolTip("All of today's missed ads, after what is on air; each reported to RadiQ Online as it airs")
+        hide = QPushButton("✕")
+        hide.setFlat(True)
+        hide.setFixedWidth(28)
+        hide.setToolTip("Hide this until more ads are missed (they stay in Ads today)")
+        hide.clicked.connect(self.hide_missed_banner)
+        for widget in (show, self.missed_play, hide):
+            row.addWidget(widget)
+        self.missed_banner.hide()
+        outer.addWidget(self.missed_banner)
 
         # left: the deck on air, the queue and the log (played too); right: files, library, jingles, events
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -7613,9 +7635,53 @@ class StudioWindow(QMainWindow):
         if box.clickedButton() is link:
             self.show_options("RadiQ Online")
 
+    def missed_breaks(self, answer):
+        """Today's missed ads (not queued to air late): their count and their breaks' times, in order."""
+        missed = [p for p in (answer or {}).get("plays") or [] if p.get("status") == "missed"]
+        return len(missed), sorted({(p.get("break_time") or "")[:5] for p in missed if p.get("break_time")})
+
+    def show_missed_banner(self, answer):
+        """The line across the window about missed ads: only with RadiQ Online linked directly, and until hidden (✕) for
+        as many as now (more missed brings it back)."""
+        count, breaks = self.missed_breaks(answer)
+        linked = getattr(self, "online_linked", False)
+        hidden_at = getattr(self, "missed_hidden", 0)
+        if count < hidden_at:
+            self.missed_hidden = count   # fewer now (some aired late): a new one shows it again
+        show = linked and count > 0 and count > getattr(self, "missed_hidden", 0)
+        if show:
+            if len(breaks) > 3:
+                where = f"{len(breaks)} breaks, from {breaks[0]} to {breaks[-1]}"
+            else:
+                where = ("the " + ", ".join(breaks[:-1]) + " and " + breaks[-1] if len(breaks) > 1 else "the " + breaks[0]) \
+                    + (" breaks" if len(breaks) > 1 else " break")
+            self.missed_text.setText(f"<b style='color:{theme.RED}'>⚠ {count} ad{'s' if count != 1 else ''} missed today</b>"
+                                     f": {where}. They can still air late, and RadiQ Online is told when they do.")
+        self.missed_banner.setVisible(show)
+        self.missed_count = count
+
+    def hide_missed_banner(self):
+        self.missed_hidden = getattr(self, "missed_count", 0)
+        self.missed_banner.hide()
+
+    def show_missed_ads(self):
+        self.show_ads_today_tab()
+        QTimer.singleShot(0, self.choose_all_missed)
+
+    def play_all_missed(self):
+        """Every missed ad, after what is on air (asks first: they are several)."""
+        self.show_ads_today_tab()
+        self.choose_all_missed()
+        n = len(self.chosen_missed())
+        if n and QMessageBox.question(self, "Play the missed ads", f"Play the {n} missed ad{'s' if n != 1 else ''} after "
+                                      "what is on air now? Each is reported to RadiQ Online as it airs.") \
+                == QMessageBox.StandardButton.Yes:
+            self.play_missed(False)
+
     def show_ads_today(self, answer, error):
         if error or not isinstance(answer, dict):
             return
+        self.show_missed_banner(answer)
         linked = getattr(self, "online_linked", False)
         plays = answer.get("plays") or []
         key = json.dumps([plays, answer.get("counts"), linked], sort_keys=True)
