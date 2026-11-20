@@ -485,11 +485,22 @@ def window_checks(appdata, results):
         call("DELETE", f"/queue/{q['id']}")
     table = w.ProgramsDialog(window)
     listed = pump(lambda: table.table.rowCount() == 2)
-    rows = {table.table.item(r, 0).text(): [table.table.item(r, c).text() for c in range(4)] for r in range(table.table.rowCount())}
-    results.append(check("Tools › Programs timetable: the programs, every day, their times and presenters; on air now said",
-                         listed and rows.get("News", [None, None])[1] == "Every day" and rows["Morning Show"][3] == "Asha"
+    grid = table.table
+    today_col = datetime.now().weekday()
+    slots = [grid.verticalHeaderItem(r).text() for r in range(grid.rowCount())]
+    cells = [[grid.item(r, c).text() for c in range(7)] for r in range(grid.rowCount())]
+    news_row = next((r for r, row in enumerate(cells) if row[0].startswith("News")), None)
+    live = grid.item(news_row, today_col) if news_row is not None else None
+    results.append(check("Tools › Programs timetable: a week as RadiQ Bridge shows it (the days across, a row per time "
+                         "slot), each day's cells the program and its presenters; today's marked, the one on air in green "
+                         "(bold); on air now said",
+                         listed and len(slots) == 2 and all(" – " in s for s in slots)
+                         and all(c == "Morning Show" + chr(10) + "Asha" for c in cells[1 - news_row])
+                         and all(c == "News" + chr(10) + "Juma Ali" for c in cells[news_row])
+                         and "today" in grid.horizontalHeaderItem(today_col).text() and live.font().bold()
+                         and live.foreground().color().name().lower() == w.theme.GREEN.lower()
                          and "On air now: News" in table.now_label.text() and "Juma Ali" in table.now_label.text(),
-                         (rows, table.now_label.text())))
+                         (slots, cells, table.now_label.text())))
     table.close()
     # a jingle group for a program: picked from the timetable, then shown while its program is on air
     pump(lambda: bool(window.cart_groups))

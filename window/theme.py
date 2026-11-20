@@ -495,7 +495,11 @@ class TextColours(QStyledItemDelegate):
         painter.save()
         painter.setFont(opt.font)
         painter.setPen(colour.color() if hasattr(colour, "color") else QColor(colour))
-        painter.drawText(rect, int(opt.displayAlignment), opt.fontMetrics.elidedText(text, opt.textElideMode, rect.width()))
+        if chr(10) in text or opt.features & QStyleOptionViewItem.ViewItemFeature.WrapText:
+            # lines of their own (a timetable's program and presenters) or a wrapping table: wrapped, not cut to one line
+            painter.drawText(rect, int(opt.displayAlignment) | int(Qt.TextFlag.TextWordWrap), text)
+        else:
+            painter.drawText(rect, int(opt.displayAlignment), opt.fontMetrics.elidedText(text, opt.textElideMode, rect.width()))
         painter.restore()
 
 

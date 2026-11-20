@@ -4099,9 +4099,14 @@ class RecordingsDialog(QDialog):
             self.note.setText("No recordings yet: the folder is made with the first.")
 
 
+NEWLINE = chr(10)
+
+
 class ProgramsDialog(QDialog):
-    """The programs timetable from RadiQ Online (GET /api/online/programs), a row per program, the one on air now
-    marked; Refresh asks RadiQ Online again (a sync)."""
+    """The programs timetable from RadiQ Online (GET /api/online/programs) as a week, as RadiQ Bridge's Programme
+    Schedule shows it: the days across, a row per time slot (programs at the same times share it), today's column
+    tinted and the program on air now (the engine's `now`: RadiQ Online's rule, past midnight too) in green. Each cell
+    the program and its presenters; Refresh asks RadiQ Online again (a sync)."""
 
     DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
@@ -4109,18 +4114,22 @@ class ProgramsDialog(QDialog):
         super().__init__(window)
         self.window = window
         self.setWindowTitle("Programs timetable")
-        self.resize(760, 520)
+        self.resize(1080, 600)
         layout = QVBoxLayout(self)
         self.now_label = QLabel("Loading…")
         self.now_label.setStyleSheet("font-size: 12pt; font-weight: 600;")
         self.now_label.setWordWrap(True)
         layout.addWidget(self.now_label)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Program", "Days", "Time", "Presenters"])
-        self.table.verticalHeader().hide()
+        self.summary = QLabel("")
+        self.summary.setObjectName("muted")
+        layout.addWidget(self.summary)
+        self.table = QTableWidget(0, len(self.DAYS))
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.table.setWordWrap(True)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.verticalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.table, 1)
         self.note = QLabel("")
         self.note.setObjectName("muted")
@@ -4142,7 +4151,7 @@ class ProgramsDialog(QDialog):
 
     def refresh(self):
         def done(_answer, error):
-            self.note.setText(f"⚠ {error}" if error else "Asked RadiQ Online: the list follows in a moment")
+            self.note.setText(f"⚠ {error}" if error else "Asked RadiQ Online: the timetable follows in a moment")
             if not error:
                 QTimer.singleShot(4000, self.load)
 
@@ -4155,26 +4164,73 @@ class ProgramsDialog(QDialog):
             return "Monday to Friday"
         return ", ".join(d[:3].title() for d in sorted(days, key=self.DAYS.index))
 
+    @staticmethod
+    def slots(programs):
+        """The week as rows: [((start, end), {day: [program, ...]})], by start time."""
+        rows = {}
+        for p in programs:
+            start, end = (p.get("start") or "")[:5], (p.get("end") or "")[:5]
+            if not start or not end:
+                continue
+            row = rows.setdefault((start, end), {})
+            for day in p.get("days") or []:
+                if day in ProgramsDialog.DAYS:
+                    row.setdefault(day, []).append(p)
+        return sorted(rows.items())
+
     def loaded(self, answer, error):
         if error or not isinstance(answer, dict):
             self.now_label.setText(f"⚠ The engine didn't answer: {error or 'no answer'}")
             return
-        programs = sorted(answer.get("programs") or [], key=lambda p: (p.get("start") or "", p.get("name") or ""))
-        now = answer.get("now")
-        self.table.setRowCount(len(programs))
-        for row, p in enumerate(programs):
-            cells = [p.get("name") or "", self.days_text(p.get("days") or []),
-                     f"{(p.get('start') or '')[:5]} – {(p.get('end') or '')[:5]}", ", ".join(p.get("presenters") or [])]
-            for column, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                if p.get("id") == now:
-                    item.setForeground(QColor(theme.GREEN))
-                    font = item.font()
+        programs = [p for p in answer.get("programs") or [] if isinstance(p, dict)]
+        now_id = answer.get("now")
+        today = self.DAYS[datetime.now().weekday()]
+        week = self.slots(programs)
+        table = self.table
+        table.clearContents()
+        table.setRowCount(len(week))
+        for column, day in enumerate(self.DAYS):
+            head = QTableWidgetItem(day.title() + ("  · today" if day == today else ""))
+            if day == today:
+                font = head.font()
+                font.setBold(True)
+                head.setFont(font)
+            table.setHorizontalHeaderItem(column, head)
+        tint = QColor(theme.BLUE)
+        tint.setAlpha(30)
+        on_air = QColor(theme.GREEN)
+        on_air.setAlpha(55)
+        for row, ((start, end), days) in enumerate(week):
+            table.setVerticalHeaderItem(row, QTableWidgetItem(f"{start} – {end}"))
+            for column, day in enumerate(self.DAYS):
+                here = days.get(day, [])
+                lines = []
+                for p in here:
+                    lines.append(p.get("name") or "")
+                    if p.get("presenters"):
+                        lines.append(", ".join(p["presenters"]))
+                cell = QTableWidgetItem(NEWLINE.join(lines))
+                cell.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                if here:
+                    cell.setToolTip((NEWLINE * 2).join(
+                        f"{p.get('name')}"+NEWLINE+f"{start} – {end}, {self.days_text(p.get('days') or [])}"
+                        + (NEWLINE + f"Presenters: {', '.join(p['presenters'])}" if p.get("presenters") else "") for p in here))
+                live = day == today and any(p.get("id") == now_id for p in here)
+                if live:
+                    cell.setBackground(on_air)
+                    cell.setForeground(QColor(theme.GREEN))
+                    font = cell.font()
                     font.setBold(True)
-                    item.setFont(font)
-                self.table.setItem(row, column, item)
-        self.table.resizeColumnsToContents()
-        on = next((p for p in programs if p.get("id") == now), None)
+                    cell.setFont(font)
+                    cell.setToolTip("On air now" + NEWLINE + cell.toolTip())
+                elif day == today:
+                    cell.setBackground(tint)
+                table.setItem(row, column, cell)
+        live_row = next((r for r, (_slot, days) in enumerate(week) if any(p.get("id") == now_id for p in days.get(today, []))), None)
+        if live_row is not None:   # opens at the program on air (once laid out)
+            QTimer.singleShot(0, lambda: table.scrollToItem(table.item(live_row, self.DAYS.index(today)),
+                                                            QAbstractItemView.ScrollHint.PositionAtCenter))
+        on = next((p for p in programs if p.get("id") == now_id), None)
         if on:
             who = ", ".join(on.get("presenters") or [])
             self.now_label.setText(f"● On air now: {on['name']}  {on['start'][:5]} – {on['end'][:5]}" + (f"  ({who})" if who else ""))
@@ -4182,10 +4238,13 @@ class ProgramsDialog(QDialog):
         else:
             self.now_label.setText("No program on air now" if programs else "No programs yet")
             self.now_label.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        self.summary.setText(f"{len(programs)} program{'' if len(programs) == 1 else 's'}  ·  today is {today.title()}"
+                             if programs else "")
         if not programs:
-            self.note.setText("The programs come from RadiQ Online once this player is linked (Settings › Options › RadiQ Online).")
+            self.note.setText("The programs come from RadiQ Online once this player is linked (Settings › RadiQ Online…).")
         else:
-            self.note.setText("Made in RadiQ Online (change them there). Each ad's proof of play names the program on air.")
+            self.note.setText("Made in RadiQ Online (change them there); each sync brings them. Each ad's proof of play "
+                              "names the program on air. Point at a program for its days and presenters.")
 
 
 class StudioWindow(QMainWindow):
