@@ -289,7 +289,9 @@ ikishalipa jipya, na faili za matangazo yaliyoondolewa huko: baada ya sync, siku
 kutajwa kwenye ukurasa.</li>
 <li>Vipindi vya matangazo vya leo na kesho vinakuwa <a href="page:events">matukio ya muda</a> (yametengenezwa na
 RadiQ Online: yabadilishe ndani ya RadiQ Online, sync inayofuata italeta mabadiliko). Kipindi kilichorekodiwa
-kinapigwa kutoka kwenye rekodi yake kwenye PC hii kwa muda wake.</li>
+kinapigwa kutoka kwenye rekodi yake kwenye PC hii kwa muda wake. Player inauliza kila dakika 5 (au bonyeza
+<b>Sync now</b>): break au kipindi kilichopangwa muda mfupi kabla ya muda wake, kikifika hadi dakika 5 baada ya muda
+wake, bado kinapigwa mara moja (log inasema "it plays now"); baada ya hapo kinahesabiwa kimekosa (Ads today).</li>
 <li>Kila kitu kinahifadhiwa kwenye PC hii: matangazo yanapigwa hata intaneti ikikatika, na uthibitisho wa
 kupigwa (kila tangazo, lilipoanza hasa) unasubiri hapa hadi RadiQ Online irudi.</li>
 <li>Taa iliyo chini ya dirisha: <b>● RadiQ Online</b> kijani imeunganishwa, <b>⚠</b> njano kuna tatizo (matangazo
