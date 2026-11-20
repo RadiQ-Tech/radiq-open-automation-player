@@ -426,6 +426,11 @@ Proof of play: each ad of those events that goes on air is sent to `POST played/
   end (`deck::check`), and a RadiQ Online break's booked ads all downloaded. The status' `break_checks`: `[{event_id,
   name, at, in_seconds, online, problems: [{title, file, reason}]}]`; each new problem logged and sent once to the silence
   alarm's webhook/e-mail/SMS (event `break_problem`); an ad not downloaded asks RadiQ Online again.
+- `GET /api/recordings?date=YYYY-MM-DD` (today by default): the break recordings of that day `{date, folder, days,
+  recordings: [{file, name, started, seconds, items: [{title, file, start_time, at_seconds}]}], settings}`;
+  `POST /api/recordings/settings` `{enabled, keep_days (1-730), folder (null: the data folder's recordings), kbps (32-128)}`.
+  Each break (a timed event's items, not a program's) is recorded from 5 s before to 5 s after, MP3 + a .json beside it,
+  in `<folder>/<date>/`; days older than keep_days (default 30) deleted at start and hourly.
 - `resume_after_break` (config.json, default false; Options › Events): a song a hard event cuts comes back right
   after the event's items, from 2 s before the cut (a 1.5 s fade-in), unless less than 30 s of it was left. The queue
   item's `resume` (seconds into the file; its `seconds` the rest), the play's and `now_playing`'s `resumed`.

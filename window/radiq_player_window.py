@@ -3952,6 +3952,116 @@ class CartGroupDialog(QDialog):
         return self.name.text().strip(), self.program.currentData() if self.linked else self.program_id
 
 
+class RecordingsDialog(QDialog):
+    """Tools › Break recordings: each break as it went out (GET /api/recordings), a day at a time, with the ads in it and
+    when each started; Listen opens the MP3 in the PC's player, Open the folder shows it."""
+
+    def __init__(self, window, day=None, select=None):
+        super().__init__(window)
+        self.window = window
+        self.setWindowTitle("Break recordings")
+        self.resize(820, 520)
+        self.select = select   # a recording's file to choose once listed (from Ads today)
+        layout = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Day"))
+        self.day = QComboBox()
+        self.day.currentIndexChanged.connect(lambda _: self.load(self.day.currentData()))
+        top.addWidget(self.day)
+        top.addStretch(1)
+        self.folder_button = make_button("Open the folder", self.open_folder)
+        top.addWidget(self.folder_button)
+        layout.addLayout(top)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Time", "Break", "Length", "In it"])
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        for column, width in ((0, 80), (1, 170), (2, 60)):
+            self.table.setColumnWidth(column, width)
+        self.table.doubleClicked.connect(lambda _: self.listen())
+        layout.addWidget(self.table, 1)
+        self.note = QLabel("")
+        self.note.setObjectName("muted")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.listen_button = make_button("Listen", self.listen)
+        buttons.addWidget(self.listen_button)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        self.answer = {}
+        self.load(day)
+
+    def load(self, day):
+        path = "/recordings" + (f"?date={day}" if day else "")
+        self.window.api.call("GET", path, done=self.loaded)
+
+    def loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.note.setText(f"⚠ The engine didn't answer: {error or 'no answer'}")
+            return
+        self.answer = answer
+        days = sorted(set(answer.get("days") or []) | {answer.get("date")}, reverse=True)
+        if [self.day.itemData(i) for i in range(self.day.count())] != days:
+            self.day.blockSignals(True)
+            self.day.clear()
+            for d in days:
+                self.day.addItem(d, d)
+            self.day.blockSignals(False)
+        self.day.blockSignals(True)
+        self.day.setCurrentIndex(max(0, self.day.findData(answer.get("date"))))
+        self.day.blockSignals(False)
+        rows = answer.get("recordings") or []
+        self.table.setRowCount(len(rows))
+        chosen = None
+        for row, take in enumerate(rows):
+            items = take.get("items") or []
+            ads = ", ".join(f"{i.get('title')} ({studio.length_text(i.get('at_seconds'))})" for i in items)
+            cells = [(take.get("started") or "")[11:19], take.get("name") or "", studio.length_text(take.get("seconds")), ads]
+            for column, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, take.get("file"))
+                item.setToolTip(take.get("file") or "")
+                self.table.setItem(row, column, item)
+            if self.select and take.get("file") == self.select:
+                chosen = row
+        if chosen is not None:
+            self.table.selectRow(chosen)
+            self.select = None
+        settings = answer.get("settings") or {}
+        if not settings.get("enabled", True):
+            self.note.setText("Recording is off (Options › Events › Break recordings).")
+        else:
+            self.note.setText(f"{len(rows)} recording{'s' if len(rows) != 1 else ''} that day · kept {settings.get('keep_days', 30)} days "
+                              f"· {answer.get('folder', '')}. The times after each ad are where it starts in the recording.")
+        self.listen_button.setEnabled(bool(rows))
+
+    def chosen_file(self):
+        items = self.table.selectedItems()
+        if items:
+            return items[0].data(Qt.ItemDataRole.UserRole)
+        return self.table.item(0, 0).data(Qt.ItemDataRole.UserRole) if self.table.rowCount() == 1 else None
+
+    def listen(self):
+        file = self.chosen_file()
+        if file:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(file))
+
+    def open_folder(self):
+        file = self.chosen_file()
+        folder = str(Path(file).parent) if file else self.answer.get("folder")
+        if folder and Path(folder).exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+        else:
+            self.note.setText("No recordings yet: the folder is made with the first.")
+
+
 class ProgramsDialog(QDialog):
     """The programs timetable from RadiQ Online (GET /api/online/programs), a row per program, the one on air now
     marked; Refresh asks RadiQ Online again (a sync)."""
@@ -4702,6 +4812,8 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.action("Jingle buttons", "grid", lambda: self.side_tabs.setCurrentIndex(2)))
         menu.addAction(self.action("Programs timetable", "calendar", self.show_programs, None,
                                    "The station's programs from RadiQ Online, and the one on air now"))
+        menu.addAction(self.action("Break recordings…", "mic", self.show_recordings, None,
+                                   "Each break as it went out (proof for clients), with the ads in it"))
         menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
                                    "Listeners' SMS and calls from the studio phone, pairing it, and the client SMS before their ads"))
         menu.addSeparator()
@@ -7570,7 +7682,39 @@ class StudioWindow(QMainWindow):
         menu.addAction(f"Play now ({what})", lambda: self.play_missed(True)).setEnabled(bool(chosen))
         menu.addSeparator()
         menu.addAction("Choose all missed", self.choose_all_missed)
+        played = self.ads_table.item(row, 0).data(Qt.ItemDataRole.UserRole) if row >= 0 and self.ads_table.item(row, 0) else None
+        listen = menu.addAction("Listen to its break (the recording)", lambda: self.listen_to_break(played))
+        listen.setEnabled(isinstance(played, dict) and played.get("status") == "played")
         menu.exec(self.ads_table.viewport().mapToGlobal(pos))
+
+    def listen_to_break(self, play):
+        """The break recording an ad played in (Ads today): the recording of that day whose items hold it."""
+        at = (play or {}).get("at") or ""
+
+        def found(answer, error):
+            if error or not isinstance(answer, dict):
+                return
+            title, when = play.get("title") or "", at[:19]
+            take = next((t for t in answer.get("recordings") or []
+                         if any((i.get("start_time") or "")[:19] == when or (i.get("title") == title and abs(
+                             self.seconds_between(i.get("start_time"), at)) < 2) for i in t.get("items") or [])), None)
+            if take:
+                RecordingsDialog(self, at[:10], select=take["file"]).exec()
+            else:
+                QMessageBox.information(self, "Break recordings", f"No recording of the break {title} played in. "
+                                        "Recording may have been off then (Options › Events › Break recordings).")
+
+        self.api.call("GET", f"/recordings?date={at[:10]}", done=found)
+
+    @staticmethod
+    def seconds_between(a, b):
+        try:
+            return (datetime.fromisoformat((a or "")[:23]) - datetime.fromisoformat((b or "")[:23])).total_seconds()
+        except ValueError:
+            return 1e9
+
+    def show_recordings(self):
+        RecordingsDialog(self).exec()
 
     def choose_all_missed(self):
         self.ads_table.clearSelection()

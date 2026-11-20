@@ -146,7 +146,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once, Start and stop the music on its own, Streaming's empty list, live connection state and Stop/Start, the Mic / line inputs list, the Silence alarm's dead-air page, who is told and the SMS services' fields, Voice tracks' Listen, what closing the window does (About), Ads today inactive until RadiQ Online is linked, the Events list by next run (then finished, then off), the check-before-a-break line: 109 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once, Start and stop the music on its own, Streaming's empty list, live connection state and Stop/Start, the Mic / line inputs list, the Silence alarm's dead-air page, who is told and the SMS services' fields, Voice tracks' Listen, what closing the window does (About), Ads today inactive until RadiQ Online is linked, the Events list by next run (then finished, then off), the check-before-a-break line, break recordings (Options, Tools › Break recordings…): 110 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
@@ -157,6 +157,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   status, what is next during the ads), not with under 30 s left: 9 checks.
 - `python tools/break_check_test.py` - the check before each break (port 9338, a local webhook on 9337): missing, empty and
   cut-short files found 5 min before, one 40 min off not yet, told once (webhook), mended goes, 0 off, 500 refused: 7 checks.
+- `python tools/recording_test.py` - break recordings (port 9336): on by default, a day older than kept deleted, a break
+  recorded 5 s before to 5 s after with its ads' offsets, the sound in it (waveform), the settings, off: 6 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
   left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
@@ -247,6 +249,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - The check before each break: `Engine::check_breaks` (its own thread, `main.rs`, every 15 s; config `break_check_minutes`,
   `break_check_alert`): `deck::check` decodes each file to its end (kept by modified time and size), `Online::break_contents`
   names a break's booked ads left out (not downloaded); `State::break_checks` in the status; the window's `break_banner`.
+- Break recordings (`aircheck.rs`, config `recordings`): the mixer's own tap (`Cmd::RecordTap`, given once, never
+  freed on the audio thread) into a thread that keeps 5 s back and writes an MP3 (LAME) + .json; `Engine::aircheck_item`
+  (`drain_notes`) starts it at a break's first item (not a program's), `watch_aircheck` (tick) ends it, prunes hourly.
+  The window's `RecordingsDialog` (Tools), Ads today › Listen to its break.
 - Pause: the mixer holds the timeline of what is paused (`Mixer::render` moves started decks'
   `start_frame`, waiting voices' `at` and pending fades later each buffer; `Clock::paused_frames`), and
   `tick` moves `Active::at` of what waits by as much; a paused status shows `consumed` as the position.

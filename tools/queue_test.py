@@ -1417,6 +1417,29 @@ def window_checks(media, appdata, engine, results):
     results.append(check("...set in Options › Events (10 s by default), saved",
                          on_page and loaded == 10 and window.window_settings.get("event_alert_seconds") == 15, (loaded, window.window_settings.get("event_alert_seconds"))))
     window.window_settings["event_alert_seconds"] = 10
+    # Break recordings: Options › Events (on, 30 days, saved), Tools › Break recordings… lists a day's with the ads in them
+    dialog = w.options.OptionsDialog(window, "Events")
+    wait(lambda: dialog.record_breaks.isEnabled(), 3.0)
+    loaded = (dialog.record_breaks.isChecked(), dialog.record_days.value())
+    dialog.record_days.setValue(45)
+    dialog.apply(False)
+    wait(lambda: call("GET", "/recordings")[1].get("settings", {}).get("keep_days") == 45, 3.0)
+    dialog.close()
+    folder = Path(call("GET", "/recordings")[1]["folder"]) / datetime.now().strftime("%Y-%m-%d")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "120000 Ad break 12-00.mp3").write_bytes(bytes([0xff, 0xfb]) + bytes(400))
+    (folder / "120000 Ad break 12-00.json").write_text(json.dumps({"name": "Ad break 12:00", "started": datetime.now().strftime("%Y-%m-%dT12:00:00.000"),
+        "seconds": 70.0, "items": [{"title": "Vodacom", "file": "v.mp3", "start_time": "", "at_seconds": 5.0},
+                                    {"title": "Soda", "file": "s.mp3", "start_time": "", "at_seconds": 35.0}]}), encoding="utf-8")
+    recordings = w.RecordingsDialog(window)
+    wait(lambda: recordings.table.rowCount() == 1, 3.0)
+    row = [recordings.table.item(0, c).text() for c in range(4)] if recordings.table.rowCount() else []
+    recordings.close()
+    results.append(check("break recordings: Options › Events (on, 30 days by default, saved); Tools › Break recordings… lists "
+                         "the day's, with the ads in each and where they start",
+                         loaded == (True, 30) and call("GET", "/recordings")[1]["settings"]["keep_days"] == 45
+                         and row[:2] == ["12:00:00", "Ad break 12:00"] and "Vodacom (0:05)" in row[3] and "Soda (0:35)" in row[3],
+                         (loaded, row)))
 
     # Start with Windows (Windows): one option, the player's Run entry; the engine's own Run entry (from before) is
     # taken away. Faked here, so this PC's real entries aren't touched.
