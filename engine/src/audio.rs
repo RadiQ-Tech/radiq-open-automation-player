@@ -271,6 +271,9 @@ pub enum Cmd {
     Taps(Box<Vec<rtrb::Producer<f32>>>),
     /// The program limiter on or off (it delays the program the same either way).
     Limit(bool),
+    /// The break recorder's copy of the program (`aircheck`): given once, at the start (never replaced: nothing is
+    /// freed on the audio thread).
+    RecordTap(Box<rtrb::Producer<f32>>),
 }
 
 /// The most mic/line inputs at once.
@@ -365,6 +368,7 @@ pub struct Mixer {
     /// The mic fader's level now.
     live_gain: [f32; MAX_INPUTS],
     taps: Box<Vec<rtrb::Producer<f32>>>,
+    record_tap: Option<Box<rtrb::Producer<f32>>>,
     /// The limiter on the whole program (the sum of decks, jingles and the mic), before the volume,
     /// the stream and the card. It delays everything by `delay`, counted in the output's latency.
     program: crate::limiter::Limiter,
@@ -385,7 +389,7 @@ impl Mixer {
         let program = crate::limiter::Limiter::primed(shared.rate);
         let shared_rate = shared.rate;
         let delay = Duration::from_nanos(program.delay_frames() as u64 * 1_000_000_000 / shared.rate as u64);
-        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, script_duck: 1.0, held: [0.0; 2], live: Default::default(), live_gain: [0.0; MAX_INPUTS], taps: Box::new(Vec::new()), program, limit_on: true, delay, limiting: 1.0, processor: crate::processor::Processor::new(shared_rate), band_held: [0.0; 3] }
+        Mixer { cmds, notes, voices: Vec::with_capacity(MAX_VOICES), clock: 0, paused: false, master: 1.0, shared, resync: false, keep_to: (0, 0), keep_checks: 0, duck: 1.0, duck_to: 1.0, script_duck: 1.0, held: [0.0; 2], live: Default::default(), live_gain: [0.0; MAX_INPUTS], taps: Box::new(Vec::new()), record_tap: None, program, limit_on: true, delay, limiting: 1.0, processor: crate::processor::Processor::new(shared_rate), band_held: [0.0; 3] }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -418,6 +422,11 @@ impl Mixer {
                 }
             }
             Cmd::Limit(on) => self.limit_on = on,
+            Cmd::RecordTap(tap) => {
+                if self.record_tap.is_none() {
+                    self.record_tap = Some(tap);
+                }
+            }
             Cmd::Process(preset) => self.processor.set(preset),
             Cmd::Taps(taps) => {
                 let old = std::mem::replace(&mut self.taps, taps);
@@ -641,7 +650,7 @@ impl Mixer {
             loudest = loudest.max((left * self.duck + cart_left).abs()).max((right * self.duck + cart_right).abs());
             let mixed = self.processor.step([left * self.duck + cart_left, right * self.duck + cart_right]);
             let [program_left, program_right] = self.program.step(mixed, self.limit_on);
-            for tap in self.taps.iter_mut() {
+            for tap in self.taps.iter_mut().chain(self.record_tap.as_deref_mut()) {
                 if tap.slots() >= CHANNELS {
                     let _ = tap.push(program_left);
                     let _ = tap.push(program_right);

@@ -161,6 +161,11 @@ where it was cut (the queue says "Carries on from 2:31"), unless less than 30 se
 is there and plays to its end, and a RadiQ Online break has all its ads downloaded. A problem shows as a red line across
 the main window (the break, in how long, which ad and why), in time to put it right, and goes to the people on the
 Silence alarm page too (e-mail, SMS). For RadiQ Online, <b>Sync now</b> asks again for an ad not downloaded.</p>
+<p><b>Break recordings</b>: each break is recorded as it went out, from 5 seconds before it to 5 seconds after (an MP3,
+a few MB), with the ads in it and where each starts: proof for a client that their ad aired. <i>Tools › Break
+recordings…</i> lists them by day (Listen, Open the folder); in <i>Ads today</i>, right-click an ad › <b>Listen to its
+break</b>. They are kept 30 days, then deleted (<i>Options › Events › Break recordings</i>: on or off, how long, another
+folder). A program's recording isn't a break and isn't recorded.</p>
 <p>The <b>Events</b> tab lists what runs next first, the soonest at the top (today's, then the next days'); then
 events that don't run any more (their last day gone), then those turned off, in grey.</p>
 <p>The <b>Events</b> menu has everything about them: <i>New timed event…</i> (Ctrl+E), <i>Show the events

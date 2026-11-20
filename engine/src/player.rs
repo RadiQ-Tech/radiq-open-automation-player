@@ -429,6 +429,9 @@ struct State {
     script_dip: Option<(f64, Instant)>,
     /// The check before each break (`check_breaks`): the problems found in what comes in the next minutes.
     break_checks: Vec<Value>,
+    /// A break is being recorded (`watch_aircheck`); when old recordings were last deleted.
+    recording_break: bool,
+    recordings_pruned: Option<Instant>,
 }
 
 /// What the music scheduler picks with (`Engine::picker`, `Engine::pick`).
@@ -484,6 +487,8 @@ pub struct Engine {
     /// Each streaming server's state (as many as are set up) and the threads of those turned on.
     stream_shared: Mutex<Vec<Arc<crate::stream::StreamShared>>>,
     streamers: Mutex<Vec<crate::stream::Streamer>>,
+    /// The break recorder's messages (`aircheck::run`), once it runs.
+    aircheck: Mutex<Option<std::sync::mpsc::Sender<crate::aircheck::Msg>>>,
     /// Listening to the station's public stream: the address, the threshold and the listener.
     listener: Mutex<Option<(String, f64, Arc<crate::alerts::Listening>)>>,
     /// The title on air, for the streams (a server that connects later gets it too).
@@ -605,6 +610,7 @@ impl Engine {
             radiq_contact: Mutex::new(None),
             stream_shared: Mutex::new(Vec::new()),
             streamers: Mutex::new(Vec::new()),
+            aircheck: Mutex::new(None),
             listener: Mutex::new(None),
             on_air_title: Mutex::new(None),
             input: Mutex::new(input),
@@ -654,6 +660,8 @@ impl Engine {
                 scripts: VecDeque::new(),
                 script_dip: None,
                 break_checks: Vec::new(),
+                recording_break: false,
+                recordings_pruned: None,
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -679,6 +687,7 @@ impl Engine {
     }
 
     pub fn start(self: &Arc<Self>) {
+        self.start_aircheck();
         // the input: started now, and again when it fails (every 2 s)
         self.start_input();
         self.start_stream();
@@ -941,6 +950,7 @@ impl Engine {
         self.drain_notes(&mut st);
         self.loop_carts(&mut st);
         self.watch_script_dip(&mut st);
+        self.watch_aircheck(&mut st);
         // a pause moved the mixer's waiting items later by as much (see Mixer::render): these too
         let paused = self.clock.paused_frames.load(Ordering::Acquire);
         let held = paused - st.paused_seen;
@@ -1066,6 +1076,7 @@ impl Engine {
         }
         for play in played {
             self.log(&format!("on air: {} ({})", play.title, play.file));
+            self.aircheck_item(st, &play);
             // a break from RadiQ Online: its proof of play
             if let Some(key) = play.event_id.and_then(|id| st.events.iter().find(|e| e.id == id))
                 .filter(|e| e.source.as_deref() == Some(crate::online::SOURCE)).and_then(|e| e.key.clone()) {
@@ -2235,6 +2246,112 @@ impl Engine {
             engine.lock().break_checks = found;
             std::thread::sleep(StdDuration::from_secs(15));
         }
+    }
+
+    /// The break recorder: its own copy of the program (5 s of ring), its thread (`aircheck::run`).
+    fn start_aircheck(&self) {
+        let (producer, consumer) = rtrb::RingBuffer::<f32>::new(self.clock.rate as usize * CHANNELS * 5);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (rate, data_dir) = (self.clock.rate, self.data_dir.clone());
+        let started = std::thread::Builder::new().name("radiq-aircheck".into())
+            .spawn(move || crate::aircheck::run(rate, consumer, receiver, move |m| log_line(&data_dir, m)));
+        if started.is_ok() {
+            *self.aircheck.lock().unwrap() = Some(sender);
+            self.send(&mut self.lock(), Cmd::RecordTap(Box::new(producer)));
+        }
+    }
+
+    /// Whether an item is part of a break to record: a timed event's (ads, the station's own), not a program's recording.
+    fn recorded(&self, st: &State, event_id: Option<u64>) -> bool {
+        event_id.and_then(|id| st.events.iter().find(|e| e.id == id)).is_some_and(|e| e.category.as_deref() != Some("program"))
+    }
+
+    fn tell_aircheck(&self, msg: crate::aircheck::Msg) {
+        if let Some(sender) = self.aircheck.lock().unwrap().as_ref() {
+            let _ = sender.send(msg);
+        }
+    }
+
+    /// A break's items starting (`drain_notes`): the recording begins with the first (`aircheck::BEFORE` earlier).
+    fn aircheck_item(&self, st: &mut State, play: &Played) {
+        let config = self.config.lock().map(|c| c.recordings.clone()).unwrap_or_default();
+        if !config.enabled || !self.recorded(st, play.event_id) {
+            return;
+        }
+        if !st.recording_break {
+            st.recording_break = true;
+            let name = play.event_name.clone().unwrap_or_else(|| "Break".into());
+            self.tell_aircheck(crate::aircheck::Msg::Start { name, root: config.root(&self.data_dir), kbps: config.kbps });
+        }
+        self.tell_aircheck(crate::aircheck::Msg::Item { title: play.title.clone(), file: play.file.clone(), start_time: play.start_time.clone() });
+    }
+
+    /// Each tick: the break over (nothing of it on air or about to start) ends its recording (`aircheck::AFTER` later);
+    /// old recordings deleted every hour.
+    fn watch_aircheck(&self, st: &mut State) {
+        if st.recording_break {
+            let going = st.active.iter().any(|a| !a.deck.finished.load(Ordering::Acquire) && !a.outgoing && self.recorded(st, a.item.event_id))
+                || st.queue.front().is_some_and(|q| self.recorded(st, q.event_id) && st.active.iter().any(|a| !a.outgoing && a.deck.started_at().is_none()));
+            if !going {
+                st.recording_break = false;
+                self.tell_aircheck(crate::aircheck::Msg::End);
+            }
+        }
+        if st.recordings_pruned.is_none_or(|t| t.elapsed() >= StdDuration::from_secs(3600)) {
+            st.recordings_pruned = Some(Instant::now());
+            let config = self.config.lock().map(|c| c.recordings.clone()).unwrap_or_default();
+            let gone = crate::aircheck::prune(&config.root(&self.data_dir), config.keep_days.max(1));
+            if gone > 0 {
+                self.log(&format!("break recordings: {gone} day(s) older than {} days deleted", config.keep_days));
+            }
+        }
+    }
+
+    /// GET /api/recordings?date=YYYY-MM-DD (today by default): that day's break recordings, oldest first, and the days kept.
+    pub fn recordings(&self, query: &str) -> ApiResult {
+        let config = self.config.lock().map(|c| c.recordings.clone()).unwrap_or_default();
+        let root = config.root(&self.data_dir);
+        let day = query.split('&').find_map(|p| p.strip_prefix("date="))
+            .map(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| bad("date is YYYY-MM-DD")))
+            .transpose()?.unwrap_or_else(|| Local::now().date_naive());
+        let mut days: Vec<String> = std::fs::read_dir(&root).into_iter().flatten().flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| chrono::NaiveDate::parse_from_str(n, "%Y-%m-%d").is_ok()).collect();
+        days.sort();
+        Ok(json!({"date": day.to_string(), "folder": root.to_string_lossy(), "days": days,
+                  "recordings": crate::aircheck::list(&root, day), "settings": config}))
+    }
+
+    /// POST /api/recordings/settings `{enabled, keep_days, folder, kbps}`.
+    pub fn set_recordings(&self, body: &Value) -> ApiResult {
+        let mut config = self.config.lock().map(|c| c.recordings.clone()).unwrap_or_default();
+        if let Some(on) = body.get("enabled") {
+            config.enabled = on.as_bool().ok_or_else(|| bad("enabled is true or false"))?;
+        }
+        if let Some(days) = body.get("keep_days") {
+            config.keep_days = days.as_u64().filter(|d| (1..=730).contains(d)).ok_or_else(|| bad("keep_days is 1 to 730"))? as u32;
+        }
+        if let Some(kbps) = body.get("kbps") {
+            config.kbps = kbps.as_u64().filter(|k| [32, 48, 64, 96, 128].contains(k)).ok_or_else(|| bad("kbps is 32, 48, 64, 96 or 128"))? as u32;
+        }
+        if let Some(folder) = body.get("folder") {
+            config.folder = match folder {
+                Value::Null => None,
+                Value::String(f) if f.trim().is_empty() => None,
+                Value::String(f) => {
+                    std::fs::create_dir_all(f.trim()).map_err(|e| bad(format!("{}: {e}", f.trim())))?;
+                    Some(f.trim().to_string())
+                }
+                _ => return Err(bad("folder is a path, or null for the data folder")),
+            };
+        }
+        {
+            let mut c = self.config.lock().unwrap();
+            c.recordings = config;
+            c.save(&self.data_dir);
+        }
+        self.log("break recordings: settings changed");
+        self.recordings("")
     }
 
     /// GET /api/online/today, with the missed ads queued to air late (or their script on screen, not read) marked.

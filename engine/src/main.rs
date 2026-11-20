@@ -12,6 +12,7 @@
 // its output (attach_console).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod aircheck;
 mod alerts;
 mod api;
 mod audio;

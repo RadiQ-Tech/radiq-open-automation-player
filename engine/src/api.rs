@@ -142,6 +142,8 @@ fn route(engine: &Arc<Engine>, method: &Method, path: &str, query: &str, body: &
         (Method::Get, ["api", "online", "programs"]) => Ok(engine.online.programs_json()),
         (Method::Get, ["api", "online", "today"]) => Ok(engine.online_today()),
         (Method::Post, ["api", "online", "missed", "play"]) => engine.play_missed(&parse::<Value>(body)?),
+        (Method::Get, ["api", "recordings"]) => engine.recordings(query),
+        (Method::Post, ["api", "recordings", "settings"]) => engine.set_recordings(&parse::<Value>(body)?),
         (Method::Get, ["api", "online", "phone", "recordings", call]) => engine.online_recording(call),
         (m, ["api", "online", "phone", rest @ ..]) if !rest.is_empty() => {
             engine.online_phone(&m.to_string().to_uppercase(), &format!("phone/{}", rest.join("/")), query, body)

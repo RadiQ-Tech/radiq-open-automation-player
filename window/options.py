@@ -122,6 +122,7 @@ class OptionsDialog(QDialog):
         self.window.api.call("GET", "/connection", done=self.connection_loaded)
         self.online = None        # RadiQ Online's settings (GET /api/online)
         self.window.api.call("GET", "/online", done=self.online_loaded)
+        self.window.api.call("GET", "/recordings", done=self.recordings_loaded)
         self.backups = None       # GET /api/backups
         self.window.api.call("GET", "/backups", done=self.backups_loaded)
         self.contact_timer = QTimer(self)   # RadiQ's last contact and the link's state, kept up to date while Options is open
@@ -310,6 +311,25 @@ class OptionsDialog(QDialog):
         self.break_check.setMaximumWidth(160)
         self.break_check_alert = QCheckBox("Also tell the people on the Silence alarm page (e-mail, SMS, webhook)")
         self.break_check.valueChanged.connect(lambda v: self.break_check_alert.setEnabled(v > 0 and self.engine is not None))
+        self.record_breaks = QCheckBox("Record each break (from 5 s before it to 5 s after)")
+        self.record_days = QSpinBox()
+        self.record_days.setRange(1, 730)
+        self.record_days.setSuffix(" days")
+        self.record_days.setMaximumWidth(140)
+        self.record_folder = QLineEdit()
+        self.record_folder.setPlaceholderText("The data folder's recordings")
+        record_browse = QPushButton("Browse…")
+        record_browse.clicked.connect(lambda: self.record_folder.setText(
+            QFileDialog.getExistingDirectory(self, "Where break recordings go", self.record_folder.text()) or self.record_folder.text()))
+        self.record_folder_row = QWidget()
+        folder_row = QHBoxLayout(self.record_folder_row)
+        folder_row.setContentsMargins(0, 0, 0, 0)
+        folder_row.addWidget(self.record_folder, 1)
+        folder_row.addWidget(record_browse)
+        self.record_breaks.toggled.connect(lambda on: (self.record_days.setEnabled(on), self.record_folder_row.setEnabled(on)))
+        for widget in (self.record_breaks, self.record_days, self.record_folder_row):
+            widget.setEnabled(False)   # until the engine's settings come
+        self.recordings = None
         self.resume_after_break = QCheckBox("After a break, carry on the song it cut")
         self.resume_after_break.setToolTip("The engine's setting: off by default")
         self.show_scripts = QCheckBox("Show scripts to read on air at their time (mentions)")
@@ -332,6 +352,10 @@ class OptionsDialog(QDialog):
                           hint("Every file an event will play is checked (there, and playing to its end), and a RadiQ "
                                "Online break's ads all downloaded. A problem shows as a red line across the main window, "
                                "in time to put it right. Off: no check.")),
+                    group("Break recordings", self.record_breaks, ("Keep them", self.record_days), ("Folder", self.record_folder_row),
+                          hint("Proof for clients: each break as it went out, an MP3 a few MB each, with the ads in it "
+                               "and when each started. Tools › Break recordings… lists them; in Ads today, right-click "
+                               "an ad › Listen to its break. Older ones are deleted.")),
                     group("After a break", self.resume_after_break,
                           hint("A break set to start at its time (hard) cuts the song playing then. With this ticked, that "
                                "song comes back right after the ads, from 2 seconds before where it was cut, faded in, and "
@@ -617,6 +641,31 @@ class OptionsDialog(QDialog):
             group("Backups", self.backup_table, buttons, self.backup_note,
                   hint("Restore puts a backup's files back: the engine restarts (a few seconds of silence) and starts from "
                        "them. A backup of how things are now is made first, so a restore can be undone.")))
+
+    def recordings_loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            return
+        self.recordings = answer.get("settings") or {}
+        self.record_breaks.setEnabled(True)
+        self.record_breaks.setChecked(self.recordings.get("enabled", True) is not False)
+        self.record_days.setValue(int(self.recordings.get("keep_days") or 30))
+        self.record_folder.setText(self.recordings.get("folder") or "")
+        self.record_days.setEnabled(self.record_breaks.isChecked())
+        self.record_folder_row.setEnabled(self.record_breaks.isChecked())
+
+    def apply_recordings(self):
+        if self.recordings is None:
+            return
+        body = {"enabled": self.record_breaks.isChecked(), "keep_days": self.record_days.value(),
+                "folder": self.record_folder.text().strip() or None}
+
+        def done(answer, error):
+            if error:
+                QMessageBox.warning(self, "Options", f"The break recordings' settings weren't saved: {error}")
+            elif isinstance(answer, dict):
+                self.recordings = answer.get("settings") or self.recordings
+
+        self.window.api.call("POST", "/recordings/settings", body, done)
 
     def backups_loaded(self, answer, error):
         if error or not isinstance(answer, dict):
@@ -1056,6 +1105,7 @@ class OptionsDialog(QDialog):
         self.apply_connection()
         self.apply_online()
         self.apply_backup()
+        self.apply_recordings()
 
         def after(answer, error):
             if error:
