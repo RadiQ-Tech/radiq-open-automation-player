@@ -406,7 +406,9 @@ class OnAirPhoneDialog(QDialog):
                     item.setForeground(QColor(theme.RED))
                 self.feed_table.setItem(r, c, item)
         self.feed_table.resizeColumnToContents(0)
-        self.feed_table.setColumnWidth(1, 220)
+        # From fits a client's name and number ("Vodacom Company (+255752956122)"), the message keeps the rest
+        self.feed_table.resizeColumnToContents(1)
+        self.feed_table.setColumnWidth(1, max(220, min(self.feed_table.columnWidth(1), 360)))
 
     def selected_event(self):
         item = self.feed_table.item(self.feed_table.currentRow(), 0) if self.feed_table.currentRow() >= 0 else None
