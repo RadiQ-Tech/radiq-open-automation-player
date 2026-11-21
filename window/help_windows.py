@@ -614,6 +614,12 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.20.1", "2026-11-21", [
+        "Events: long names and the Plays column are shortened with … again (0.20.0 spilled them out of their rows).",
+        "Events › Plays names RadiQ Online's ads as RadiQ Online does (DSTV Bampa to Bampa, not the file's name); "
+        "point at it for each ad and its file.",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.20.0", "2026-11-20", [
         "Taking over from RadiQ Bridge or the older RadiQ app: Options › RadiQ Online › Import from an earlier RadiQ… "
         "takes its RadiQ Online link and the ad files it downloaded, so nothing is typed or downloaded again.",
