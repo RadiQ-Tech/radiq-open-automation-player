@@ -618,6 +618,11 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.20.3", "2026-11-21", [
+        "The update window shows the download's progress in words (how many MB of how many) under the bar.",
+        "From 0.20.2 on, this version installs itself: Update to 0.20.3 at the top right, then Download and install.",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.20.2", "2026-11-21", [
         "Updates install themselves: a new version shows at the top right (Update to …); Download and install "
         "downloads it in the player, checks it, and Install now puts it in place in about half a minute and plays "
