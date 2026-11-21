@@ -763,7 +763,8 @@ class OptionsDialog(QDialog):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, b.get("name"))
                 self.backup_table.setItem(r, c, item)
-        self.backup_table.resizeColumnsToContents()
+        for column in range(self.backup_table.columnCount() - 1):   # the last fills the rest (not sized short of the edge)
+            self.backup_table.resizeColumnToContents(column)
         self.restore_button.setEnabled(False)
         if not backups:
             self.backup_note.setText("No backups yet")
