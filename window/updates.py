@@ -4,7 +4,8 @@
   ..., "linux": ..., "macos": ...}, "checksum"};
 - GitHub's latest release (api.github.com/repos/OWNER/REPO/releases/latest);
 - a small JSON file of our own: {"version": "0.17.0", "url": "https://...", "notes": "..."}.
-It only tells; the download opens in the browser."""
+It tells; the installed Windows player can then download and install it in place (updater.py), checked against the
+metadata's SHA-512 (`checksums` per system, else `checksum`); elsewhere the download opens in the browser."""
 import json
 import re
 import sys
@@ -47,6 +48,7 @@ def read_answer(payload):
     ValueError when none."""
     if not isinstance(payload, dict):
         raise ValueError("not release information")
+    checksum = None   # SHA-512 of this system's zip: only RadiQ's metadata has one
     if "tag_name" in payload:  # GitHub
         url = payload.get("html_url") or ""
         zips = [a.get("browser_download_url") for a in payload.get("assets") or []
@@ -60,6 +62,9 @@ def read_answer(payload):
         download = (mine or [payload.get("download_url") or ""])[0]
         url = download
         version, notes = payload.get("version"), payload.get("release_notes") or ""
+        sums = payload.get("checksums") if isinstance(payload.get("checksums"), dict) else {}
+        checksum = next((sums[w] for w in platform_words() if sums.get(w)), None) or (
+            payload.get("checksum") if not mine or download == payload.get("download_url") else None)
         if isinstance(notes, list):
             notes = "\n".join(f"- {n}" for n in notes)
     else:
@@ -69,7 +74,8 @@ def read_answer(payload):
         raise ValueError(f"no version in it ({version!r})")
     if not str(url).startswith(("http://", "https://")) or not str(download).startswith(("http://", "https://")):
         raise ValueError("no web address to download it from")
-    return {"version": str(version).lstrip("vV").strip(), "url": url, "download": download, "notes": str(notes).strip()}
+    return {"version": str(version).lstrip("vV").strip(), "url": url, "download": download, "notes": str(notes).strip(),
+            "checksum": str(checksum).lower() if checksum else None}
 
 
 class UpdateCheck(QObject):

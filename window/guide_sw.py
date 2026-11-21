@@ -252,7 +252,12 @@ anaambiwa (kitufe kinabonyezeka akiwepo mtu); kinahifadhi na kuzijaribu zote.</p
 <ul>
 <li><b>General</b>: kuanza na Windows, kuendelea kupiga baada ya kuwashwa upya, picha ya mwanzo, kuzima engine pamoja na dirisha,
 kuuliza kabla ya kufunga, <i>Ask first</i> (swali la Ndiyo/Hapana kabla ya Stop, kufuta foleni au kufuta tukio; imezimwa mwanzoni), na kuangalia toleo jipya mara moja kwa siku (linaonyeshwa chini kulia; pia
-<i>Help › Check for updates…</i>, na huwashwa au kuzimwa kwa <i>Help › Check for updates automatically</i>).</li>
+<i>Help › Check for updates…</i>, na huwashwa au kuzimwa kwa <i>Help › Check for updates automatically</i>).
+Toleo jipya linaonyeshwa pia juu kulia kwenye menyu. Kwenye Windows, <b>Update to …</b> kisha <b>Download and
+install</b> inalipakua ndani ya player na kulihakiki dhidi ya faili lililochapishwa; <b>Install now</b> inafunga player
+kwa karibu nusu dakika, inaweka toleo jipya mahali pa la zamani na kuifungua tena, ikiendelea kupiga. Mipangilio,
+ratiba na muziki havibadilishwi; usakinishaji ukishindikana, toleo la zamani linabaki. <b>Install later</b>
+inahifadhi upakuaji kwa kitufe cha juu kulia.</li>
 <li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
 <li><b>Events</b>: ukumbusho kabla ya tukio la muda, na maandishi yanayoonyeshwa kwenye skrini.</li>
 <li><b>Backup</b>: nakala ya kilichopo kwenye PC hii pekee (mipangilio, ratiba, play log, nakala ya RadiQ Online na

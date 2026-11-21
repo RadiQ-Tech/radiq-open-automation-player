@@ -63,6 +63,14 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   uploads them. They are untested on a real Mac/Linux PC (the guide says so).
   The window's update check reads that `update_metadata.json` (`updates.DEFAULT_ADDRESS`; the old GitHub
   address saved in window.json is moved to it).
+  Installing in place (Windows, the installed player; `window/updater.py`, no Qt): the window's `UpdateDialog` downloads
+  the zip to %LOCALAPPDATA%\RadiQ Player\updates\<version>, checks the metadata's SHA-512 (`checksums` per system, else
+  `checksum`), unpacks it; `install_update` starts the NEW copy's `RadiQ Player.exe --apply-update` (handled at the top of
+  radiq_player_window.py, before the watchdog and Qt), POSTs /quit (not stop: it plays on) and closes; `updater.apply`
+  waits until the exes and python3*.dll can be opened for writing, moves RadiQ Player.exe, radiq-engine.exe, _internal,
+  README.txt to `.previous`, copies the new ones (rolls back on error), writes result.json, reopens the window, which
+  tells it (`tell_update_result`) and clears old downloads. The menu bar's corner button (`update_corner`) is set again
+  when shown (Qt sized the corner while it was hidden).
 - The engine is a Windows GUI-subsystem exe (no console); it attaches to the terminal that starts it.
 - Development copies keep their own data folder (the user asked 2026-11-15: no test data in what is deployed):
   the engine run from cargo's target folder (`config::development_build`) and the window run from source
@@ -125,7 +133,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   with what's over passed: 24 checks.
 - `python tools/update_test.py` - check for updates (no engine; a local server on 9364; the window's
   settings in a temp APPDATA): versions, RadiQ's S3 update_metadata.json, GitHub's release and our own JSON,
-  404, the daily check: 13 checks.
+  404, the daily check; installing in place (`updater.py`: download, SHA-512, unpack, a running program waited for,
+  the old version back when a copy fails, `--apply-update`, old downloads cleared), Update to … at the menu bar's top
+  right and the dialog (downloaded, checked, ready; a wrong checksum refused): 20 checks.
 - `python tools/deploy_test.py` - the release tool with a fake package and a fake S3 server on 9353 (nothing
   goes to AWS): the folder and PDFs, the metadata read by the window, upload order and public read, the
   links checked, no keys, a bucket without ACLs, a resumed upload, the macOS/Linux builds from a fake gh
