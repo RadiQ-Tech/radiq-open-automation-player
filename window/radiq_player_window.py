@@ -4134,7 +4134,7 @@ class UpdateDialog(QDialog):
         notes.setMarkdown(info["notes"] or "No notes came with it.")
         layout.addWidget(notes, 1)
         self.bar = QProgressBar()
-        self.bar.setTextVisible(True)
+        self.bar.setTextVisible(False)   # the theme's bars are 6 px: the words go in the line below
         self.bar.hide()
         layout.addWidget(self.bar)
         self.hint = QLabel("")
@@ -4221,6 +4221,7 @@ class UpdateDialog(QDialog):
             self.bar.setRange(0, 100)
             self.bar.setValue(int(done * 100 / total))
             self.bar.setFormat(f"{done / 1048576:.1f} of {total / 1048576:.1f} MB")
+            self.hint.setText(f"Downloading… {done / 1048576:.1f} of {total / 1048576:.1f} MB")
         if self.worker is not None and self.worker.is_alive():
             return
         self.timer.stop()
@@ -4244,7 +4245,7 @@ class UpdateDialog(QDialog):
         self.go.setEnabled(True)
         self.go.setText("Install now")
         self.later.setText("Install later")
-        self.hint.setText("Ready. Install now closes the player (the music stops for about half a minute), puts the "
+        self.hint.setText("✓ Downloaded and checked. Install now closes the player (the music stops for about half a minute), puts the "
                           "new version in place and opens it again; what was playing starts again. Install later: "
                           "the button at the top right installs it when it suits.")
 
