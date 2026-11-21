@@ -250,7 +250,11 @@ with the country code: +255712345678. The line beside <b>Send a test alert</b> s
 <p><i>Settings › Options…</i> (Ctrl+,) has:</p>
 <ul>
 <li><b>General</b>: start with Windows, restart the player if it crashes, resume playback, the splash, closing the engine with the window, asking before closing, <i>Ask first</i> (a Yes/No question before Stop, clearing the queue or deleting a timed event; off at first), and
-checking for a new version once a day (shown at the bottom right; also <i>Help › Check for updates…</i>, and turned on or off with <i>Help › Check for updates automatically</i>).</li>
+checking for a new version once a day (shown at the top right of the menu bar and at the bottom right; also <i>Help › Check for updates…</i>, and turned on or off with <i>Help › Check for updates automatically</i>).
+On Windows, <b>Update to …</b> then <b>Download and install</b> downloads it inside the player and checks it against
+the published file; <b>Install now</b> closes the player for about half a minute, puts the new version in place of
+the old one and opens it again, playing on. The settings, the schedule and the music are not touched; if the install
+fails, the old version stays. <b>Install later</b> keeps the download for the top-right button.</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
 <li><b>Events</b>: the reminder before a timed event, and scripts shown on screen.</li>
 <li><b>Backup</b>: a copy of what exists only on this PC (settings, schedules, the play log, RadiQ Online's copy and

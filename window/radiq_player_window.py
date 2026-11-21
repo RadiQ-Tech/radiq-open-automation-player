@@ -25,6 +25,11 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import window_watchdog  # noqa: E402
 
+if __name__ == "__main__" and "--apply-update" in sys.argv:
+    # the new version's copy, started by the old window to put itself in place (updater.py): no window, no watchdog
+    import updater  # noqa: E402
+    sys.exit(updater.main(sys.argv))
+
 if __name__ == "__main__":
     window_watchdog.run_if_needed()   # the window runs as the watchdog's child (opened again after a crash or freeze)
 
@@ -43,6 +48,7 @@ import help_windows  # noqa: E402
 import options  # noqa: E402
 import studio  # noqa: E402
 import updates  # noqa: E402
+import updater  # noqa: E402
 import cue_import  # noqa: E402
 import browser  # noqa: E402
 import scripts  # noqa: E402
@@ -4099,6 +4105,169 @@ class RecordingsDialog(QDialog):
             self.note.setText("No recordings yet: the folder is made with the first.")
 
 
+class UpdateDialog(QDialog):
+    """A new version: its notes, then (the installed Windows player) Download and install: the zip downloaded with
+    its progress, checked against the release's SHA-512, unpacked, then Install now (the window's install_update).
+    Elsewhere Download opens it in the browser, as before."""
+
+    def __init__(self, window, info):
+        super().__init__(window)
+        self.window = window
+        self.info = info
+        self.in_place = updater.can_install(info)
+        self.package = None
+        self.result_package = None
+        self.progress_now = (0, 0)
+        self.worker = None
+        self.failed = None
+        self.stopping = False
+        self.setWindowTitle("A new version")
+        self.resize(600, 480)
+        layout = QVBoxLayout(self)
+        heading = QLabel(f"RadiQ Player {info['version']} is out (this is {APP_VERSION}).")
+        heading.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        layout.addWidget(heading)
+        notes = QTextBrowser()
+        notes.setOpenExternalLinks(True)
+        notes.setStyleSheet(f"QTextBrowser {{ background: {theme.BAR}; color: {theme.TEXT}; border: 1px solid {theme.LINE};"
+                            " border-radius: 6px; padding: 8px; }")
+        notes.setMarkdown(info["notes"] or "No notes came with it.")
+        layout.addWidget(notes, 1)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(True)
+        self.bar.hide()
+        layout.addWidget(self.bar)
+        self.hint = QLabel("")
+        self.hint.setObjectName("muted")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+        buttons = QDialogButtonBox()
+        self.go = buttons.addButton("Download and install" if self.in_place else "Download", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.go.setObjectName("primary")
+        self.skip = buttons.addButton("Skip this version", QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.later = buttons.addButton("Later", QDialogButtonBox.ButtonRole.RejectRole)
+        layout.addWidget(buttons)
+        self.go.clicked.connect(self.start)
+        self.skip.clicked.connect(self.skip_it)
+        self.later.clicked.connect(self.reject)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.follow)
+        if self.in_place:
+            self.hint.setText("Downloads it here and checks it; then Install now closes the player for about half a "
+                              "minute and opens the new version. The settings, the schedule and the music stay. "
+                              "Best done when nothing important is on air.")
+            ready = self.unpacked()
+            if ready:
+                self.ready(ready)
+        else:
+            self.hint.setText("Download it, close the window and the engine (File › Shut down the engine), and put the new "
+                              "files in place of the old ones; the settings and the music stay. Best done when nothing "
+                              "is on air.")
+
+    def folder(self):
+        return updater.updates_dir() / self.info["version"]
+
+    def unpacked(self):
+        """Downloaded and unpacked before (Install later): its package folder."""
+        files = self.folder() / "files"
+        if (files / "ok").is_file():
+            found = [p for p in [files] + [d for d in files.iterdir() if d.is_dir()] if (p / updater.ENGINE_EXE).is_file()]
+            return found[0] if found else None
+        return None
+
+    def start(self):
+        if not self.in_place:
+            QDesktopServices.openUrl(QUrl(self.info["download"]))
+            self.accept()
+            return
+        if self.package:
+            self.install()
+            return
+        self.go.setEnabled(False)
+        self.skip.setEnabled(False)
+        self.bar.setRange(0, 0)
+        self.bar.show()
+        self.hint.setText("Downloading…")
+        import threading
+        import zipfile
+
+        def work():
+            try:
+                archive = updater.download(self.info["download"], self.folder() / "package.zip",
+                                           progress=lambda done, total: setattr(self, "progress_now", (done, total)),
+                                           stop=lambda: self.stopping, user_agent=f"RadiQ-Player/{APP_VERSION}")
+                self.progress_now = (-1, -1)   # checking
+                if updater.sha512(archive) != self.info["checksum"]:
+                    archive.unlink(missing_ok=True)
+                    raise ValueError("the download isn't the published file (its checksum differs): try again")
+                package = updater.unpack(archive, self.folder() / "files")
+                (self.folder() / "files" / "ok").write_text(self.info["version"])
+                archive.unlink(missing_ok=True)   # unpacked: the zip isn't needed any more
+                self.result_package = package
+            except (OSError, ValueError, zipfile.BadZipFile) as error:
+                self.failed = str(error)
+
+        self.result_package = None
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+        self.timer.start(200)
+
+    def follow(self):
+        done, total = self.progress_now
+        if done == -1:
+            self.bar.setRange(0, 0)
+            self.hint.setText("Checking the download…")
+        elif total:
+            self.bar.setRange(0, 100)
+            self.bar.setValue(int(done * 100 / total))
+            self.bar.setFormat(f"{done / 1048576:.1f} of {total / 1048576:.1f} MB")
+        if self.worker is not None and self.worker.is_alive():
+            return
+        self.timer.stop()
+        self.skip.setEnabled(True)
+        if self.failed:
+            self.bar.hide()
+            self.go.setEnabled(True)
+            self.go.setText("Try again")
+            self.hint.setText(f"⚠ {self.failed}")
+            self.failed = None
+            return
+        if self.result_package:
+            self.ready(self.result_package)
+
+    def ready(self, package):
+        self.package = package
+        self.bar.setRange(0, 100)
+        self.bar.setValue(100)
+        self.bar.setFormat("Downloaded and checked")
+        self.bar.show()
+        self.go.setEnabled(True)
+        self.go.setText("Install now")
+        self.later.setText("Install later")
+        self.hint.setText("Ready. Install now closes the player (the music stops for about half a minute), puts the "
+                          "new version in place and opens it again; what was playing starts again. Install later: "
+                          "the button at the top right installs it when it suits.")
+
+    def install(self):
+        answer = QMessageBox.question(self, "Install the update",
+                                      f"Install RadiQ Player {self.info['version']} now? The music stops for about half a "
+                                      "minute, then the player opens again and plays on.",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.accept()
+        self.window.install_update(self.package, self.info["version"])
+
+    def skip_it(self):
+        self.window.save_window_settings({**self.window.window_settings, "skipped_version": self.info["version"]})
+        self.window.hide_update()
+        self.accept()
+
+    def reject(self):
+        self.stopping = True   # a download under way ends
+        super().reject()
+
+
 NEWLINE = chr(10)
 
 
@@ -4552,6 +4721,7 @@ class StudioWindow(QMainWindow):
         self.updates = updates.UpdateCheck(APP_VERSION, self)
         self.update_found = None
         QTimer.singleShot(15000, self.daily_update_check)
+        QTimer.singleShot(2000, self.tell_update_result)   # after an update: what happened
         self.update_timer = QTimer(self)   # every hour: a window left open for days still checks once a day
         self.update_timer.timeout.connect(self.daily_update_check)
         self.update_timer.start(3600 * 1000)
@@ -4877,6 +5047,19 @@ class StudioWindow(QMainWindow):
                                    "Start-up, theme, sound card, trimming and loudness"),
         }
         bar = self.menuBar()
+        # a new version, where it is seen: the menu bar's top right (the bottom bar says it too)
+        corner = QWidget()
+        row = QHBoxLayout(corner)
+        row.setContentsMargins(0, 3, 10, 3)
+        self.update_corner = QPushButton("")
+        self.update_corner.setObjectName("primary")
+        self.update_corner.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_corner.setIcon(theme.icon("download", "#FFFFFF"))
+        self.update_corner.clicked.connect(lambda: self.show_update(self.update_found))
+        row.addWidget(self.update_corner)
+        self.update_corner_box = corner
+        bar.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+        self.update_corner.hide()
         menu = bar.addMenu("&File")
         menu.addAction(a["add"])
         menu.addAction(a["next"])
@@ -5397,6 +5580,14 @@ class StudioWindow(QMainWindow):
         self.update_button.setText(f"⬆ {info['version']} is out")
         self.update_button.setToolTip("A new version of RadiQ Player: click to see what's new")
         self.update_button.show()
+        ready = updater.can_install(info)
+        self.update_corner.setText(f"Update to {info['version']}" if ready else f"{info['version']} is out")
+        self.update_corner.setToolTip("A new version of RadiQ Player: see what's new" + (", then install it here" if ready else ""))
+        self.update_corner.show()
+        # the menu bar sized its corner while the button was hidden (0 wide): given again, it is laid out anew
+        self.update_corner_box.adjustSize()
+        self.menuBar().setCornerWidget(self.update_corner_box, Qt.Corner.TopRightCorner)
+        self.update_corner_box.show()
 
     def check_updates_now(self):
         self.footer.setText("Checking for a new version…")
@@ -5419,38 +5610,53 @@ class StudioWindow(QMainWindow):
     def show_update(self, info):
         if not info:
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("A new version")
-        dialog.resize(560, 420)
-        layout = QVBoxLayout(dialog)
-        heading = QLabel(f"RadiQ Player {info['version']} is out (this is {APP_VERSION}).")
-        heading.setStyleSheet("font-size: 12pt; font-weight: 600;")
-        layout.addWidget(heading)
-        notes = QTextBrowser()
-        notes.setOpenExternalLinks(True)
-        notes.setStyleSheet(f"QTextBrowser {{ background: {theme.BAR}; color: {theme.TEXT}; border: 1px solid {theme.LINE};"
-                            " border-radius: 6px; padding: 8px; }")
-        notes.setMarkdown(info["notes"] or "No notes came with it.")
-        layout.addWidget(notes, 1)
-        hint = QLabel("Download it, close the window and the engine (File › Shut down the engine), and put the new "
-                      "files in place of the old ones; the settings and the music stay. Best done when nothing is on air.")
-        hint.setObjectName("muted")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        buttons = QDialogButtonBox()
-        download = buttons.addButton("Download", QDialogButtonBox.ButtonRole.AcceptRole)
-        skip = buttons.addButton("Skip this version", QDialogButtonBox.ButtonRole.DestructiveRole)
-        buttons.addButton("Later", QDialogButtonBox.ButtonRole.RejectRole)
-        layout.addWidget(buttons)
-        download.clicked.connect(lambda: (QDesktopServices.openUrl(QUrl(info["download"])), dialog.accept()))
+        UpdateDialog(self, info).exec()
 
-        def skip_it():
-            self.save_window_settings({**self.window_settings, "skipped_version": info["version"]})
-            self.update_button.hide()
-            dialog.accept()
-        skip.clicked.connect(skip_it)
-        buttons.rejected.connect(dialog.reject)
-        dialog.exec()
+    def hide_update(self):
+        self.update_button.hide()
+        self.update_corner.hide()
+        self.update_corner_box.adjustSize()
+
+    def install_update(self, package, version):
+        """The new version's copy puts itself in place (updater.py), then opens the player again: started detached,
+        then the engine (its watchdog with it; it plays on after, as it was) and this window close."""
+        target = updater.install_dir()
+        result = updater.updates_dir() / "result.json"
+        result.unlink(missing_ok=True)
+        command = [str(Path(package) / updater.WINDOW_EXE), "--apply-update", "--source", str(package), "--target", str(target),
+                   "--version", version, "--result", str(result)]
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        try:
+            subprocess.Popen(command, cwd=str(package), creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, close_fds=True)
+        except OSError:
+            subprocess.Popen(command, cwd=str(package), creationflags=flags, close_fds=True)
+        # the engine ends on purpose (not "stop": the next start plays on if it was playing)
+        request = urllib.request.Request(self.api.base + "/quit", data=b"{}", method="POST",
+                                         headers={"Content-Type": "application/json", **({"X-RadiQ-Key": self.api.key} if self.api.key else {})})
+        try:
+            with urllib.request.urlopen(request, timeout=3) as reply:
+                reply.read()
+        except (OSError, ValueError):
+            pass
+        self.closing_quietly = True
+        self.really_quit = True
+        self.exit_code = 0   # closed on purpose: the window's watchdog ends too
+        self.close()
+        QTimer.singleShot(0, QApplication.instance().quit)
+
+    def tell_update_result(self):
+        """After an update: what happened (the updater's result.json), once."""
+        result = updater.read_result(updater.updates_dir() / "result.json")
+        updater.clear_old(updater.updates_dir(), APP_VERSION)   # downloads of this version or older: not needed
+        if not result:
+            return
+        if result.get("ok"):
+            self.footer.setText(f"Updated to RadiQ Player {result.get('version')}")
+            self.hide_update()
+        else:
+            QMessageBox.warning(self, "Update", f"RadiQ Player wasn't updated to {result.get('version')}: "
+                                f"{result.get('error')}" + NEWLINE * 2 + "This version goes on as before. Try again from "
+                                "Help › Check for updates…, or download it from the web page.")
 
     def open_data_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(engine_data_dir())))
