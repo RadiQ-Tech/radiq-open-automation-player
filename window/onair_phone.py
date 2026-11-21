@@ -312,6 +312,13 @@ def table(headers):
     return widget
 
 
+def fit_columns(widget):
+    """Each column but the last as wide as its text; the last fills the rest (resizeColumnsToContents sized the last
+    too, and Qt then left it short of the table's edge, the rows ending mid-table)."""
+    for column in range(widget.columnCount() - 1):
+        widget.resizeColumnToContents(column)
+
+
 def hint(text):
     label = QLabel(text)
     label.setObjectName("muted")
@@ -512,7 +519,7 @@ class OnAirPhoneDialog(QDialog):
                 item.setData(Qt.ItemDataRole.UserRole, d.get("device_id"))
                 item.setForeground(QColor(theme.GREEN if d.get("online") and not found else theme.AMBER if d.get("online") else theme.RED))
                 self.phones_table.setItem(r, c, item)
-        self.phones_table.resizeColumnsToContents()
+        fit_columns(self.phones_table)
         self.unpair_button.setEnabled(bool(devices))
         shown = light(devices)
         colour = {"ok": theme.GREEN, "warn": theme.AMBER, "error": theme.RED}.get(shown[0]) if shown else theme.TEXT_DIM
@@ -690,20 +697,24 @@ class OnAirPhoneDialog(QDialog):
         upcoming = None   # the first SMS for an ad still to air: the list opens there, not at the morning's
         for r, j in enumerate(jobs):
             at = local(j.get("air_at"))
+            # RadiQ Online's states (queued, on_phone, sent, delivered, failed, missed, cancelled) in words
             state = {"delivered": "Delivered", "sent": "Sent", "failed": f"Not sent ({j.get('reason') or 'failed'})",
-                     "pending": "Waiting", "cancelled": "Cancelled"}.get(j.get("status"), j.get("status") or "")
+                     "queued": "Waiting for the phone", "pending": "Waiting for the phone",
+                     "on_phone": "On the phone, to send at its time",
+                     "missed": f"Not sent: {j.get('reason') or 'the phone did not send it in time'}",
+                     "cancelled": "Cancelled (the ad left the break)"}.get(j.get("status"), j.get("status") or "")
             if j.get("corrected"):
                 state += " · time corrected"
             if upcoming is None and at and at.replace(tzinfo=None) >= datetime.now() - timedelta(minutes=10):
                 upcoming = r
-            colour = {"delivered": theme.GREEN, "failed": theme.RED, "cancelled": theme.TEXT_DIM}.get(j.get("status"))
+            colour = {"delivered": theme.GREEN, "failed": theme.RED, "missed": theme.RED, "cancelled": theme.TEXT_DIM}.get(j.get("status"))
             for c, text in enumerate([at.strftime("%H:%M") if at else "", j.get("client") or "", j.get("ad") or "",
                                       j.get("number") or "", state]):
                 item = QTableWidgetItem(text)
                 if c == 4 and colour:
                     item.setForeground(QColor(colour))
                 self.jobs_table.setItem(r, c, item)
-        self.jobs_table.resizeColumnsToContents()
+        fit_columns(self.jobs_table)
         target = upcoming if upcoming is not None else len(jobs) - 1   # none still to air: the latest
         if target >= 0:
             # once the table is laid out (scrolling before it is drawn does nothing)
