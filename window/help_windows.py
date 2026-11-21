@@ -618,6 +618,10 @@ RELEASES = [
         "Events: long names and the Plays column are shortened with … again (0.20.0 spilled them out of their rows).",
         "Events › Plays names RadiQ Online's ads as RadiQ Online does (DSTV Bampa to Bampa, not the file's name); "
         "point at it for each ad and its file.",
+        "Tables fill their width again (OnAir Phone's Phones and Today's client SMS, Options › Backup), and OnAir "
+        "Phone › Messages and calls shows a client's whole name and number on one line.",
+        "Today's client SMS says in words how each went (On the phone, to send at its time; Waiting for the phone; "
+        "Not sent and why).",
         "This release is for Windows; the macOS and Linux builds follow.",
     ]),
     ("0.20.0", "2026-11-20", [
