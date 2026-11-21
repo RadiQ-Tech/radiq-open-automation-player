@@ -618,6 +618,14 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.20.2", "2026-11-21", [
+        "Updates install themselves: a new version shows at the top right (Update to …); Download and install "
+        "downloads it in the player, checks it, and Install now puts it in place in about half a minute and plays "
+        "on. The settings, the schedule and the music are not touched; if it fails, the old version stays.",
+        "This version is installed by hand once (replace the files as before); the versions after it install "
+        "themselves.",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.20.1", "2026-11-21", [
         "Events: long names and the Plays column are shortened with … again (0.20.0 spilled them out of their rows).",
         "Events › Plays names RadiQ Online's ads as RadiQ Online does (DSTV Bampa to Bampa, not the file's name); "
