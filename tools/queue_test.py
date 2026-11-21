@@ -1466,9 +1466,12 @@ def window_checks(media, appdata, engine, results):
         "seconds": 70.0, "items": [{"title": "Vodacom", "file": "v.mp3", "start_time": "", "at_seconds": 5.0},
                                     {"title": "Soda", "file": "s.mp3", "start_time": "", "at_seconds": 35.0}]}), encoding="utf-8")
     recordings = w.RecordingsDialog(window)
-    wait(lambda: recordings.table.rowCount() == 1, 3.0)
-    row = [recordings.table.item(0, c).text() for c in range(4)] if recordings.table.rowCount() else []
-    tip = recordings.table.item(0, 3).toolTip() if recordings.table.rowCount() else ""
+    # its own row (an earlier check's break may be recorded too, really)
+    mine = lambda: next((r for r in range(recordings.table.rowCount()) if recordings.table.item(r, 1).text() == "Ad break 12:00"), None)
+    wait(lambda: mine() is not None, 3.0)
+    r = mine()
+    row = [recordings.table.item(r, c).text() for c in range(4)] if r is not None else []
+    tip = recordings.table.item(r, 3).toolTip() if r is not None else ""
     recordings.close()
     results.append(check("break recordings: Options › Events (on, 30 days by default, saved); Tools › Break recordings… lists "
                          "the day's, with the ads in each and where they start",
