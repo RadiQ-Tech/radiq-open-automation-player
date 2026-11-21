@@ -495,10 +495,15 @@ class TextColours(QStyledItemDelegate):
         painter.save()
         painter.setFont(opt.font)
         painter.setPen(colour.color() if hasattr(colour, "color") else QColor(colour))
-        if chr(10) in text or opt.features & QStyleOptionViewItem.ViewItemFeature.WrapText:
-            # lines of their own (a timetable's program and presenters) or a wrapping table: wrapped, not cut to one line
+        if widget is not None and widget.property("wrap_cells"):
+            # a table that asks for it (the programs timetable): wrapped to the cell, its rows sized to fit
             painter.drawText(rect, int(opt.displayAlignment) | int(Qt.TextFlag.TextWordWrap), text)
+        elif chr(10) in text:
+            # lines of their own: each on its line, each cut to the width (not run together as one)
+            lines = [opt.fontMetrics.elidedText(line, opt.textElideMode, rect.width()) for line in text.split(chr(10))]
+            painter.drawText(rect, int(opt.displayAlignment), chr(10).join(lines))
         else:
+            # Qt's tables wrap by default, but their rows are one line high: a long text is cut with "…", never wrapped
             painter.drawText(rect, int(opt.displayAlignment), opt.fontMetrics.elidedText(text, opt.textElideMode, rect.width()))
         painter.restore()
 

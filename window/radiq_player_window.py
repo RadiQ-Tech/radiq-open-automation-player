@@ -4127,6 +4127,7 @@ class ProgramsDialog(QDialog):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.table.setWordWrap(True)
+        self.table.setProperty("wrap_cells", True)   # theme.TextColours wraps its cells (only this table's)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.verticalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -5282,6 +5283,10 @@ class StudioWindow(QMainWindow):
         self.follow_program(state)
         station = state.get("station")
         self.setWindowTitle(f"RadiQ Player {APP_VERSION} — {station}" if station else f"RadiQ Player {APP_VERSION}")
+        if state.get("last_sync") != getattr(self, "names_synced", None) and not state.get("syncing"):
+            # the ads' names as RadiQ Online gives them (Events › Plays), after each sync
+            self.names_synced = state.get("last_sync")
+            self.api.call("GET", "/online/ads", done=self.got_ad_names, timeout=30000)
         self.watch_phone()
         tip = options.online_status_text(state).replace("<br>", chr(10))
         news = online_ads.fresh_news(state)
@@ -5307,6 +5312,18 @@ class StudioWindow(QMainWindow):
         self.online_button.setText("⟳ Syncing RadiQ Online…")
         self.online_button.setStyleSheet(f"color: {theme.CYAN}; padding: 0 4px; border: none;")
         self.online_timer.setInterval(1000)
+
+    def got_ad_names(self, answer, error):
+        if error or not isinstance(answer, dict):
+            return
+        names = {(a.get("file") or "").lower(): a.get("title") for a in answer.get("ads") or [] if a.get("file") and a.get("title")}
+        if names != getattr(self, "ad_names", {}):
+            self.ad_names = names
+            self.api.call("GET", "/events", done=self.show_events)
+
+    def play_name(self, file):
+        """What an event plays, as the station knows it: a RadiQ Online ad's name, else the file's name."""
+        return getattr(self, "ad_names", {}).get(str(file).lower()) or Path(file).name
 
     def show_online_ads(self):
         online_ads.OnlineAdsDialog(self).exec()
@@ -7617,12 +7634,14 @@ class StudioWindow(QMainWindow):
             cells = [time_12(time), in_block, when,
                      event["name"] + ("  (expired)" if expired else "") + ("  (off)" if off else ""),
                      "Exactly" if event.get("hard", True) else "After the song",
-                     ", ".join(Path(f).name for f in event.get("files", []))]
+                     ", ".join(self.play_name(f) for f in event.get("files", []))]
+            plays_tip = chr(10).join(f"{n}: {self.play_name(f)}" + (f"  ({Path(f).name})" if self.play_name(f) != Path(f).name else "")
+                                     for n, f in enumerate(event.get("files", []), 1))
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, event["id"])
                 item.setData(Qt.ItemDataRole.UserRole + 1, time)
-                item.setToolTip(text + (f"\nAt {time_12(time)} it plays {place[time]} of {blocks[time]}, after the ones "
+                item.setToolTip((plays_tip if column == 5 and plays_tip else text) + (f"\nAt {time_12(time)} it plays {place[time]} of {blocks[time]}, after the ones "
                                         "above it (right-click › Move to change)" if blocks[time] > 1 else ""))
                 if expired or off:
                     item.setForeground(QColor(theme.TEXT_FAINT))
