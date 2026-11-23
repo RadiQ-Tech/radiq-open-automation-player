@@ -619,6 +619,13 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.20.5", "2026-11-23", [
+        "Options › Output: after you change the sound card or its delay, the player asks to restart the engine so the "
+        "change takes effect now (a few seconds of silence; it plays on). No leaves it for File › Restart the engine.",
+        "Options saved before the list of sound cards had loaded no longer switches the station to Windows' default "
+        "output: your card is kept.",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.20.4", "2026-11-23", [
         "RadiQ Online: a player left running past midnight took the day before's plays for the new day's, at the same "
         "break times. A break missed (the PC asleep, say) wasn't listed in Ads today, and a mention read on air wasn't "
