@@ -618,6 +618,13 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.20.4", "2026-11-23", [
+        "RadiQ Online: a player left running past midnight took the day before's plays for the new day's, at the same "
+        "break times. A break missed (the PC asleep, say) wasn't listed in Ads today, and a mention read on air wasn't "
+        "reported, so RadiQ Online counted it missed. Each day now counts only its own plays.",
+        "Keep a studio PC from sleeping: RadiQ Player can't play while Windows is asleep.",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.20.3", "2026-11-21", [
         "The update window shows the download's progress in words (how many MB of how many) under the bar.",
         "From 0.20.2 on, this version installs itself: Update to 0.20.3 at the top right, then Download and install.",
