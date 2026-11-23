@@ -270,7 +270,8 @@ in touch (or refused: a wrong password). The password is optional on a PC of its
 there (set a password then). A new port or that tick restarts the engine (a few seconds of silence).</li>
 <li><b>Output</b>: the sound card, its extra delay, the crossfade, and the <b>headphones</b> output for
 hearing songs while you prepare (it never goes on air). A new card or delay is used once the engine starts
-again (<i>File › Restart the engine</i>).</li>
+again: after saving it asks to restart it now (a few seconds of silence; it plays on), or later with
+<i>File › Restart the engine</i>.</li>
 <li><b>Files</b>: silence trimming, loudness, the limiter, the on-air processor and the automatic mix points.</li>
 </ul>"""),
     ("online", "RadiQ Online", """

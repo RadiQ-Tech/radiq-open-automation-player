@@ -1451,6 +1451,53 @@ def window_checks(media, appdata, engine, results):
     results.append(check("...set in Options › Events (10 s by default), saved",
                          on_page and loaded == 10 and window.window_settings.get("event_alert_seconds") == 15, (loaded, window.window_settings.get("event_alert_seconds"))))
     window.window_settings["event_alert_seconds"] = 10
+    # Options › Output: a new output or delay saved asks to restart the engine (it takes effect only then); No leaves it
+    # for the next start (the page says so); saving without changing them, or putting them back, asks nothing
+    restart_asked, restarted = [], []
+    real_options_question, real_restart = w.options.QMessageBox.question, window.restart_engine
+    w.options.QMessageBox.question = lambda *a, **k: (restart_asked.append(a[1]), w.options.QMessageBox.StandardButton.No)[1]
+    window.restart_engine = lambda ask=True: restarted.append(ask)
+    dialog = w.options.OptionsDialog(window, "Output")
+    wait(lambda: dialog.device_box.count() > 0 and dialog.delay.isEnabled(), 3.0)
+    dialog.apply(False)
+    wait(lambda: dialog.note.text() == "Saved", 3.0)
+    unchanged_asked = list(restart_asked)
+    dialog.note.setText("")
+    dialog.delay.setValue(dialog.delay.value() + 7)
+    dialog.apply(False)
+    wait(lambda: dialog.note.text() == "Saved" and restart_asked, 3.0)
+    changed_asked, note = list(restart_asked), dialog.restart_note.text()
+    w.options.QMessageBox.question = lambda *a, **k: (restart_asked.append(a[1]), w.options.QMessageBox.StandardButton.Yes)[1]
+    dialog.note.setText("")
+    dialog.delay.setValue(dialog.delay.value() + 1)
+    dialog.apply(False)
+    wait(lambda: dialog.note.text() == "Saved" and restarted, 3.0)
+    yes_restarts = restarted == [False]
+    restart_asked.clear()
+    dialog.note.setText("")
+    dialog.delay.setValue(dialog.delay.value() - 8)   # back as the engine started: no restart needed
+    dialog.apply(False)
+    wait(lambda: dialog.note.text() == "Saved", 3.0)
+    time.sleep(0.3)
+    back_asked = list(restart_asked)
+    # saved before the list of sound cards is read (the boxes still empty): the station's card is kept, nothing asked
+    card_before = call("GET", "/settings")[1].get("device")
+    dialog.device_box.clear()
+    dialog.headphones_box.clear()
+    dialog.note.setText("")
+    dialog.apply(False)
+    wait(lambda: dialog.note.text() == "Saved", 3.0)
+    time.sleep(0.3)
+    card_kept = call("GET", "/settings")[1].get("device") == card_before and card_before is not None and not restart_asked
+    results.append(check("...saved before the sound cards are listed (Options applied at once): the station's output kept, "
+                         "not changed to Windows' default", card_kept, (card_before, call("GET", "/settings")[1].get("device"), restart_asked)))
+    dialog.close()
+    w.options.QMessageBox.question, window.restart_engine = real_options_question, real_restart
+    results.append(check("Options › Output: a new output or delay saved asks to restart the engine (Yes restarts it, No "
+                         "leaves the note); unchanged or put back, nothing asked",
+                         not unchanged_asked and changed_asked == ["Restart to use the new output"] and "restart" in note
+                         and yes_restarts and not back_asked,
+                         (unchanged_asked, changed_asked, note, restarted, back_asked)))
     # Break recordings: Options › Events (on, 30 days, saved), Tools › Break recordings… lists a day's with the ads in them
     dialog = w.options.OptionsDialog(window, "Events")
     wait(lambda: dialog.record_breaks.isEnabled(), 3.0)
