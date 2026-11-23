@@ -302,6 +302,13 @@ fn today_only(rows: &mut Vec<Value>) {
     rows.retain(|r| r["played_at"].as_str().is_some_and(|t| t.starts_with(&day)));
 }
 
+/// The plays reported on `day` (booking line/ad, break time), what `apply` keeps claimed; an earlier day's rows still
+/// in the list are dropped first (a booking line repeats daily at the same break time).
+fn reported_on(rows: &mut Vec<Value>, day: &str) -> std::collections::HashSet<(String, String)> {
+    rows.retain(|r| r["played_at"].as_str().is_some_and(|t| t.starts_with(day)));
+    rows.iter().map(|r| (text(&r["transaction_detail_id"]) + "/" + &text(&r["ad_id"]), text(&r["break_time"]))).collect()
+}
+
 fn read<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
@@ -1477,10 +1484,12 @@ pub fn apply(engine: &crate::player::Engine, config: &OnlineConfig) {
         .filter_map(|e| Some((e.next_at_or_after(midnight)?, e.name.clone(), e.files.len(), e.hard))).collect();
     upcoming.sort();
     {
-        // what was already reported stays claimed: from the lists before, and (after a restart) today's reported plays
-        let reported: std::collections::HashSet<(String, String)> = online.today.lock().unwrap().iter()
-            .map(|r| (text(&r["transaction_detail_id"]) + "/" + &text(&r["ad_id"]), text(&r["break_time"]))).collect();
+        // what was already reported stays claimed: from the lists before, and (after a restart) today's reported plays.
+        // Only today's: the list in memory still holds an earlier day's until the first play of the day, and a booking
+        // line repeats daily at the same break time (an engine running since Saturday had Monday's 12:00 break and
+        // 10:30 mention claimed by Saturday's plays: not listed as missed, and the mention read never reported).
         let day = today.to_string();
+        let reported = reported_on(&mut online.today.lock().unwrap(), &day);
         let mut kept = online.links.lock().unwrap();
         let mut links = links;
         for (key, link) in links.iter_mut() {
@@ -1598,6 +1607,23 @@ mod tests {
         assert_eq!(web_url("https://s3.example.com/ads/1742627232_DSTV - Bampa 2.mp3"), "https://s3.example.com/ads/1742627232_DSTV%20-%20Bampa%202.mp3");
         assert_eq!(web_url("https://x/a%20b.mp3?x=1&y=2"), "https://x/a%20b.mp3?x=1&y=2", "already encoded: as it is");
         assert_eq!(web_url("https://x/Fundi  VETA \"ñ\".mp3"), "https://x/Fundi%20%20VETA%20%22%C3%B1%22.mp3");
+    }
+
+    #[test]
+    fn earlier_days_plays_dont_claim_todays_breaks() {
+        // an engine running since Saturday: Saturday's 12:00 break and 10:30 mention still in the list on Monday
+        let row = |at: &str, detail: u64, ad: u64, time: &str| json!({"played_at": at, "transaction_detail_id": detail, "ad_id": ad, "break_time": time});
+        let mut rows = vec![
+            row("2026-11-21T12:00:00.000+03:00", 375, 27, "12:00"),
+            row("2026-11-21T12:05:56.000+03:00", 372, 28, "10:30"),
+            row("2026-11-23T09:00:00.000+03:00", 375, 27, "09:00"),
+        ];
+        let reported = reported_on(&mut rows, "2026-11-23");
+        assert_eq!(reported.len(), 1);
+        assert!(reported.contains(&("375/27".to_string(), "09:00".to_string())));
+        assert!(!reported.contains(&("375/27".to_string(), "12:00".to_string())), "Saturday's 12:00 isn't Monday's");
+        assert!(!reported.contains(&("372/28".to_string(), "10:30".to_string())), "nor its mention");
+        assert_eq!(rows.len(), 1, "the earlier day's rows leave the list");
     }
 
     #[test]
