@@ -1160,6 +1160,17 @@ class OptionsDialog(QDialog):
         self.restart_note.setText("Saved, not in use yet: restart the engine (File › Restart the engine) "
                                   "for the new output or delay." if needed else "")
 
+    def offer_restart(self):
+        """After a new output or delay is saved: restart the engine now so it takes effect (No: it waits for the next
+        start, the Output page says so)."""
+        answer = QMessageBox.question(
+            self.window if not self.isVisible() else self, "Restart to use the new output",
+            "The new sound output is saved, but it takes effect only when the engine restarts.\n\n"
+            "Restart it now? The station is silent for a few seconds; if it was playing it plays on.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.window.restart_engine(ask=False)
+
     # --- saving ---
 
     def apply(self, close):
@@ -1196,10 +1207,20 @@ class OptionsDialog(QDialog):
                 self.accept()
             if theme_changed:
                 self.window.offer_reopen()
+            if output_changed and answer.get("restart_needed"):
+                self.offer_restart()
+
+        # the outputs as chosen; the lists not filled yet (the cards still being read) keep the engine's own (an empty
+        # list read as "Windows' default output" and changed the station's card)
+        device = self.device_box.currentData() if self.device_box.count() else (self.engine or {}).get("device")
+        preview = self.headphones_box.currentData() if self.headphones_box.count() else (self.engine or {}).get("preview_device")
+        # the sound card or its delay changed: used only once the engine starts again (asked after saving)
+        output_changed = self.engine is not None and (
+            (device or None) != (self.engine.get("device") or None)
+            or self.delay.value() != int(round(self.engine.get("output_delay_ms") or 0)))
 
         if self.engine is not None:
-            body = {"resume_on_start": self.resume.isChecked(), "device": self.device_box.currentData(),
-                    "preview_device": self.headphones_box.currentData(),
+            body = {"resume_on_start": self.resume.isChecked(), "device": device, "preview_device": preview,
                     "output_delay_ms": self.delay.value(), "crossfade_seconds": self.crossfade.value(),
                     "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
                     "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),

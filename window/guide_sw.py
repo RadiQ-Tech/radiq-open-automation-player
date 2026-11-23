@@ -273,8 +273,9 @@ address, kwa <i>Copy</i>, port na password), kama RadiQ Bridge imeunganishwa na 
 ya kompyuta hii inayoonyeshwa hapo (weka password basi). Port mpya au alama hiyo inawasha engine upya (sekunde
 chache za ukimya).</li>
 <li><b>Output</b>: kadi ya sauti, kuchelewa kwake, crossfade, na <b>headphones</b> za kusikiliza nyimbo
-unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine ikiwashwa upya
-(<i>File › Restart the engine</i>).</li>
+unapoandaa (hazifiki hewani kamwe). Kadi mpya au kuchelewa kunatumika engine ikiwashwa upya:
+baada ya kuhifadhi inauliza kuiwasha upya sasa (sekunde chache za ukimya; inaendelea kucheza), au baadaye kwa
+<i>File › Restart the engine</i>.</li>
 <li><b>Files</b>: kuondoa ukimya, ukubwa wa sauti (loudness), limiter, on-air processor na alama za mix za moja kwa moja.</li>
 </ul>"""),
     ("online", "RadiQ Online", """
