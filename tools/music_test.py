@@ -110,6 +110,20 @@ def main():
         results.append(check("an event cuts in on time and the music goes on after it", on_time and len(after) >= 2 and all(p.get("category") for p in after),
                              [(p["title"], p.get("category") or p.get("event_name")) for p in recent[-6:]]))
 
+        # Repeat playlist on: the scheduler's picks aren't put back in the queue (copies kept it full, so the
+        # scheduler never picked again and a station heard the same two songs all evening)
+        call("POST", "/repeat", {"value": "playlist"})
+        before = len(call("GET", "/played?limit=100")[1])
+        time.sleep(6.0)
+        queue = call("GET", "/queue")[1]
+        newer = list(reversed(call("GET", "/played?limit=100")[1]))[before:]
+        bongo_new = [p["title"] for p in newer if p.get("category") == "Bongo"]
+        call("POST", "/repeat", {"value": "off"})
+        results.append(check("Repeat playlist: the clocks' songs aren't repeated, the scheduler still picks (2 waiting, all its own)",
+                             len(queue) == 2 and all(q.get("auto") for q in queue) and len(newer) >= 4
+                             and all(a != b for a, b in zip(bongo_new, bongo_new[1:])),
+                             ([(q["title"], q.get("auto")) for q in queue], bongo_new)))
+
         call("POST", "/music/enabled", {"value": False})
         time.sleep(4.0)
         count = len(call("GET", "/played?limit=100")[1])

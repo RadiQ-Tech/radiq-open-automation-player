@@ -719,8 +719,15 @@ impl Engine {
             .name("radiq-control".into())
             .spawn(move || {
                 let mut next = Instant::now();
+                let mut awake = None;
                 loop {
                     engine.tick();
+                    let wanted = engine.config.lock().map(|c| c.keep_awake).unwrap_or(true);
+                    if awake != Some(wanted) {
+                        awake = Some(wanted);
+                        keep_awake(wanted);
+                        engine.log(if wanted { "this PC is kept awake (no standby, screen on) while the engine runs" } else { "Windows may let this PC sleep again" });
+                    }
                     next += StdDuration::from_millis(10);
                     let now = Instant::now();
                     if next > now {
@@ -1963,7 +1970,9 @@ impl Engine {
     /// Opens the first playable item of the queue to start at `at`. False when the queue ran out.
     fn start_next(&self, st: &mut State, at: u64, fade_in: u32) -> bool {
         while let Some(item) = st.queue.pop_front() {
-            let copy = (self.repeat_mode() == "playlist" && Self::repeatable(&item)).then(|| item.clone());
+            // the music scheduler's picks aren't repeated: it picks the next ones itself (copies of them kept the queue
+            // full, so it never picked again and the same few songs came round)
+            let copy = (self.repeat_mode() == "playlist" && Self::repeatable(&item) && !item.auto).then(|| item.clone());
             if self.start_item(st, item, at, fade_in) {
                 if let Some(copy) = copy {
                     let id = Self::new_id(st);
@@ -4902,6 +4911,7 @@ impl Engine {
             "auto_mix_db": c.auto_mix_db,
             "intro_overlap": c.intro_overlap,
             "resume_after_break": c.resume_after_break,
+            "keep_awake": c.keep_awake,
             "break_check_minutes": c.break_check_minutes,
             "break_check_alert": c.break_check_alert,
             "loudness_target": c.loudness_target,
@@ -5046,6 +5056,7 @@ impl Engine {
         let auto_mix_db = number("auto_mix_db", 6.0, 30.0)?;
         let intro_overlap = number("intro_overlap", 0.0, INTRO_OVERLAP_MAX)?;
         let resume_after_break = flag("resume_after_break")?;
+        let keep_awake = flag("keep_awake")?;
         let break_check_minutes = number("break_check_minutes", 0.0, 120.0)?;
         let break_check_alert = flag("break_check_alert")?;
         {
@@ -5094,6 +5105,9 @@ impl Engine {
             }
             if let Some(v) = resume_after_break {
                 c.resume_after_break = v;
+            }
+            if let Some(v) = keep_awake {
+                c.keep_awake = v;
             }
             if let Some(v) = break_check_minutes {
                 c.break_check_minutes = v;
@@ -5285,4 +5299,25 @@ mod tests {
         assert_eq!(w.rate, 1.0);
         assert_eq!(w.samples.len(), 1);
     }
+}
+
+/// Keeps Windows from sleeping (standby, Modern Standby included) or turning the screen off on its idle timer, for as
+/// long as the calling thread (the control thread) lives; `false` lets it again. Elsewhere nothing.
+fn keep_awake(on: bool) {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetThreadExecutionState(flags: u32) -> u32;
+        }
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+        let flags = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+        unsafe {
+            SetThreadExecutionState(flags);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = on;
 }

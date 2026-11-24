@@ -154,6 +154,22 @@ def main():
         status = call("GET", "/status")[1]
         results.append(check("...and goes off when sound is back", status["silence"]["alarm"] is False and not status.get("last_error"), status["silence"]))
         results.append(check("no underruns", status.get("underruns") == 0))
+        if sys.platform == "win32":
+            # dead air from the PC itself: Windows isn't let sleep or turn the screen off while the engine runs
+            def execution_state():
+                import ctypes
+                value = ctypes.c_ulong()
+                ctypes.windll.powrprof.CallNtPowerInformation(16, None, 0, ctypes.byref(value), 4)   # SystemExecutionState
+                return value.value & 3   # ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            awake = execution_state()
+            call("POST", "/settings", {"keep_awake": False})
+            time.sleep(0.5)
+            let_sleep = execution_state()
+            call("POST", "/settings", {"keep_awake": True})
+            time.sleep(0.5)
+            results.append(check("the PC is kept awake while the engine runs (no standby, screen on); off lets Windows decide",
+                                 awake == 3 and let_sleep == 0 and execution_state() == 3
+                                 and call("GET", "/settings")[1].get("keep_awake") is True, (awake, let_sleep)))
     finally:
         engine.terminate()
         engine.wait(5)
