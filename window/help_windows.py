@@ -34,7 +34,9 @@ engine when I close the window</i> in <a href="page:options">Settings › Option
 <p> To have the station play as soon as
 the PC logs in, turn on <i>Start with Windows</i> in <a href="page:options">Settings › Options › General</a>:
 the player opens by itself and starts the engine. <i>Resume playback</i> (on at first) plays on where it was
-after a restart, a crash or a power cut, if it was playing.</p>
+after a restart, a crash or a power cut, if it was playing. <i>Keep this PC awake while the player runs</i>
+(on at first) stops Windows putting the PC to sleep or turning the screen off by itself while the engine runs:
+a PC asleep plays nothing and misses its breaks.</p>
 <p>The window has a watchdog too. With <i>Restart the player if it crashes or hangs</i> turned on (off at
 first; <a href="page:options">Settings › Options › General</a>), a window that crashes, or freezes for 45
 seconds, is opened again by itself (the music isn't touched; a line at the bottom says so). Closing it yourself
@@ -58,7 +60,7 @@ engine.</p>
 General › Ask first). Play is lit while playing, Pause (amber) while paused; a paused song goes on from where
 it was. Beside them, <b>Repeat playlist</b> (each item played goes back to the end of the queue) and <b>Repeat
 track</b> (the song on air plays again and again; Next goes on to the next song). Timed events and voice
-tracks are never repeated. The crossfade box sets how much songs overlap (0 = gapless). Ads and
+tracks are never repeated, nor the songs music scheduling picks (it picks fresh ones itself). The crossfade box sets how much songs overlap (0 = gapless). Ads and
 anything else a timed event plays are heard to their end: no crossfade or mix point, the next starts as one ends;
 an ad after a song waits until the song has faded out. The volume is this
 PC's output only, not the stream; click the speaker to mute it and again to unmute (the stream goes on).</p>

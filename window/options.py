@@ -260,6 +260,9 @@ class OptionsDialog(QDialog):
         self.resume = QCheckBox("Resume playback")
         self.resume.setToolTip("After a restart, a crash or a power cut, the player plays on where it was, "
                                "if it was playing")
+        self.keep_awake = QCheckBox("Keep this PC awake while the player runs (no sleep, screen on)")
+        self.keep_awake.setToolTip("Windows' own sleep and screen-off timers are held off while the engine runs: "
+                                   "a PC asleep plays nothing and misses its breaks. You can still lock it.")
         self.show_splash = QCheckBox("Show the splash while the window starts")
         self.ask_close = QCheckBox("Ask before closing the window")
         self.engine_with_window = QCheckBox("Close the engine when I close the window")
@@ -292,6 +295,10 @@ class OptionsDialog(QDialog):
                   self.restart_window, self.resume,
                   hint("Resume playback: after a restart, a crash or a power cut it plays on where it was, if it "
                        "was playing."),
+                  self.keep_awake,
+                  hint("On (the default): Windows doesn't put the PC to sleep or turn the screen off by itself while "
+                       "the engine runs; a sleeping PC goes silent and misses its breaks. Off: Windows' power settings "
+                       "decide."),
                   self.show_splash),
             group("Closing", self.engine_with_window,
                   hint("On: closing the window stops the engine and the music (it starts again with the window, waiting for Play). "
@@ -1082,7 +1089,7 @@ class OptionsDialog(QDialog):
         address = settings["update_address"] or ""
         self.update_address.setText("" if address == updates.DEFAULT_ADDRESS else address)
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(settings["theme"])))
-        for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.trim_level,
+        for widget in (self.resume, self.keep_awake, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.trim_level,
                        self.normalize, self.target, self.limiter, self.processor, self.auto_mix, self.auto_mix_db, self.intro_overlap,
                        self.resume_after_break, self.break_check, self.break_check_alert):
             widget.setEnabled(False)
@@ -1092,7 +1099,7 @@ class OptionsDialog(QDialog):
             self.note.setText(f"⚠ The engine's settings couldn't be read: {error or 'no answer'}")
             return
         self.engine = settings
-        for widget in (self.resume, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.processor, self.auto_mix,
+        for widget in (self.resume, self.keep_awake, self.device_box, self.headphones_box, self.delay, self.crossfade, self.trim, self.normalize, self.limiter, self.processor, self.auto_mix,
                        self.resume_after_break, self.break_check):
             widget.setEnabled(True)
         self.resume_after_break.setChecked(bool(settings.get("resume_after_break")))
@@ -1100,6 +1107,7 @@ class OptionsDialog(QDialog):
         self.break_check_alert.setChecked(settings.get("break_check_alert", True) is not False)
         self.break_check_alert.setEnabled(self.break_check.value() > 0)
         self.resume.setChecked(bool(settings.get("resume_on_start")))
+        self.keep_awake.setChecked(settings.get("keep_awake", True) is not False)
         self.delay.setValue(int(round(settings.get("output_delay_ms") or 0)))
         self.crossfade.setValue(float(settings.get("crossfade_seconds") or 0))
         self.trim.setChecked(bool(settings.get("trim_silence")))
@@ -1220,7 +1228,7 @@ class OptionsDialog(QDialog):
             or self.delay.value() != int(round(self.engine.get("output_delay_ms") or 0)))
 
         if self.engine is not None:
-            body = {"resume_on_start": self.resume.isChecked(), "device": device, "preview_device": preview,
+            body = {"resume_on_start": self.resume.isChecked(), "keep_awake": self.keep_awake.isChecked(), "device": device, "preview_device": preview,
                     "output_delay_ms": self.delay.value(), "crossfade_seconds": self.crossfade.value(),
                     "trim_silence": self.trim.isChecked(), "silence_db": self.trim_level.value(),
                     "normalize_loudness": self.normalize.isChecked(), "loudness_target": self.target.value(),

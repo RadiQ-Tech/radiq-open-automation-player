@@ -92,13 +92,13 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/music_test.py` - music scheduling (port 9394): clock order, an empty category passed,
   song and artist separation, no gaps, an event cutting in, turned off, started and stopped by the clocks
   (`start_stop`: on in a clock's hours, Stop kept, outside only what was queued by hand, then stopped, the dead-air
-  alarm still on then, `SilenceAlert::when_clocks_stop`): 16 checks.
+  alarm still on then, `SilenceAlert::when_clocks_stop`), Repeat playlist not repeating the scheduler's picks: 17 checks.
 - `python tools/cart_test.py` - jingle buttons (port 9391): the music's dip read on the level meter,
   the play log, stop, while paused, errors, groups, the jingles' volume and a button's own, a button's own
   dip, looping without a gap, the volume and dip changed while one plays, a group's own volume, a script's music dip
   (`POST /api/scripts/dip`: -20 dB, -60 silent, lifted): 27 checks.
 - `python tools/silence_test.py` - the dead-air alarm (port 9390, a local webhook on 9389): skip,
-  fallback folder, webhook POST and GET, not while paused: 12 checks.
+  fallback folder, webhook POST and GET, not while paused, the PC kept awake (Windows' execution state; config `keep_awake`): 13 checks.
 - `python tools/alerts_test.py` - alerts (port 9369; a fake SMTP server on 9368, a fake Africa's
   Talking gateway and webhook on 9367, also fake Beem/NextSMS/Twilio/Infobip/web-address gateways, a stream relay
   on 9366): the test alert by e-mail/SMS/webhook, secrets kept, errors told, each SMS service's request, listening
@@ -280,6 +280,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   dips the music (`duck`) while any plays, by the most of their `Voice::duck`. Groups (`Carts::groups`; API
   `/carts/{group}/{button}/play`); a looping one's next round is opened by `Engine::loop_carts` at its end. They live in `State::carts_playing`, not `active`, so the
   queue logic never sees them.
+- Keep awake (config `keep_awake`, on by default): the control thread calls `SetThreadExecutionState` (system + display
+  required; `keep_awake` at the end of player.rs) while the engine runs: a laptop's Modern Standby on its idle timer
+  had silenced a station for minutes. Repeat playlist doesn't copy `QueueItem::auto` items (the scheduler picks again).
 - Silence alarm: the mixer stores `Clock::last_loud` (the last frame above the threshold, before the
   volume); `Engine::watch_silence` (each tick) counts from it only while playing with the card there.
   Webhooks go through curl in a thread. Don't point a test's webhook at a real service.

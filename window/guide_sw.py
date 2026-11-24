@@ -17,7 +17,9 @@ inaendelea kupiga pale ilipokuwa).
 <p> Ili redio ianze kupiga mara tu kompyuta inapowashwa,
 washa <i>Start with Windows</i> katika <a href="page:options">Settings › Options › General</a>: player
 inafunguka yenyewe na kuwasha engine. <i>Resume playback</i> (imewashwa mwanzoni) inaendelea kupiga ilipofikia
-baada ya kuwashwa upya, hitilafu au umeme kukatika, ikiwa ilikuwa inapiga.</p>
+baada ya kuwashwa upya, hitilafu au umeme kukatika, ikiwa ilikuwa inapiga. <i>Keep this PC awake while the
+player runs</i> (imewashwa mwanzoni) inazuia Windows kulaza kompyuta (sleep) au kuzima skrini yenyewe wakati engine
+inafanya kazi: kompyuta iliyolala haipigi chochote na inakosa matangazo.</p>
 <p>Dirisha nalo lina mlinzi (watchdog). Ukiwasha <i>Restart the player if it crashes or hangs</i>
 (imezimwa mwanzoni; <a href="page:options">Settings › Options › General</a>), dirisha likikwama, au likiganda
 kwa sekunde 45, linafunguliwa tena lenyewe (muziki haugusiwi; mstari wa chini unaeleza). Ukilifunga mwenyewe,
@@ -40,7 +42,8 @@ ukimya</a> inapolia, na ENGINE OFFLINE dirisha lisipoifikia engine.</p>
 Options › General › Ask first). Play inawaka wakati inapiga, Pause (rangi ya machungwa) ikiwa imesimamishwa
 kwa muda; wimbo uliosimamishwa unaendelea pale ulipoishia. Kando yake, <b>Repeat playlist</b> (kila
 kilichopigwa kinarudi mwisho wa foleni) na <b>Repeat track</b> (wimbo ulio hewani unarudiwa tena na tena;
-Next inaenda wimbo unaofuata). Matukio ya muda na voice tracks hayarudiwi. Kisanduku cha crossfade
+Next inaenda wimbo unaofuata). Matukio ya muda na voice tracks hayarudiwi, wala nyimbo zinazochaguliwa na
+music scheduling (inachagua mpya yenyewe). Kisanduku cha crossfade
 kinaweka nyimbo zipishane kwa sekunde ngapi (0 = bila pengo). Matangazo na
 chochote kinachopigwa na tukio la muda husikika hadi mwisho: hakuna crossfade wala mix point, kinachofuata huanza kimoja kikiisha;
 tangazo baada ya wimbo husubiri wimbo ufifie kwanza. Sauti (volume) ni ya kompyuta hii tu, si ya
