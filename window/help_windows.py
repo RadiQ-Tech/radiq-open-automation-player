@@ -621,6 +621,15 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.20.6", "2026-11-24", [
+        "Music scheduling with Repeat playlist on: the songs the hour clocks pick are no longer put back in the queue. "
+        "They kept the queue full, so no new song was picked and the same one or two came round again and again. "
+        "Songs and folders you add yourself still repeat.",
+        "The PC is kept awake while the player runs: Windows no longer puts it to sleep or turns the screen off by "
+        "itself (a sleeping PC goes silent and misses its breaks). You can still lock it. Settings › Options › "
+        "General › Starting › Keep this PC awake while the player runs (on).",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.20.5", "2026-11-23", [
         "Options › Output: after you change the sound card or its delay, the player asks to restart the engine so the "
         "change takes effect now (a few seconds of silence; it plays on). No leaves it for File › Restart the engine.",
