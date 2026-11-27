@@ -10,8 +10,8 @@ from datetime import datetime
 
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                             QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                             QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 import theme
 
@@ -51,9 +51,12 @@ def validate(form):
     return errors
 
 
-def request_body(form, plan, trial, referral=""):
-    """The website's request (a pricing card's), flagged as sent from the player."""
+def request_body(form, plan, trial, referral="", months=1):
+    """The website's request (a pricing card's), flagged as sent from the player; the billing period chosen goes in
+    the message for RadiQ's team (the form has no field for it)."""
     body = {k: str(form.get(k) or "").strip() for k in FIELDS}
+    if months and months != 1:
+        body["message"] = (body["message"] + "\n\n" if body["message"] else "") + f"Billing preferred: {period_name(months).lower()}."
     body["message"] = body["message"] or None
     body.update({"kind": "trial" if trial else "signup", "plan": plan, "source": SOURCE, "currentSoftware": "RadiQ Player"})
     referral = re.sub(r"\s+", "", referral or "")
@@ -66,50 +69,53 @@ def money(amount, currency):
     return f"{currency} {round(float(amount)):,}"
 
 
-def price_text(tier):
-    """"TZS 50,000 a month · TZS 540,000 a year" from the tier's prices (each for some months)."""
-    parts = []
-    for p in sorted(tier.get("prices") or [], key=lambda p: p.get("months") or 0):
-        months = int(p.get("months") or 0)
-        if months <= 0:
-            continue
-        if months == 1:
-            parts.append(f"{money(p['price'], p['currency'])} a month")
-        else:
-            period = "a year" if months == 12 else f"for {months} months"
-            parts.append(f"{money(p['price'], p['currency'])} {period} ({money(p['price'] / months, p['currency'])} a month)")
-    return " · ".join(parts) or "Price on request"
+def period_name(months):
+    return {1: "Monthly", 12: "Yearly"}.get(months, f"Every {months} months")
 
 
-def limits_text(tier):
-    words = []
+def periods(tiers):
+    """The billing periods some plan is sold for (months), shortest first."""
+    return sorted({int(p.get("months") or 0) for t in tiers for p in t.get("prices") or []} - {0})
+
+
+def price_for(tier, months):
+    """(a month's price, the period's total, % saved against paying monthly) for a plan billed every `months` months;
+    None when it isn't sold for that period."""
+    by = {int(p.get("months") or 0): p for p in tier.get("prices") or []}
+    if months not in by:
+        return None
+    total = float(by[months]["price"])
+    monthly = float(by[1]["price"]) if 1 in by else None
+    saved = round(100 * (1 - total / (monthly * months))) if monthly and months > 1 else 0
+    return total / months, total, max(saved, 0), by[months]["currency"]
+
+
+def limit_lines(tier):
+    """"5 users", "1 studio", "Unlimited users"... and the support."""
+    out = []
     for key, (one, many) in LIMIT_WORDS.items():
         if key in (tier.get("limits") or {}):
             v = tier["limits"][key]
-            words.append(f"Unlimited {many}" if v is None else f"{v} {one if v == 1 else many}")
-    return ", ".join(words)
+            out.append(f"Unlimited {many}" if v is None else f"{v} {one if v == 1 else many}")
+    if tier.get("support"):
+        out.append(f"Support: {tier['support'][0].lower()}{tier['support'][1:]}")
+    return out
 
 
-def plan_html(tier, earlier, core, trial):
-    """A plan's card: its name, tagline, prices, limits, the trial, and what it adds to the plan before it (the first
-    lists what every plan has)."""
-    lines = [f"<b style='font-size:12pt'>{tier.get('name')}</b>" + ("&nbsp; <span style='color:" + theme.CYAN
-             + "'>Recommended</span>" if tier.get("recommended") else "")]
-    if tier.get("tagline"):
-        lines.append(f"<span style='color:{theme.TEXT_DIM}'>{tier['tagline']}</span>")
-    lines.append(price_text(tier))
-    if trial and trial.get("tier") == tier.get("code"):
-        months = int(trial.get("months") or 1)
-        lines.append(f"<span style='color:{theme.GREEN}'>{'1 month' if months == 1 else f'{months} months'} free, then as above</span>")
-    extra = [limits_text(tier), (tier.get("support") or "")]
-    lines.append(" · ".join(x for x in extra if x))
+def short_feature(label):
+    """A feature's name for the card ("Accounting: journal entries, ..." is "Accounting")."""
+    label = str(label or "")
+    return label.split(":")[0].strip() if ":" in label[:40] else label
+
+
+def card_features(tier, earlier, core):
+    """(lead, features): the first plan lists what every plan has and its own; each next one what it adds."""
     before = {f.get("code") for f in (earlier or {}).get("features") or []}
     adds = [f.get("label") for f in tier.get("features") or [] if f.get("code") not in before]
-    features = (list(core or []) if earlier is None else []) + adds
-    if features:
-        lead = "" if earlier is None else f"Everything in {earlier.get('name')}, and: "
-        lines.append(f"<span style='color:{theme.TEXT_DIM}'>{lead}{'; '.join(features)}</span>")
-    return "<br>".join(lines)
+    if earlier is None:
+        return "Includes", list(core or []) + adds
+    return f"Everything in {earlier.get('name')}, plus", adds
+
 
 
 LINK = 2   # the dialog's result: open Options › RadiQ Online (to link an account)
@@ -198,7 +204,7 @@ class JoinDialog(QDialog):
         """saved: the request sent from here (window.json's join_request) or None; save(request) keeps it (None forgets)."""
         super().__init__(parent)
         self.setWindowTitle("Join RadiQ Online")
-        self.resize(720, 760)
+        self.resize(960, 860)
         self.saved = dict(saved) if isinstance(saved, dict) else None
         self.save_request = save
         self.web = Web(api, version, self)
@@ -228,12 +234,16 @@ class JoinDialog(QDialog):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         body = QWidget()
         column = QVBoxLayout(body)
-        column.setSpacing(10)
-        intro = QLabel("RadiQ Player is free, for any station. <b>RadiQ Online</b> is where the station's clients, bookings, "
-                       "invoices and proof of play live, linked to this player: its breaks then air here on their own. "
-                       "Choose a plan and tell us about your station. RadiQ's team checks each request and contacts you, "
-                       "usually within 24 hours; nothing is charged before you agree.")
+        column.setSpacing(12)
+        title = QLabel("Join RadiQ Online")
+        title.setStyleSheet("font-size:17pt;font-weight:600")
+        column.addWidget(title)
+        intro = QLabel("RadiQ Player is free. <b>RadiQ Online</b> adds the station's clients, bookings, invoices and proof of "
+                       "play, and sends its breaks to this player to air on their own. Choose a plan and tell us about your "
+                       "station: RadiQ's team checks each request and contacts you, usually within 24 hours. Nothing is "
+                       "charged before you agree.")
         intro.setWordWrap(True)
+        intro.setStyleSheet(f"color:{theme.TEXT_SOFT}")
         column.addWidget(intro)
         have = QLabel(f"<b>Already have a RadiQ Online account?</b> <a href='link' style='color:{theme.CYAN}'>Link this player to it</a>: "
                       "the account id and API key go in Options › RadiQ Online, no request needed.")
@@ -247,17 +257,24 @@ class JoinDialog(QDialog):
             note.setWordWrap(True)
             note.setStyleSheet(f"color:{theme.AMBER}")
             column.addWidget(note)
+        # the billing period (one price on each card) and the country the prices are for
         self.country_row = QWidget()
-        country_row = QHBoxLayout(self.country_row)
-        country_row.setContentsMargins(0, 0, 0, 0)
-        country_row.addWidget(QLabel("Prices for"))
+        top = QHBoxLayout(self.country_row)
+        top.setContentsMargins(0, 4, 0, 0)
+        self.period_bar = QHBoxLayout()
+        self.period_bar.setSpacing(4)
+        top.addLayout(self.period_bar)
+        top.addStretch()
+        top.addWidget(QLabel("Prices for"))
         self.country = QComboBox()
-        self.country.setMinimumWidth(220)
+        self.country.setMinimumWidth(190)
         self.country.activated.connect(lambda *a: self.load_plans(self.country.currentData()))
-        country_row.addWidget(self.country)
-        country_row.addStretch()
-        self.country_row.hide()   # until the plans come (and only with more than one country)
+        top.addWidget(self.country)
+        self.country_row.hide()   # until the plans come
         column.addWidget(self.country_row)
+        self.period = QButtonGroup(self)
+        self.period.setExclusive(True)
+        self.period.idToggled.connect(lambda i, on: on and self.period_changed())
         self.plans_box = QVBoxLayout()
         self.plans_box.setSpacing(8)
         self.plans_note = QLabel("Loading the plans…")
@@ -270,31 +287,41 @@ class JoinDialog(QDialog):
         retry_row.addWidget(self.retry)
         retry_row.addStretch()
         self.plans_box.addLayout(retry_row)
+        self.cards_row = QHBoxLayout()
+        self.cards_row.setSpacing(12)
+        self.plans_box.addLayout(self.cards_row)
         column.addLayout(self.plans_box)
         self.trial = QCheckBox("Start with the free trial")
         self.trial.hide()
         column.addWidget(self.trial)
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        # the station's details, two columns
+        details = QLabel("Your station")
+        details.setStyleSheet("font-size:12pt;font-weight:600;margin-top:6px")
+        column.addWidget(details)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(4)
         self.fields = {}
-        for key, label, placeholder in (("fullName", "Full name *", "e.g. Amina Juma"),
-                                        ("stationName", "Radio station name *", "e.g. Sauti FM 95.3"),
-                                        ("location", "Location *", "e.g. Dodoma, Tanzania"),
-                                        ("email", "E-mail address *", "you@station.com"),
-                                        ("mobile", "Mobile number *", "+255 700 000 000")):
+        spots = (("fullName", "Full name *", "e.g. Amina Juma", 0, 0), ("stationName", "Radio station name *", "e.g. Sauti FM 95.3", 0, 1),
+                 ("location", "Location *", "e.g. Dodoma, Tanzania", 2, 0), ("mobile", "Mobile number *", "+255 700 000 000", 2, 1),
+                 ("email", "E-mail address *", "you@station.com", 4, 0))
+        for key, label, placeholder, row, col in spots:
             edit = QLineEdit()
             edit.setPlaceholderText(placeholder)
             edit.textChanged.connect(self.clear_error)
             self.fields[key] = edit
-            form.addRow(label, edit)
+            grid.addWidget(QLabel(label), row, col)
+            grid.addWidget(edit, row + 1, col)
         self.referral = QLineEdit()
         self.referral.setPlaceholderText("Optional: from another station's referral link")
-        form.addRow("Referral code", self.referral)
+        grid.addWidget(QLabel("Referral code"), 4, 1)
+        grid.addWidget(self.referral, 5, 1)
         self.message = QPlainTextEdit()
         self.message.setPlaceholderText("Optional: the station's frequency or stream link, its on-air hours, anything we should know")
-        self.message.setFixedHeight(80)
-        form.addRow("Message / notes", self.message)
-        column.addLayout(form)
+        self.message.setFixedHeight(70)
+        grid.addWidget(QLabel("Message / notes"), 6, 0)
+        grid.addWidget(self.message, 7, 0, 1, 2)
+        column.addLayout(grid)
         column.addStretch()
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
@@ -335,40 +362,167 @@ class JoinDialog(QDialog):
             self.country_row.setVisible(self.country.count() > 1)
             return
         self.plans = answer
-        chosen = self.chosen_plan()
         self.country.blockSignals(True)
         self.country.clear()
         for c in answer.get("countries") or []:
             self.country.addItem(f"{c.get('name')} ({c.get('currency')})", c.get("iso2"))
-        index = self.country.findData((answer.get("priced") or {}).get("country"))
-        self.country.setCurrentIndex(max(0, index))
-        self.country_row.setVisible(self.country.count() > 1)
+        self.country.setCurrentIndex(max(0, self.country.findData((answer.get("priced") or {}).get("country"))))
         self.country.blockSignals(False)
+        self.country.setVisible(self.country.count() > 1)
+        months = self.period.checkedButton().property("months") if self.period.checkedButton() else 1
+        for button in self.period.buttons():
+            self.period.removeButton(button)
+            button.deleteLater()
+        sold = periods(answer["tiers"]) or [1]
+        for m in sold:
+            button = QPushButton(period_name(m))
+            button.setCheckable(True)
+            button.setProperty("months", m)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.period.addButton(button, m)
+            self.period_bar.addWidget(button)
+        self.period.blockSignals(True)
+        self.period.button(months if months in sold else sold[0]).setChecked(True)
+        self.period.blockSignals(False)
+        self.mark_period()
+        self.country_row.show()
+        self.plans_note.hide()
+        self.draw_cards()
+
+    def period_changed(self):
+        self.mark_period()
+        self.draw_cards()
+
+    def mark_period(self):
+        for button in self.period.buttons():
+            button.setStyleSheet(f"background:{theme.SELECTION};border:1px solid {theme.CYAN};color:{theme.TEXT_STRONG};font-weight:600"
+                                 if button.isChecked() else "")
+
+    def months(self):
+        button = self.period.checkedButton()
+        return int(button.property("months")) if button else 1
+
+    def draw_cards(self):
+        """A card per plan for the billing period chosen: its name, a month's price, the limits, its main features
+        (the rest behind "+ n more"), and Choose."""
+        answer = self.plans or {}
+        tiers = answer.get("tiers") or []
+        trial = answer.get("trial") or {}
+        chosen = self.chosen_plan() or trial.get("tier") or next((t.get("code") for t in tiers if t.get("recommended")), None)
         for button in self.choice.buttons():
             self.choice.removeButton(button)
-            button.parentWidget().deleteLater()
-        self.plans_note.hide()
-        tiers = answer["tiers"]
-        trial = answer.get("trial") or None
+        while self.cards_row.count():
+            item = self.cards_row.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self.cards = {}
+        months = self.months()
         for i, tier in enumerate(tiers):
-            card = QFrame()
-            card.setObjectName("card")
-            row = QHBoxLayout(card)
-            row.setContentsMargins(12, 10, 12, 10)
-            pick = QRadioButton()
-            pick.setProperty("plan", tier.get("code"))
-            pick.setProperty("plan_name", tier.get("name"))
-            self.choice.addButton(pick)
-            row.addWidget(pick, 0, Qt.AlignmentFlag.AlignTop)
-            text = QLabel(plan_html(tier, tiers[i - 1] if i else None, answer.get("core"), trial))
-            text.setWordWrap(True)
-            text.setTextFormat(Qt.TextFormat.RichText)
-            text.mousePressEvent = lambda event, pick=pick: pick.setChecked(True)
-            row.addWidget(text, 1)
-            self.plans_box.addWidget(card)
-            if tier.get("code") == (chosen or (trial or {}).get("tier") or next((t.get("code") for t in tiers if t.get("recommended")), None)):
-                pick.setChecked(True)
+            card = self.make_card(tier, tiers[i - 1] if i else None, answer.get("core"), trial, months)
+            self.cards_row.addWidget(card, 1)
+        button = next((b for b in self.choice.buttons() if b.property("plan") == chosen), None)
+        if button:
+            button.setChecked(True)
         self.plan_chosen()
+
+    def make_card(self, tier, earlier, core, trial, months):
+        code = tier.get("code")
+        card = QFrame()
+        card.setObjectName("card")
+        card.setMinimumWidth(230)
+        box = QVBoxLayout(card)
+        box.setContentsMargins(16, 14, 16, 14)
+        box.setSpacing(6)
+        head = QHBoxLayout()
+        name = QLabel(tier.get("name") or code)
+        name.setStyleSheet("font-size:14pt;font-weight:600;border:none")
+        head.addWidget(name)
+        head.addStretch()
+        if tier.get("recommended"):
+            badge = QLabel("Recommended")
+            badge.setStyleSheet(f"color:{theme.CYAN};border:1px solid {theme.CYAN};border-radius:9px;padding:1px 8px;font-size:8pt")
+            head.addWidget(badge)
+        box.addLayout(head)
+        if tier.get("tagline"):
+            tag = QLabel(tier["tagline"])
+            tag.setWordWrap(True)
+            tag.setStyleSheet(f"color:{theme.TEXT_DIM};border:none")
+            box.addWidget(tag)
+        price = price_for(tier, months)
+        if price:
+            per_month, total, saved, currency = price
+            amount = QLabel(f"<span style='font-size:20pt;font-weight:700'>{money(per_month, currency)}</span>"
+                            f"<span style='color:{theme.TEXT_DIM}'>&nbsp;/ month</span>")
+            billed = ("Billed monthly" if months == 1 else f"{money(total, currency)} billed {period_name(months).lower()}"
+                      + (f" · <span style='color:{theme.GREEN}'>save {saved}%</span>" if saved else ""))
+        else:
+            amount = QLabel(f"<span style='font-size:13pt'>Not sold {period_name(months).lower()}</span>")
+            billed = "Choose another billing period above"
+        amount.setTextFormat(Qt.TextFormat.RichText)
+        amount.setStyleSheet("border:none;margin-top:4px")
+        box.addWidget(amount)
+        note = QLabel(billed)
+        note.setTextFormat(Qt.TextFormat.RichText)
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{theme.TEXT_DIM};border:none;font-size:9pt")
+        box.addWidget(note)
+        if trial.get("tier") == code:
+            n = int(trial.get("months") or 1)
+            free = QLabel(f"{'First month' if n == 1 else f'First {n} months'} free")
+            free.setStyleSheet(f"color:{theme.GREEN};border:none;font-size:9pt")
+            box.addWidget(free)
+        line = QFrame()
+        line.setObjectName("hline")
+        box.addWidget(line)
+        for text in limit_lines(tier):
+            box.addWidget(self.tick(text, theme.TEXT_SOFT))
+        lead, features = card_features(tier, earlier, core)
+        if features:
+            head2 = QLabel(lead)
+            head2.setWordWrap(True)
+            head2.setStyleSheet(f"color:{theme.TEXT_DIM};border:none;font-size:9pt;margin-top:6px")
+            box.addWidget(head2)
+            shown = 4
+            for text in features[:shown]:
+                box.addWidget(self.tick(short_feature(text), theme.TEXT))
+            if len(features) > shown:
+                more = QLabel("\n".join(f"✓  {f}" for f in features[shown:]))
+                more.setWordWrap(True)
+                more.setStyleSheet(f"color:{theme.TEXT};border:none")
+                more.hide()
+                toggle = QLabel()
+                toggle.setTextFormat(Qt.TextFormat.RichText)
+                toggle.setStyleSheet("border:none")
+                words = (f"<a href='more' style='color:{theme.CYAN}'>+ {len(features) - shown} more</a>",
+                         f"<a href='more' style='color:{theme.CYAN}'>Show less</a>")
+                toggle.setText(words[0])
+
+                def flip(*a, more=more, toggle=toggle, words=words):
+                    more.setVisible(more.isHidden())
+                    toggle.setText(words[1] if not more.isHidden() else words[0])
+                toggle.linkActivated.connect(flip)
+                box.addWidget(more)
+                box.addWidget(toggle)
+        box.addStretch()
+        pick = QPushButton(f"Choose {tier.get('name') or code}")
+        pick.setCheckable(True)
+        pick.setCursor(Qt.CursorShape.PointingHandCursor)
+        pick.setProperty("plan", code)
+        pick.setProperty("plan_name", tier.get("name"))
+        pick.setEnabled(price is not None)
+        self.choice.addButton(pick)
+        box.addWidget(pick)
+        card.mousePressEvent = lambda event, pick=pick: pick.isEnabled() and pick.setChecked(True)
+        self.cards[code] = card
+        return card
+
+    @staticmethod
+    def tick(text, colour):
+        label = QLabel(f"<span style='color:{theme.GREEN}'>✓</span>&nbsp; {text}")
+        label.setTextFormat(Qt.TextFormat.RichText)
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color:{colour};border:none")
+        return label
 
     def chosen_plan(self):
         button = self.choice.checkedButton()
@@ -377,6 +531,14 @@ class JoinDialog(QDialog):
     def plan_chosen(self):
         trial = (self.plans or {}).get("trial") or {}
         plan = self.chosen_plan()
+        for button in self.choice.buttons():
+            on = button.isChecked()
+            button.setText("✓ Chosen" if on else f"Choose {button.property('plan_name')}")
+            button.setObjectName("primary" if on else "")
+            button.style().unpolish(button)
+            button.style().polish(button)
+        for code, card in getattr(self, "cards", {}).items():
+            card.setStyleSheet(f"QFrame#card {{ border: 2px solid {theme.CYAN}; }}" if code == plan else "")
         offered = bool(plan) and trial.get("tier") == plan
         months = int(trial.get("months") or 1)
         self.trial.setText(f"Start with the free trial ({'1 month' if months == 1 else f'{months} months'}, from the day the account is made)")
@@ -405,7 +567,7 @@ class JoinDialog(QDialog):
                 self.fields[first].setFocus()
             return
         trial = not self.trial.isHidden() and self.trial.isChecked()
-        body = request_body(self.form(), plan, trial, self.referral.text())
+        body = request_body(self.form(), plan, trial, self.referral.text(), self.months())
         name = self.choice.checkedButton().property("plan_name")
         self.sending = True
         self.send.setEnabled(False)
@@ -421,7 +583,7 @@ class JoinDialog(QDialog):
                 self.error.show()
                 return
             saved = {"token": token, "api": self.web.api, "plan": plan, "plan_name": name, "kind": body["kind"],
-                     "station": body["stationName"], "sent_at": datetime.now().isoformat(timespec="seconds"), "state": "new"}
+                     "station": body["stationName"], "months": self.months(), "sent_at": datetime.now().isoformat(timespec="seconds"), "state": "new"}
             self.keep(saved)
             self.show_status()
 
@@ -478,6 +640,8 @@ class JoinDialog(QDialog):
         self.status_title.setText(f"<span style='font-size:15pt;color:{colour}'>● {title}</span>")
         plan = saved.get("plan_name") or saved.get("plan") or ""
         trial = ", starting with the free trial" if saved.get("kind") == "trial" else ""
+        if (saved.get("months") or 1) != 1:
+            trial += f", billed {period_name(saved['months']).lower()}"
         self.status_text.setText(
             f"<b>{saved.get('station') or 'Your station'}</b>: a request to join RadiQ Online on the <b>{plan}</b> plan{trial}, "
             f"sent {(saved.get('sent_at') or '').replace('T', ' ')[:16]}.<br><br>{words}")

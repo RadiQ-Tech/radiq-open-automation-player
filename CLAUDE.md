@@ -186,7 +186,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/join_test.py` - Join RadiQ Online (`window/join_radiq.py`; no engine, offscreen) against a fake RadiQ Online
   (9333: GET plans/public, POST request_demo with source radiq_player, GET request_demo/status with X-Request-Token): the
   form's checks, plans and prices by country, the trial, a refused request, the token kept (window.json `join_request`),
-  the state followed (approved: Options › RadiQ Online… offered; unknown), a new request, plans not there (404: write to sales; unreachable: Try again), "already have an account" to Options: 17 checks. Hidden (menu, Options) while the player is linked. The player is free:
+  the state followed (approved: Options › RadiQ Online… offered; unknown), a new request, plans not there (404: write to sales; unreachable: Try again), "already have an account" to Options, the cards by billing period (Monthly … Yearly: a month's price, the total, % saved; the period in the request's message): 19 checks. Hidden (menu, Options) while the player is linked. The player is free:
   no tiers or licence in it (the user, 2026-11-24); RadiQ's team approves each station's request.
 - `python tools/backup_test.py` - backups (port 9342): by hand (what's in, what's left out), media, another folder, a
   restore staged and put in place at the next start (a safety backup first, a damaged one refused); Options › Backup
