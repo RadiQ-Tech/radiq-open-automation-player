@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialo
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
                              QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+import join_radiq
 import radiq_import
 import theme
 import updates
@@ -27,7 +28,8 @@ WINDOW_DEFAULTS = {"theme": "dark", "show_splash": True, "ask_before_close": Fal
                    "library_columns": [], "browser_folder": "", "engine_with_window": True,
                    "confirm_stop": False, "confirm_clear_queue": False, "confirm_delete_event": False, "event_alert_seconds": 10, "close_to_tray": False, "restart_window": False,
                    "event_grid_minutes": 30, "window_geometry": "",
-                   "show_scripts": False, "missed_line": False, "script_mic": False, "script_dip": False, "script_dip_db": 20}
+                   "show_scripts": False, "missed_line": False, "script_mic": False, "script_dip": False, "script_dip_db": 20,
+                   "join_request": None}   # the request to join RadiQ Online sent from here (join_radiq.py): its token, state
 
 
 def load_window_settings(path):
@@ -499,9 +501,26 @@ class OptionsDialog(QDialog):
         row.addWidget(self.station_text, 1)
         self.station_group = group("Station", station_row)
         self.station_group.hide()
+        self.join_line = QLabel("")
+        self.join_line.setWordWrap(True)
+        self.join_line.setText(join_radiq.status_line(self.window.window_settings.get("join_request")))
+        self.join_line.setVisible(bool(self.join_line.text()))
+        join = QPushButton("Join RadiQ Online…")
+        join.setToolTip("See the plans and ask RadiQ's team for the station's account (the website's request form)")
+        join.clicked.connect(self.join_online)
+        join_row = QWidget()
+        row = QHBoxLayout(join_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(join)
+        row.addWidget(self.join_line, 1)
+        self.join_group = group("Not on RadiQ Online yet?", join_row,
+                                hint("This player is free. RadiQ Online, for the clients, bookings, invoices and proof of play, "
+                                     "is a subscription: choose a plan and send the station's details; RadiQ's team checks "
+                                     "each station and gives you the account id and API key for here."))
         return page(
             group("Status", self.online_status),
             self.station_group,
+            self.join_group,
             group("Account", self.online_enabled, ("Address", self.online_api), ("Account id", self.online_station),
                   ("API key", key_row), buttons, self.online_test_result,
                   hint("The account id and the API key are the ones RadiQ Bridge's Settings › RadiQ Online uses (RadiQ "
@@ -523,6 +542,12 @@ class OptionsDialog(QDialog):
                        "the ads this player downloaded: program recordings and call recordings are never touched.")),
             group("Missed ads", self.missed_line,
                   hint("Off by default. The Ads today tab always lists the missed ones, to play them late.")))
+
+    def join_online(self):
+        """Join RadiQ Online…: the plans and the request (or the one sent), then this page's line again."""
+        self.window.show_join(self.online_api.text().strip() or (self.online or {}).get("api_url"), from_options=True)
+        self.join_line.setText(join_radiq.status_line(self.window.window_settings.get("join_request")))
+        self.join_line.setVisible(bool(self.join_line.text()))
 
     def online_body(self):
         return {"enabled": self.online_enabled.isChecked(), "api_url": self.online_api.text().strip() or "https://api.radiq.io/api",
