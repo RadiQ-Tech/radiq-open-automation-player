@@ -287,6 +287,13 @@ RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> (moja kwa moja
 Ctrl+Shift+O, au bonyeza <b>RadiQ Online</b> chini ya dirisha) weka alama kwenye <b>Link this player to RadiQ
 Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Bridge), bonyeza
 <b>Test the connection</b>, kisha <b>Save</b>.</p>
+<p><b>Bado huna akaunti ya RadiQ Online?</b> Player ni bure; RadiQ Online (wateja, booking, ankara na proof of play)
+ni usajili wa kulipia. <i>Settings › Join RadiQ Online…</i> (au <b>Join RadiQ Online…</b> kwenye ukurasa wa Options)
+inaonyesha mipango na bei zake kwa nchi yako, na muda wa majaribio bure ukiwepo. Chagua mpango, jaza taarifa za kituo
+(jina, mahali, barua pepe na simu yako; kwenye maelezo masafa yake au link ya stream) kisha bonyeza <b>Send the
+request</b>. Hakuna kujisajili hapa: timu ya RadiQ inakagua kila kituo, mara nyingi kwa kukisikiliza hewani, na
+inawasiliana nawe. Kisha dirisha linaonyesha ombi lilipofikia (<b>Sent</b>, <b>In touch</b>, <b>Approved</b>),
+likiulizwa upya kila linapofunguliwa; likikubaliwa, timu ya RadiQ inakupa account id na API key za ukurasa huu.</p>
 <p>Unahamia kutoka RadiQ Bridge au app ya zamani ya RadiQ kwenye PC hii? Bonyeza <b>Import from an earlier RadiQ…</b>
 kwenye ukurasa huo huo na uchague folda yake (yenye Radiq.exe, mfano C:\\radiq_app). Player inaonyesha ilichokipata
 (kituo, akaunti yake ya RadiQ Online, idadi ya faili za matangazo), kisha inachukua muunganisho wake (unajaribiwa

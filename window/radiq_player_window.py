@@ -55,6 +55,7 @@ import scripts  # noqa: E402
 import onair_phone  # noqa: E402
 import online_welcome  # noqa: E402
 import online_ads  # noqa: E402
+import join_radiq  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.20.6"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -5111,6 +5112,8 @@ class StudioWindow(QMainWindow):
         # the two links, one click away (they are pages of Options)
         menu.addAction(self.action("RadiQ Online…", "cloud", lambda: self.show_options("RadiQ Online"), "Ctrl+Shift+O",
                                    "Link this player to the station's RadiQ Online account, or import an earlier RadiQ's link"))
+        menu.addAction(self.action("Join RadiQ Online…", "cloud", lambda: self.show_join(), None,
+                                   "The plans, and the request for the station's RadiQ Online account (or where the one sent is)"))
         menu.addAction(self.action("RadiQ Bridge…", "link", lambda: self.show_options("RadiQ Bridge"), "Ctrl+Shift+B",
                                    "How RadiQ Bridge reaches this player: the port, other PCs, the password, its last contact"))
         menu.addSeparator()
@@ -6239,6 +6242,24 @@ class StudioWindow(QMainWindow):
 
     def show_options(self, page=None):
         options.OptionsDialog(self, page).exec()
+
+    def show_join(self, api=None, from_options=False):
+        """Settings › Join RadiQ Online… (and Options › RadiQ Online): the plans and the request to join, at the RadiQ
+        Online address the engine is set to (or the one typed on the Options page). Its Options › RadiQ Online… button
+        opens that page once the account is made."""
+        def open_dialog(address):
+            dialog = join_radiq.JoinDialog(
+                self, address or join_radiq.DEFAULT_API, self.window_settings.get("join_request"),
+                lambda request: self.save_window_settings({**self.window_settings, "join_request": request}),
+                APP_VERSION, getattr(self, "online_linked", False))
+            if dialog.exec() == 2 and not from_options:
+                self.show_options("RadiQ Online")
+
+        if api:
+            open_dialog(api)
+            return
+        self.api.call("GET", "/online", done=lambda answer, error: open_dialog(
+            (answer or {}).get("api_url") if isinstance(answer, dict) else None))
 
     def choose_theme(self, key):
         changed = key != self.window_settings["theme"]

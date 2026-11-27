@@ -282,6 +282,13 @@ itself. In <i>Settings › Options › RadiQ Online</i> (straight there: <i>Sett
 click <b>RadiQ Online</b> at the bottom of the window) tick <b>Link this player to RadiQ Online</b>, enter the
 station's <b>account id</b> and <b>API key</b> (the ones RadiQ Bridge uses), press <b>Test the connection</b>,
 then <b>Save</b>.</p>
+<p><b>No RadiQ Online account yet?</b> The player is free; RadiQ Online (the clients, bookings, invoices and proof
+of play) is a subscription. <i>Settings › Join RadiQ Online…</i> (or <b>Join RadiQ Online…</b> on the Options page)
+shows the plans with their prices for your country, and the free trial where there is one. Choose a plan, fill in the
+station's details (name, location, your e-mail and mobile; in the notes its frequency or stream link) and press
+<b>Send the request</b>. There is no sign-up here: RadiQ's team checks each station, usually by listening to it on air,
+and contacts you. The window then shows where the request is (<b>Sent</b>, <b>In touch</b>, <b>Approved</b>), asked
+again each time it is opened; once approved, RadiQ's team gives you the account id and API key for this page.</p>
 <p>Taking over from RadiQ Bridge or the older RadiQ app on this PC? Press <b>Import from an earlier RadiQ…</b> on the
 same page and pick its folder (where its Radiq.exe is, e.g. C:\\radiq_app). The player shows what it found (the
 station, its RadiQ Online account, how many ad files), then takes its link (tested first: nothing is saved if it
