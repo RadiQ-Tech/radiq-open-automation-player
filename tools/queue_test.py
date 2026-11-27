@@ -1327,8 +1327,17 @@ def window_checks(media, appdata, engine, results):
                          typed == {"News": "Local", "Ad break": "Break", "Show": "Program", "Mention": "Mention", "Bridge break": "Break"}
                          and window.events_table.horizontalHeaderItem(4).text() == "Type"
                          and window.side_tabs.tabText(3) == "Schedule", typed))
+    window.events_table.clearSelection()
+    greyed = not any(b.isEnabled() for b in window.schedule_chosen_buttons)
+    window.events_table.selectRow(0)
+    chosen_on = all(b.isEnabled() for b in window.schedule_chosen_buttons)
+    filled_quiet = window.schedule_empty.isHidden()
+    window.show_events([], None)
+    empty_told = not window.schedule_empty.isHidden() and "Nothing on the schedule yet" in window.schedule_empty.text()
+    results.append(check("Schedule: Edit, Run now and Delete greyed until an item is chosen; an empty list says what to do",
+                         greyed and chosen_on and filled_quiet and empty_told, (greyed, chosen_on, filled_quiet, empty_told)))
     window.show_online({"state": {"enabled": False}}, None)
-    hint_shown = not window.schedule_hint.isHidden() and "Ads come from RadiQ Online" in window.schedule_hint.text()
+    hint_shown = not window.schedule_hint.isHidden() and "Ads come from RadiQ Online" in window.schedule_hint_text.text()
     window.show_online({"state": {"enabled": True}}, None)
     results.append(check("not linked: the Schedule says ads come from RadiQ Online (Link, Join); linked: not",
                          hint_shown and window.schedule_hint.isHidden()))

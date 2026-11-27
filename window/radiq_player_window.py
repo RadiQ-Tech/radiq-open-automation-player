@@ -6185,15 +6185,28 @@ class StudioWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 10, 10, 10)
         # not linked: where ads come from (they are RadiQ Online's: breaks, proof of play, missed ads, recordings)
-        self.schedule_hint = QLabel(
-            f"<b>Ads come from RadiQ Online.</b> Breaks booked there air here at their times, with proof of play, "
-            f"missed-ad alerts, the check before each break and break recordings. "
-            f"<a href='link' style='color:{theme.CYAN}'>Link this player</a> · "
-            f"<a href='join' style='color:{theme.CYAN}'>Join RadiQ Online</a>")
-        self.schedule_hint.setWordWrap(True)
-        self.schedule_hint.setTextFormat(Qt.TextFormat.RichText)
-        self.schedule_hint.setStyleSheet(f"color:{theme.TEXT_SOFT};padding:4px 2px 8px 2px")
-        self.schedule_hint.linkActivated.connect(lambda link: self.show_options("RadiQ Online") if link == "link" else self.show_join())
+        self.schedule_hint = QFrame()
+        self.schedule_hint.setObjectName("schedule_hint")
+        self.schedule_hint.setStyleSheet(f"QFrame#schedule_hint {{ background: {theme.CARD}; border: 1px solid {theme.LINE}; "
+                                         f"border-left: 3px solid {theme.CYAN}; border-radius: 8px; }}")
+        hint_row = QHBoxLayout(self.schedule_hint)
+        hint_row.setContentsMargins(12, 8, 10, 8)
+        hint_row.setSpacing(10)
+        self.schedule_hint_text = QLabel("<b>Ads come from RadiQ Online.</b> Breaks booked there air here at their times, with "
+                                         "proof of play, missed-ad alerts, the check before each break and break recordings.")
+        self.schedule_hint_text.setWordWrap(True)
+        self.schedule_hint_text.setTextFormat(Qt.TextFormat.RichText)
+        self.schedule_hint_text.setStyleSheet(f"color:{theme.TEXT_SOFT};border:none;background:transparent")
+        hint_row.addWidget(self.schedule_hint_text, 1)
+        hint_buttons = QVBoxLayout()
+        hint_buttons.setSpacing(4)
+        for text, slot, tip in (("Link this player…", lambda: self.show_options("RadiQ Online"),
+                                 "The station has a RadiQ Online account: its account id and API key (Options › RadiQ Online)"),
+                                ("Join RadiQ Online…", lambda: self.show_join(), "The plans, and a request for the station's account")):
+            button = make_button(text, slot)
+            button.setToolTip(tip)
+            hint_buttons.addWidget(button)
+        hint_row.addLayout(hint_buttons)
         self.schedule_hint.hide()   # until the engine says the player isn't linked (show_online)
         layout.addWidget(self.schedule_hint)
         self.events_table = QTableWidget(0, 7)
@@ -6213,6 +6226,15 @@ class StudioWindow(QMainWindow):
         self.events_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.events_table.setAlternatingRowColors(True)
         layout.addWidget(self.events_table)
+        self.schedule_empty = QLabel("Nothing on the schedule yet.\n\nRadiQ Online's breaks, programs and mentions come here "
+                                     "by themselves once the player is linked. Add… puts the station's own here: the news, "
+                                     "station IDs, a show.", self.events_table.viewport())
+        self.schedule_empty.setWordWrap(True)
+        self.schedule_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.schedule_empty.setStyleSheet(f"color:{theme.TEXT_DIM};background:transparent;padding:24px")
+        self.events_table.viewport().installEventFilter(self)   # keeps it the viewport's size (eventFilter)
+        self.events_table.itemSelectionChanged.connect(self.schedule_buttons)
+        self.schedule_chosen_buttons = []
         row = QHBoxLayout()
         self.events_table.doubleClicked.connect(lambda _index: self.edit_event())
         self.events_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -6222,9 +6244,21 @@ class StudioWindow(QMainWindow):
             button = make_button(text)
             button.clicked.connect(slot)
             row.addWidget(button)
+            if text != "Add…":
+                self.schedule_chosen_buttons.append(button)
         row.addStretch()
         layout.addLayout(row)
+        self.schedule_buttons()
         return page
+
+    def schedule_buttons(self):
+        """Edit…, Run now and Delete act on the item chosen in the list: greyed without one (as in the Schedule menu)."""
+        chosen = self.selected_event() is not None
+        for button in self.schedule_chosen_buttons:
+            button.setEnabled(chosen)
+            button.setToolTip("" if chosen else "Choose an item in the list first")
+        self.schedule_empty.setVisible(self.events_table.rowCount() == 0)
+        self.schedule_empty.setGeometry(self.events_table.viewport().rect())
 
     # --- start-up ---
 
@@ -7919,6 +7953,7 @@ class StudioWindow(QMainWindow):
             if (event["id"], time) == getattr(self, "moved_event", None):   # the event just moved: selected in its
                 table.selectRow(row)                                          # new place, once (then the user's choice)
                 self.moved_event = None
+        self.schedule_buttons()
 
     def show_event_alert(self, event, state):
         """A few seconds before a timed event (Options: `event_alert_seconds`, 0 = off): a calm reminder, not a
@@ -8201,6 +8236,8 @@ class StudioWindow(QMainWindow):
             self.side_tabs.setCurrentIndex(0)
 
     def eventFilter(self, obj, event):
+        if obj is getattr(getattr(self, "events_table", None), "viewport", lambda: None)() and event.type() == QEvent.Type.Resize:
+            self.schedule_empty.setGeometry(obj.rect())   # the empty Schedule's words fill the list
         # a disabled tab takes no clicks: the tab bar's own press on Ads today says why it is inactive
         if (obj is self.side_tabs.tabBar() and event.type() == QEvent.Type.MouseButtonRelease
                 and event.button() == Qt.MouseButton.LeftButton
