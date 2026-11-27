@@ -6,9 +6,10 @@ checks each station (by listening to it on air) and makes its account. The reque
 window.json (`join_request`), and its state is asked with GET request_demo/status (header X-Request-Token)."""
 import json
 import re
+import sys
 from datetime import datetime
 
-from PyQt6.QtCore import QObject, Qt, QTimer, QUrl
+from PyQt6.QtCore import QDateTime, QLocale, QObject, Qt, QTimer, QTimeZone, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                              QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
@@ -118,6 +119,56 @@ def card_features(tier, earlier, core):
 
 
 
+def windows_region():
+    """Windows' "Country or region" (Settings › Time & language › Region; asked when Windows was set up), as ISO 2."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        geo = kernel.GetUserGeoID(16)   # GEOCLASS_NATION
+        text = ctypes.create_unicode_buffer(8)
+        return text.value.upper() if kernel.GetGeoInfoW(geo, 4, text, 8, 0) else ""   # GEO_ISO2
+    except (OSError, AttributeError, ValueError):
+        return ""
+
+
+def code_of(territory):
+    try:
+        code = QLocale.territoryToCode(territory)
+    except (TypeError, ValueError):
+        return ""
+    return code.upper() if code and len(code) == 2 and code not in ("ZZ", "001") else ""
+
+
+def fits_clock(code, offset, now):
+    """Whether some time zone of that country is at this PC's UTC offset now."""
+    try:
+        territory = QLocale.codeToTerritory(code)
+    except (TypeError, ValueError):
+        return False
+    if code_of(territory) != code:
+        return False
+    return any(QTimeZone(z).offsetFromUtc(now) == offset for z in QTimeZone.availableTimeZoneIds(territory))
+
+
+def guess_country(region=None, zone=None, locale=None):
+    """Where this player is, for the plans' prices (ISO 2, or "" for RadiQ Online's own default). Nothing is asked of
+    the internet: Windows' region, else the time zone's country, else the language's; one that doesn't match the PC's
+    clock is passed over (a Tanzanian PC left on "United States" is at UTC+3, which no US time zone is)."""
+    now = QDateTime.currentDateTime()
+    system = QTimeZone.systemTimeZone()
+    offset = system.offsetFromUtc(now)
+    candidates = [windows_region() if region is None else region,
+                  code_of(system.territory()) if zone is None else zone,
+                  code_of(QLocale.system().territory()) if locale is None else locale]
+    candidates = [c for c in candidates if c]
+    for code in candidates:
+        if fits_clock(code, offset, now):
+            return code
+    return (code_of(system.territory()) if zone is None else zone) or ""
+
+
 LINK = 2   # the dialog's result: open Options › RadiQ Online (to link an account)
 SALES = "sales@radiq.io"
 
@@ -223,7 +274,7 @@ class JoinDialog(QDialog):
         if (self.saved or {}).get("token"):
             self.show_status()
         else:
-            self.load_plans("")
+            self.load_plans(guess_country())   # priced where the player is; the station can choose another
 
     def fit_to_screen(self, parent):
         """960 x 860, but never taller or wider than the screen it opens on (with Windows' scaling at 125-150 %, 860
@@ -298,7 +349,7 @@ class JoinDialog(QDialog):
         self.plans_note.setWordWrap(True)
         self.plans_box.addWidget(self.plans_note)
         self.retry = QPushButton("Try again")
-        self.retry.clicked.connect(lambda: self.load_plans(self.country.currentData() or ""))
+        self.retry.clicked.connect(lambda: self.load_plans(self.country.currentData() or guess_country()))
         self.retry.hide()
         retry_row = QHBoxLayout()
         retry_row.addWidget(self.retry)
@@ -704,4 +755,4 @@ class JoinDialog(QDialog):
         self.fields["stationName"].setText(saved.get("station") or "")
         self.pages.setCurrentIndex(0)
         if self.plans is None:
-            self.load_plans("")
+            self.load_plans(guess_country())

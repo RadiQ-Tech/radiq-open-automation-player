@@ -44,7 +44,7 @@ def plans(country):
             "trial": {"tier": "growth", "months": 1}}
 
 
-STATE = {"state": "new", "sent": [], "asked": [], "refuse": False}
+STATE = {"state": "new", "sent": [], "asked": [], "refuse": False, "countries": []}
 
 
 class Server(BaseHTTPRequestHandler):
@@ -59,6 +59,7 @@ class Server(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         if url.path == "/api/plans/public":
+            STATE["countries"].append((parse_qs(url.query).get("country") or [""])[0])
             return self.answer(200, plans((parse_qs(url.query).get("country") or [""])[0]))
         if url.path == "/api/request_demo/status":
             STATE["asked"].append(self.headers.get("X-Request-Token"))
@@ -113,10 +114,16 @@ def main():
             time.sleep(0.01)
         app.processEvents()
 
+    results.append(check("where the player is (no internet asked): Windows' region; one the clock doesn't fit (a Tanzanian PC left "
+                         "on United States) passed over for the time zone's country; nothing known, RadiQ Online's default",
+                         j.guess_country(region="KE", zone="TZ", locale="US") == "KE" and j.guess_country(region="US", zone="TZ", locale="US") == "TZ"
+                         and j.guess_country(region="", zone="", locale="KE") == "KE" and j.guess_country(region="", zone="", locale="GB") == "" and j.guess_country(region="", zone="", locale="") == ""
+                         and len(j.guess_country()) in (0, 2), j.guess_country()))
     kept = []
     dialog = j.JoinDialog(None, BASE, None, kept.append, "9.9.9")
     pump(lambda: dialog.choice.buttons())
     names = [b.property("plan") for b in dialog.choice.buttons()]
+    results.append(check("the plans asked for where the player is", STATE["countries"][:1] == [j.guess_country()], STATE["countries"][:1]))
     results.append(check("the plans shown, the trial's plan chosen and its free month offered",
                          names == ["starter", "growth"] and dialog.chosen_plan() == "growth" and not dialog.trial.isHidden()
                          and dialog.trial.isChecked() and dialog.send.isEnabled(), (names, dialog.chosen_plan())))
