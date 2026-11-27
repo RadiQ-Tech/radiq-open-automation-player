@@ -10,7 +10,7 @@ from datetime import datetime
 
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                              QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 import theme
@@ -204,7 +204,7 @@ class JoinDialog(QDialog):
         """saved: the request sent from here (window.json's join_request) or None; save(request) keeps it (None forgets)."""
         super().__init__(parent)
         self.setWindowTitle("Join RadiQ Online")
-        self.resize(960, 860)
+        self.fit_to_screen(parent)
         self.saved = dict(saved) if isinstance(saved, dict) else None
         self.save_request = save
         self.web = Web(api, version, self)
@@ -213,6 +213,7 @@ class JoinDialog(QDialog):
         self.choice = QButtonGroup(self)
         self.choice.buttonToggled.connect(lambda *a: self.plan_chosen())
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)   # the bottom bar from edge to edge
         self.pages = QStackedWidget()
         layout.addWidget(self.pages, 1)
         self.pages.addWidget(self.build_form(linked))
@@ -224,16 +225,32 @@ class JoinDialog(QDialog):
         else:
             self.load_plans("")
 
+    def fit_to_screen(self, parent):
+        """960 x 860, but never taller or wider than the screen it opens on (with Windows' scaling at 125-150 %, 860
+        was below the taskbar: the buttons out of sight)."""
+        screen = (parent.screen() if parent is not None else None) or QApplication.primaryScreen()
+        room = screen.availableGeometry() if screen else None
+        width, height = 960, 860
+        if room is not None:
+            width, height = min(width, room.width() - 40), min(height, room.height() - 60)
+        self.resize(width, height)
+        if room is not None and parent is None:
+            self.move(room.center().x() - width // 2, room.top() + max(10, (room.height() - height) // 2 - 20))
+
     # --- the plans and the form
     def build_form(self, linked):
         page = QWidget()
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
+        scroll.setObjectName("join_scroll")   # the dialog's own background behind the plans (theme.py)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
+        body.setObjectName("join_body")
         column = QVBoxLayout(body)
+        column.setContentsMargins(24, 20, 24, 20)
         column.setSpacing(12)
         title = QLabel("Join RadiQ Online")
         title.setStyleSheet("font-size:17pt;font-weight:600")
@@ -325,11 +342,16 @@ class JoinDialog(QDialog):
         column.addStretch()
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+        # the buttons in a bar of their own at the bottom, always in sight (the plans and the form scroll)
+        footer = QFrame()
+        footer.setObjectName("join_footer")
+        bar = QVBoxLayout(footer)
+        bar.setContentsMargins(24, 10, 24, 12)
         self.error = QLabel("")
         self.error.setWordWrap(True)
         self.error.setStyleSheet(f"color:{theme.RED}")
         self.error.hide()
-        outer.addWidget(self.error)
+        bar.addWidget(self.error)
         row = QHBoxLayout()
         private = QLabel("Your details go only to RadiQ's team.")
         private.setObjectName("muted")
@@ -344,7 +366,8 @@ class JoinDialog(QDialog):
         self.send.setEnabled(False)
         self.send.clicked.connect(self.send_request)
         row.addWidget(self.send)
-        outer.addLayout(row)
+        bar.addLayout(row)
+        outer.addWidget(footer)
         return page
 
     def load_plans(self, country):
