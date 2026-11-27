@@ -155,7 +155,7 @@ class WelcomeDialog(QDialog):
 
         self.ads_button = QPushButton("Ads today")
         self.ads_button.clicked.connect(lambda: self.go(self.window.show_ads_today_tab))
-        events = QPushButton("Events")
+        events = QPushButton("Schedule")
         events.clicked.connect(lambda: self.go(self.window.show_events_tab))
         programs = QPushButton("Programs timetable")
         programs.clicked.connect(lambda: self.go(self.window.show_programs, later=True))

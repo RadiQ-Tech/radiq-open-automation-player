@@ -1109,7 +1109,7 @@ def window_checks(media, appdata, engine, results):
     heads = [window.log_table.horizontalHeaderItem(c).text() for c in range(window.log_table.columnCount())]
     played = call("GET", "/played?limit=200")[1]
     results.append(check("Log: 'Played' shows the play log, newest first, with the event column",
-                         heads == ["Started", "Title", "Event"] and titles and titles == [p["title"] for p in played][:len(titles)],
+                         heads == ["Started", "Title", "Scheduled as"] and titles and titles == [p["title"] for p in played][:len(titles)],
                          (heads, titles[:3])))
     window.log_search.setText("zzz-nothing")
     results.append(check("Log: 'Played' is searched too", window.log_table.rowCount() == 0, window.log_table.rowCount()))
@@ -1204,7 +1204,7 @@ def window_checks(media, appdata, engine, results):
     shown = (dialog.windowTitle(), dialog.event_data()["time"], [d in dialog.days_at("07:30:15") for d in (1, 2, 3)], dialog.until_on.isChecked(),
              dialog.from_on.isChecked(), dialog.hard.isChecked(), dialog.event_data()["end_date"], len(dialog.files))
     results.append(check("Edit: the dialog shows the event's time, days, dates, start and files",
-                         shown == ("Edit timed event", "07:30:15", [True, False, True], True, False, False, "2030-01-31", 1), shown))
+                         shown == ("Edit a schedule item", "07:30:15", [True, False, True], True, False, False, "2030-01-31", 1), shown))
     dialog.close()
     real_exec = w.EventDialog.exec
     w.EventDialog.exec = lambda self: (self.set_days("07:30:15", []), self.set_days("19:30:15", [1, 3]), self.name.setText("Evening news"),
@@ -1316,6 +1316,23 @@ def window_checks(media, appdata, engine, results):
     listed = [window.events_table.item(r, 3).text().split("  (")[0] for r in range(window.events_table.rowCount())]
     results.append(check("Events: what runs next first, the soonest at the top (tomorrow's after today's), then finished, then off",
                          listed == ["Soon", "Later today", "Tomorrow early", "Done today", "Off one"], listed))
+    kinds = [{"id": 9101, "name": "News", "time": later, "files": ["C:/news.mp3"]},
+             {"id": 9102, "name": "Ad break", "time": later, "files": ["C:/a.mp3"], "source": "radiq-online", "category": "jingle"},
+             {"id": 9103, "name": "Show", "time": later, "files": ["C:/s.mp3"], "source": "radiq-online", "category": "program"},
+             {"id": 9104, "name": "Mention", "time": later, "files": [], "source": "radiq-online", "category": "mention"},
+             {"id": 9105, "name": "Bridge break", "time": later, "files": ["C:/b.m3u"], "source": "radiq", "category": "jingle"}]
+    window.show_events(kinds, None)
+    typed = {window.events_table.item(r, 3).text(): window.events_table.item(r, 4).text() for r in range(window.events_table.rowCount())}
+    results.append(check("Schedule's Type: Local for the station's own; Break, Program, Mention from RadiQ Online (and RadiQ Bridge's)",
+                         typed == {"News": "Local", "Ad break": "Break", "Show": "Program", "Mention": "Mention", "Bridge break": "Break"}
+                         and window.events_table.horizontalHeaderItem(4).text() == "Type"
+                         and window.side_tabs.tabText(3) == "Schedule", typed))
+    window.show_online({"state": {"enabled": False}}, None)
+    hint_shown = not window.schedule_hint.isHidden() and "Ads come from RadiQ Online" in window.schedule_hint.text()
+    window.show_online({"state": {"enabled": True}}, None)
+    results.append(check("not linked: the Schedule says ads come from RadiQ Online (Link, Join); linked: not",
+                         hint_shown and window.schedule_hint.isHidden()))
+    window.show_online({"state": {"enabled": False}}, None)
     window.refresh_lists()
     wait(lambda: window.events_table.rowCount() > 0 and window.events_table.item(0, 3).text() != "Soon", 4.0)
     # the check before a break: a red line across the window, what can't play and why; ✕ hides it until it changes
@@ -1383,7 +1400,7 @@ def window_checks(media, appdata, engine, results):
                          menus and all(any(t.startswith(x) for t in menus[0]) for x in ("Edit", "Enable", "Disable", "Move", "Run now", "Delete")),
                          menus))
     # the Events menu in the menu bar: everything about events, for the one chosen in the list; greyed without one
-    bar_menu = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Events")
+    bar_menu = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Schedule")
     window.events_table.selectRow(row)   # Block 1, enabled, first of its block
     window.update_events_menu()
     texts = [x.text() for x in bar_menu.actions() if x.text()]
@@ -1396,11 +1413,11 @@ def window_checks(media, appdata, engine, results):
     playback = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Playback")
     settings_menu = next(m.menu() for m in window.menuBar().actions() if m.text().replace("&", "") == "Settings")
     icons = [x.icon().cacheKey() for x in settings_menu.actions() if x.text().replace("&", "") in ("Options…", "Theme")]
-    results.append(check("the Events menu: new, show the list, edit/enable/disable/move/run/delete the chosen one (greyed "
+    results.append(check("the Schedule menu: add, show the list, edit/enable/disable/move/run/delete the chosen one (greyed "
                          "without one), the reminder; not in Playback; Theme's icon not Options'",
-                         all(any(t.startswith(x) for t in texts) for x in ("New timed event", "Show the events list", "Edit", "Enable",
+                         all(any(t.startswith(x) for t in texts) for x in ("Add to the schedule", "Show the schedule", "Edit", "Enable",
                                                                             "Disable", "Move", "Run now", "Delete", "Reminder"))
-                         and chosen_ok and none_ok and not any("event" in x.text().lower() for x in playback.actions())
+                         and chosen_ok and none_ok and not any("schedule" in x.text().lower() for x in playback.actions())
                          and len(icons) == 2 and icons[0] != icons[1], (texts, chosen_ok, none_ok, icons)))
     # a cell's own text colour is drawn (Windows 11's style drew every cell alike: an event turned off wasn't grey)
     table = w.QTableWidget(1, 1)
@@ -1441,8 +1458,8 @@ def window_checks(media, appdata, engine, results):
     far = window.event_alert.isVisible()
     results.append(check("...turned off (0) or the event further away than the setting: no alert", not off and not far, (off, far)))
     call("DELETE", f"/events/{alert_event['id']}")
-    dialog = w.options.OptionsDialog(window, "Events")   # as Events › Reminder before events… opens it
-    on_page = dialog.page_title.text() == "Events"
+    dialog = w.options.OptionsDialog(window, "Schedule")   # as Schedule › Reminder before scheduled items… opens it
+    on_page = dialog.page_title.text() == "Schedule"
     wait(lambda: dialog.event_alert.value() == 10, 3.0)
     loaded = dialog.event_alert.value()
     dialog.event_alert.setValue(15)
@@ -1499,7 +1516,7 @@ def window_checks(media, appdata, engine, results):
                          and yes_restarts and not back_asked,
                          (unchanged_asked, changed_asked, note, restarted, back_asked)))
     # Break recordings: Options › Events (on, 30 days, saved), Tools › Break recordings… lists a day's with the ads in them
-    dialog = w.options.OptionsDialog(window, "Events")
+    dialog = w.options.OptionsDialog(window, "Schedule")
     wait(lambda: dialog.record_breaks.isEnabled(), 3.0)
     loaded = (dialog.record_breaks.isChecked(), dialog.record_days.value())
     dialog.record_days.setValue(45)

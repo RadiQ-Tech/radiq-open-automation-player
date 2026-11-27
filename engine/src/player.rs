@@ -2206,8 +2206,8 @@ impl Engine {
         self.log(&format!("event \"{}\": a script to read on air ({})", event.name, files.len()));
     }
 
-    /// The check before each break, every 15 s (a thread of its own, `main.rs`): each enabled event that plays something
-    /// due within `break_check_minutes`: every file there and decoding to its end (`deck::check`, kept until the file
+    /// The check before each break, every 15 s (a thread of its own, `main.rs`): each enabled RadiQ Online event
+    /// (`Event::from_radiq`; not the station's own) that plays something due within `break_check_minutes`: every file there and decoding to its end (`deck::check`, kept until the file
     /// changes), and a RadiQ Online break's booked ads all in it (`Online::break_contents`). The problems go in the
     /// status (`break_checks`); each new one is logged and sent once to the silence alarm's people
     /// (`break_check_alert`); an ad not downloaded asks RadiQ Online again (a sync).
@@ -2225,7 +2225,7 @@ impl Engine {
             }
             let now = Local::now().naive_local();
             let until = now + Duration::seconds((minutes * 60.0) as i64);
-            let coming: Vec<(Event, NaiveDateTime)> = engine.lock().events.iter().filter(|e| e.enabled && !e.files.is_empty())
+            let coming: Vec<(Event, NaiveDateTime)> = engine.lock().events.iter().filter(|e| e.enabled && !e.files.is_empty() && e.from_radiq())
                 .filter_map(|e| e.next_at_or_after(now).filter(|at| *at <= until).map(|at| (e.clone(), at))).collect();
             let mut found = Vec::new();
             for (event, at) in coming {
@@ -2306,9 +2306,10 @@ impl Engine {
         }
     }
 
-    /// Whether an item is part of a break to record: a timed event's (ads, the station's own), not a program's recording.
+    /// Whether an item is part of a break to record: a RadiQ Online break's (`Event::from_radiq`), not a program's recording;
+    /// a station's own (Local) events aren't recorded.
     fn recorded(&self, st: &State, event_id: Option<u64>) -> bool {
-        event_id.and_then(|id| st.events.iter().find(|e| e.id == id)).is_some_and(|e| e.category.as_deref() != Some("program"))
+        event_id.and_then(|id| st.events.iter().find(|e| e.id == id)).is_some_and(|e| e.from_radiq() && e.category.as_deref() != Some("program"))
     }
 
     fn tell_aircheck(&self, msg: crate::aircheck::Msg) {

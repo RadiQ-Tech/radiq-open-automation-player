@@ -49,7 +49,7 @@ def item_colour(entry):
 
 def item_kind(entry):
     if entry.get("event_name") or entry.get("event_id"):
-        return entry.get("event_name") or "Event"
+        return entry.get("event_name") or "Scheduled"
     if entry.get("voice"):
         return "Voice track"
     if entry.get("resume") is not None:   # a song a break cut, carrying on after it

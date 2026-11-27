@@ -156,7 +156,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   Play/Pause lit, double-click, jingle groups, jingles shown when the engine answers late, the jingle volume's
   arrows saving (per group), the New event dialog, events' dates (expired, refused), closing the engine with the
   window, editing an event, events at several times, blocks at one time in the list's order (hard and soft),
-  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once, Start and stop the music on its own, Streaming's empty list, live connection state and Stop/Start, the Mic / line inputs list, the Silence alarm's dead-air page, who is told and the SMS services' fields, Voice tracks' Listen, what closing the window does (About), Ads today inactive until RadiQ Online is linked, the Events list by next run (then finished, then off), the check-before-a-break line, break recordings (Options, Tools › Break recordings…), the OnAir Phone as an SMS service once paired, Options › Output asking to restart the engine for a new output or delay (and keeping the card when saved before the cards are listed): 114 checks. `RADIQ_ENGINE_EXE` runs the
+  the Events right-click menu (enable/disable, move), the times-and-days grid, cells' own colours, the alert before an event, closing to the tray, the Events menu, Start with Windows (faked), automatic update checks, the cue window's Listen without headphones, Song rules, Import cue points without RadioBOSS, the times grid drawn as boxes (ticked times in the accent), Voice tracks with none yet (Delete… off), their names, a silent mic told, Voice tracking ahead's times and boxes, Music scheduling's hints and week, a music category's folders, moods picked from a list, an hour clock's name, hours and days, a category outside the music folders, Music scheduling's Save line, Done in the tick lists, a category not twice in a row in a clock, a new category's songs counted at once, Start and stop the music on its own, Streaming's empty list, live connection state and Stop/Start, the Mic / line inputs list, the Silence alarm's dead-air page, who is told and the SMS services' fields, Voice tracks' Listen, what closing the window does (About), Ads today inactive until RadiQ Online is linked, the Events list by next run (then finished, then off), the check-before-a-break line, break recordings (Options, Tools › Break recordings…), the OnAir Phone as an SMS service once paired, Options › Output asking to restart the engine for a new output or delay (and keeping the card when saved before the cards are listed), the Schedule's Type (Local, Break, Program, Mention) and its line about ads when not linked: 116 checks. `RADIQ_ENGINE_EXE` runs the
   tests on another build (e.g. `engine/target-test`, when the window here holds `target/release`).
 - `python tools/window_watchdog_test.py` - the window's watchdog (port 9356, a temp data folder, the window
   offscreen): started under it, a second start brings it forward, killed / crashed / frozen (6 s here) opened
@@ -166,9 +166,9 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   by default): off the next song, on the song again right after the ad from 2 s before the cut (play log `resumed`,
   status, what is next during the ads), not with under 30 s left: 9 checks.
 - `python tools/break_check_test.py` - the check before each break (port 9338, a local webhook on 9337): missing, empty and
-  cut-short files found 5 min before, one 40 min off not yet, told once (webhook), mended goes, 0 off, 500 refused: 7 checks.
+  cut-short files found 5 min before, one 40 min off not yet, a Local item not checked, told once (webhook), mended goes, 0 off, 500 refused: 8 checks.
 - `python tools/recording_test.py` - break recordings (port 9336): on by default, a day older than kept deleted, a break
-  recorded 5 s before to 5 s after with its ads' offsets, the sound in it (waveform), a break cutting into another (one recording, both named), the settings, off: 7 checks.
+  recorded 5 s before to 5 s after with its ads' offsets, the sound in it (waveform), a break cutting into another (one recording, both named), a Local item played but not recorded, the settings, off: 8 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
   left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
@@ -203,6 +203,12 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   (Speaker, Realtek). RadiQ and RadioBOSS are installed on it for development.
 
 ## Design rules
+
+- Schedule (the user, 2026-11-27): what users read calls timed events the **Schedule** (tab, menu, Options page, guide
+  "Ratiba"); its items are Break / Program / Mention (from RadiQ Online, or RadiQ Bridge's "radiq") or **Local** (made
+  here; `schedule_kind` in the window). Manual events stay, but what is about ads is RadiQ Online's only:
+  `Event::from_radiq` gates the check before a break and break recordings (proof of play, missed ads were already
+  online-only). Code and API keep "event" (`/api/events`, `Event`, `events_table`).
 
 - The audio thread (`audio.rs` Mixer::render) never locks, waits or allocates. The control thread talks
   to it only through the rtrb queues (`Cmd` in, `Note` out); finished decks are sent back to be freed.
