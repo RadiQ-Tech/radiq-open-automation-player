@@ -45,7 +45,7 @@ Player while it is already open brings the open window to the front.</p>
 <p>In <a href="page:options">Settings › Options › General</a>: <i>Minimise to the system tray on close</i> (off at
 first) hides the window in the system tray instead of closing it: click the tray icon to open it, or right-click
 it › <i>Close the window</i> (also <i>File › Close the window</i>, Ctrl+Q) to close it for good. While it is
-in the tray, the alert before a timed event shows there too.</p>
+in the tray, the alert before a scheduled item shows there too.</p>
 <ol>
 <li>Add your music folders: <i>Library › Music folders…</i> The library is read in the background.</li>
 <li>Put songs in the <a href="page:queue">queue</a>, or let <a href="page:music">music scheduling</a> fill it.</li>
@@ -53,7 +53,7 @@ in the tray, the alert before a timed event shows there too.</p>
 </ol>"""),
     ("onair", "On air", """
 <p>The top of the window shows the song on air, how far it has played, what comes next, the clock and the
-next timed event. The badge says PLAYING, PAUSED or STOPPED; it turns red with DEAD AIR when the
+next item on the schedule. The badge says PLAYING, PAUSED or STOPPED; it turns red with DEAD AIR when the
 <a href="page:silence">silence alarm</a> goes off, and with ENGINE OFFLINE when the window can't reach the
 engine.</p>
 <p><b>Play</b>, <b>Pause</b>, <b>Stop</b> and <b>Next</b> (the buttons at the bottom left, icons only: point at one for its name) control the queue (Stop can ask first: Options ›
@@ -153,28 +153,38 @@ playing at once.</p>
 again, without a gap, until you click it) or move it to another group. A button shows what is set on it:
 ↻ loop, its volume in dB, ↓ its music dip. <i>Playback › Stop all jingles</i> (or <b>Stop all</b>) stops
 them all, in every group.</p>"""),
-    ("events", "Timed events", """
-<p>A timed event plays a file or a playlist at a set time, on chosen weekdays and dates.</p>
+    ("events", "Schedule", """
+<p>The <b>Schedule</b> plays things at set times, on chosen weekdays and dates. It holds two kinds of item (the
+<b>Type</b> column says which):</p>
+<ul><li><b>Break</b>, <b>Program</b> and <b>Mention</b> come from <a href="page:online">RadiQ Online</a> (or from RadiQ
+Bridge, which takes them from RadiQ Online). Ads are booked there, so everything about ads works for these only: proof of
+play, missed ads played late, the check before each break and break recordings. Change them in RadiQ Online: the next
+sync brings it.</li>
+<li><b>Local</b>: the station's own, added here: the news, station IDs, a show. It plays at its times like the others,
+without any of what is about ads.</li></ul>
+<p>Not linked to RadiQ Online yet, the Schedule tab says where ads come from, with <i>Link this player</i> and <i>Join
+RadiQ Online</i>.</p>
+<p>How an item starts:</p>
 <ul><li><b>Hard</b>: exactly on time; what is playing fades out. With
-<i>Options › Events › After a break, carry on the song it cut</i> ticked (off unless turned on), the song comes back right after the break, from 2 seconds before
+<i>Options › Schedule › After a break, carry on the song it cut</i> ticked (off unless turned on), the song comes back right after the break, from 2 seconds before
 where it was cut (the queue says "Carries on from 2:31"), unless less than 30 seconds of it was left.</li>
 <li><b>Soft</b>: after the current song ends.</li></ul>
-<p>Each event is checked 10 minutes before it (<i>Options › Events › Before a break</i>): every file it will play
-is there and plays to its end, and a RadiQ Online break has all its ads downloaded. A problem shows as a red line across
+<p>Each RadiQ Online break is checked 10 minutes before it (<i>Options › Schedule › Before a break</i>): every file it will play
+is there and plays to its end, and all its ads are downloaded. A problem shows as a red line across
 the main window (the break, in how long, which ad and why), in time to put it right, and goes to the people on the
-Silence alarm page too (e-mail, SMS). For RadiQ Online, <b>Sync now</b> asks again for an ad not downloaded.</p>
-<p><b>Break recordings</b>: each break is recorded as it went out, from 5 seconds before it to 5 seconds after (an MP3,
+Silence alarm page too (e-mail, SMS). <b>Sync now</b> asks RadiQ Online again for an ad not downloaded.</p>
+<p><b>Break recordings</b>: each RadiQ Online break is recorded as it went out, from 5 seconds before it to 5 seconds after (an MP3,
 a few MB), with the ads in it and where each starts: proof for a client that their ad aired.
 <i>Tools › Break recordings…</i> lists them by day (Listen, Open the folder); in <i>Ads today</i>, right-click an ad › <b>Listen to its
 break</b>. The ads are named as in RadiQ Online; point at them to see where each starts in the recording. A break that
-starts while another is on air is in the same recording, both named. They are kept 30 days, then deleted (<i>Options › Events › Break recordings</i>: on or off, how long, another
-folder). A program's recording isn't a break and isn't recorded.</p>
-<p>The <b>Events</b> tab lists what runs next first, the soonest at the top (today's, then the next days'); then
-events that don't run any more (their last day gone), then those turned off, in grey.</p>
-<p>The <b>Events</b> menu has everything about them: <i>New timed event…</i> (Ctrl+E), <i>Show the events
-list</i>, and for the event chosen in the list <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
-<i>Run now</i> and <i>Delete</i>; <i>Reminder before events…</i> sets the reminder.</p>
-<p><i>New event…</i>: first <i>Choose files…</i> (the event takes the first file's name; change it if you
+starts while another is on air is in the same recording, both named. They are kept 30 days, then deleted (<i>Options › Schedule › Break recordings</i>: on or off, how long, another
+folder). A program's recording isn't a break and isn't recorded, nor are Local items.</p>
+<p>The <b>Schedule</b> tab lists what runs next first, the soonest at the top (today's, then the next days'); then
+items that don't run any more (their last day gone), then those turned off, in grey.</p>
+<p>The <b>Schedule</b> menu has everything about it: <i>Add to the schedule…</i> (Ctrl+E), <i>Show the schedule</i>,
+and for the item chosen in the list <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
+<i>Run now</i> and <i>Delete</i>; <i>Reminder before scheduled items…</i> sets the reminder.</p>
+<p><i>Add…</i> (a Local item): first <i>Choose files…</i> (the item takes the first file's name; change it if you
 like). Then its times and days, in a grid: a row for every half hour of the day (<b>Every</b> changes
 that to 5, 10, 15, 20 minutes or an hour, and is kept for next time) and a column for each day. Nothing is
 ticked at first: click a box to tick or untick that day at that time; click a time (at the side) to tick
@@ -183,20 +193,19 @@ rows (e.g. 6:05 PM, or to the second), set it under <b>Another time</b> (12 AM i
 and click <i>Add</i>: it gets a row of its own to tick. Under the grid, a line sums up what is ticked.
 Then, if you want, <b>From</b> (its first day) and <b>Until</b> (its last day): after its last day it
 has expired, stays in the list greyed with "(expired)" and doesn't run. The list shows times with AM/PM.</p>
-<p>RadiQ Bridge adds each ad break and pre-recorded program as an event, and reads the play log to confirm
-they aired. <i>Run now</i> plays an event at once. <i>Edit…</i> (or a double-click on it) changes an event: its
+<p><i>Run now</i> plays an item at once. <i>Edit…</i> (or a double-click on it) changes an item: its
 name, time, days, dates, files and how it starts.</p>
-<p><b>Several times.</b> An event can run at more than one time, each on its own days (e.g. the news at
-7:00 AM Monday to Friday and 9:00 AM Saturday and Sunday): tick them in the grid. The Events list shows a
+<p><b>Several times.</b> An item can run at more than one time, each on its own days (e.g. the news at
+7:00 AM Monday to Friday and 9:00 AM Saturday and Sunday): tick them in the grid. The Schedule list shows a
 row for each time.</p>
-<p><b>Events at the same time</b> play one after another, as a block: the <b>Order</b> column shows each
+<p><b>Items at the same time</b> play one after another, as a block: the <b>Order</b> column shows each
 one's place ("1 of 3"). Right-click one › <i>Move</i> › First, Up, Down or Last to change the order.</p>
-<p><b>Right-click an event</b> for <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (it stays in the list,
+<p><b>Right-click an item</b> for <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (it stays in the list,
 greyed with "(off)", and doesn't run), <i>Move</i>, <i>Run now</i> and <i>Delete</i>.</p>
-<p><b>Reminder.</b> A few seconds before an event starts, the countdown at the top (<i>Next timed event</i>)
+<p><b>Reminder.</b> A few seconds before an item starts, the countdown at the top (<i>Next on the schedule</i>)
 turns blue and a quiet line across the window says what comes up, at what time and how ("Coming up: ...").
 Nothing is wrong: it is only a reminder. How many seconds (10 at first; 0
-turns it off): <i>Settings › Options › Events</i> (or <i>Events › Reminder before events…</i>). It makes no sound (that would go on air).</p>"""),
+turns it off): <i>Settings › Options › Schedule</i> (or <i>Schedule › Reminder before scheduled items…</i>). It makes no sound (that would go on air).</p>"""),
     ("mic", "Mic and voice tracks", """
 <p><i>Tools › Mic / line input…</i> picks the input (a mic or a desk's line out), its gain and how much the
 music dips under it. The <b>Mic</b> button (Ctrl+M) opens and closes it. The voice can be cleaned up there:
@@ -258,7 +267,7 @@ the published file; <b>Install now</b> closes the player for about half a minute
 the old one and opens it again, playing on. The settings, the schedule and the music are not touched; if the install
 fails, the old version stays. <b>Install later</b> keeps the download for the top-right button.</li>
 <li><b>Appearance</b>: dark, light, or the same as Windows.</li>
-<li><b>Events</b>: the reminder before a timed event, and scripts shown on screen.</li>
+<li><b>Schedule</b>: the reminder before a scheduled item, scripts shown on screen, the check before a break, break recordings.</li>
 <li><b>Backup</b>: a copy of what exists only on this PC (settings, schedules, the play log, RadiQ Online's copy and
 the proof of play waiting), made every day by itself and with <i>Back up now</i>. Choose a folder on another drive or
 a USB disk. <i>Restore…</i> puts a backup back: the engine restarts from it, and a backup of how things were is made
@@ -299,7 +308,7 @@ afterwards (or turn its RadiQ Online sync off), or both would air the same break
 name and logo (not your station? check the account id) and follows the first sync line by line: the profile, the ads'
 audio downloading, today's and tomorrow's breaks and the next one, the programs timetable. It says whether the player
 is playing (breaks only air while it plays, with a <b>Play</b> button) and whether breaks start on the dot, and
-leads on to <b>Ads today</b>, <b>Events</b>, the <b>Programs timetable</b> or pairing the <b>OnAir Phone</b>. It
+leads on to <b>Ads today</b>, the <b>Schedule</b>, the <b>Programs timetable</b> or pairing the <b>OnAir Phone</b>. It
 shows once per account.</p>
 <ul>
 <li>Every few minutes (<i>Sync every</i>) it syncs in the order RadiQ Bridge does: the station's profile, the
@@ -308,7 +317,7 @@ timetable. It downloads the ad files and checks that each plays. <b>Ads today</b
 <b>Delete ad files no longer used</b> (on unless turned off) deletes an ad's old file once RadiQ Online has given it a
 new one, and the files of ads removed there: after a sync, a day after nothing (no ad, break, queued item or script)
 uses them. Program and call recordings are never touched. A file that doesn't is left out of its break and named on the page.</li>
-<li>Today's and tomorrow's breaks become <a href="page:events">timed events</a> (made by RadiQ Online: change them
+<li>Today's and tomorrow's breaks go into the <a href="page:events">Schedule</a> (made by RadiQ Online: change them
 in RadiQ Online, the next sync brings it). A program plays from its recording on this PC at its own time. The player
 asks every 5 minutes (or press <b>Sync now</b>): a break or program booked just before its time that comes up to 5
 minutes late still plays, at once (the log says "it plays now"); later than that it is missed (Ads today).</li>
@@ -325,7 +334,7 @@ tip). Click it for the ads, Ads today, Sync now and its Options page.</li>
 <li>The light at the bottom of the window: <b>● RadiQ Online</b> green linked, <b>⚠</b> amber a problem (the
 breaks already here still air). Click it to open the page.</li>
 <li>A <b>mention</b> (a script the presenter reads) opens full-size at its time, a tab each, with
-<i>Options › Events › Scripts › Show scripts to read on air</i> ticked (off unless turned on). It is reported to
+<i>Options › Schedule › Scripts › Show scripts to read on air</i> ticked (off unless turned on). It is reported to
 RadiQ Online as aired only when the presenter presses <b>Done reading</b> (closing it with ✕ doesn't count); one
 nobody read shows <b>Missed</b> in Ads today. So for mentions, turn the scripts on. Also there, each off unless turned on: the music lowered while it is shown (how far;
 60 dB: silent) and back up at Done reading, and mic 1 opened while it is shown. Jingle buttons and the mic aren't
@@ -367,7 +376,7 @@ silent), a bar while a listener's call rings (with their calls this week), and e
     ("radiq", "With RadiQ Bridge", """
 <p>RadiQ Bridge drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
 RadiQ Player in RadiQ's <i>Settings › Options › Radio player</i>. RadiQ adds each ad break and program as a
-<a href="page:events">timed event</a> and confirms the plays from RadiQ Player's play log.</p>"""),
+<a href="page:events">Schedule</a> item and confirms the plays from RadiQ Player's play log.</p>"""),
     ("trouble", "When something is wrong", """
 <ul>
 <li><b>ENGINE OFFLINE</b>: the engine isn't running. Close and open the window; it starts the engine.</li>

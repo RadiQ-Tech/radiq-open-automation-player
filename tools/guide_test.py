@@ -96,7 +96,7 @@ def main():
     results.append(check("searching in Kiswahili finds the page", "silence" in shown and len(shown) < len(sw), shown))
     guide.search.setText("")
     guide.link(hw.QUrl("page:events"))
-    results.append(check("a link opens its page", "Matukio ya muda" in guide.view.toPlainText()))
+    results.append(check("a link opens its page", "Ratiba" in guide.view.toPlainText()))
     host.window_settings = {"guide_language": "sw"}
     again = hw.UserGuide(host)
     results.append(check("the next time it opens in Kiswahili", again.windowTitle() == "Mwongozo wa RadiQ Player" and again.languages.currentData() == "sw"))

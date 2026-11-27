@@ -99,8 +99,9 @@ def main():
         soon = (datetime.now() + timedelta(minutes=5)).strftime("%H:%M:%S")
         far = (datetime.now() + timedelta(minutes=40)).strftime("%H:%M:%S")
         files = [str(media / n) for n in ("good.wav", "missing.wav", "empty.wav", "cut.wav")]
-        call("POST", "/events", {"name": "Break soon", "time": soon, "files": files, "hard": True})
-        call("POST", "/events", {"name": "Break later", "time": far, "files": [str(media / "missing.wav")], "hard": True})
+        call("POST", "/events", {"source": "radiq", "name": "Break soon", "time": soon, "files": files, "hard": True})
+        call("POST", "/events", {"source": "radiq", "name": "Break later", "time": far, "files": [str(media / "missing.wav")], "hard": True})
+        call("POST", "/events", {"name": "Local news", "time": soon, "files": [str(media / "missing.wav")], "hard": True})
         found = wait(lambda: problems_of("Break soon"), 25) or {}
         reasons = {Path(p["file"]).name: p["reason"] for p in found.get("problems", []) if p.get("file")}
         results.append(check("a break in 5 minutes: the missing, empty and cut-short files found, the good one not",
@@ -108,6 +109,8 @@ def main():
                              and "empty" in reasons["empty.wav"] and "only 0:02 of 0:30" in reasons["cut.wav"]
                              and 200 < found.get("in_seconds", 0) <= 300, reasons))
         results.append(check("...a break 40 minutes off isn't checked yet", problems_of("Break later") is None))
+        results.append(check("...nor the station's own (Local) item, its file missing too: only RadiQ Online's breaks are checked",
+                             problems_of("Local news") is None))
         told = wait(lambda: [h for h in HOOKS if h.get("event") == "break_problem"], 10) or []
         time.sleep(16)   # another round: told once
         again = [h for h in HOOKS if h.get("event") == "break_problem"]

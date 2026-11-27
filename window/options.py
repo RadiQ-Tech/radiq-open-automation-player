@@ -204,7 +204,7 @@ class OptionsDialog(QDialog):
             ("App", [
                 ("General", "How RadiQ Player starts and closes.", "power", self.build_general()),
                 ("Appearance", "The window's theme.", "palette", self.build_appearance()),
-                ("Events", "Timed events: the reminder before one starts.", "calendar", self.build_events()),
+                ("Schedule", "The schedule: the reminder before an item, scripts, breaks.", "calendar", self.build_events()),
                 ("Backup", "Copies of what exists only on this PC (settings, schedules, play log, RadiQ Online's copy and "
                  "the proof of play waiting), and putting one back.", "folder", self.build_backup()),
             ]),
@@ -276,7 +276,7 @@ class OptionsDialog(QDialog):
                                        "(the music isn't touched either way). Closing it yourself always closes it.")
         self.confirm_stop = QCheckBox("Ask before Stop (the station goes silent)")
         self.confirm_clear_queue = QCheckBox("Ask before clearing the queue")
-        self.confirm_delete_event = QCheckBox("Ask before deleting a timed event")
+        self.confirm_delete_event = QCheckBox("Ask before deleting from the schedule")
         self.event_alert = QSpinBox()
         self.event_alert.setRange(0, 300)
         self.event_alert.setSuffix(" s")
@@ -536,7 +536,7 @@ class OptionsDialog(QDialog):
                        "downloads the ads' audio."),
                   self.online_hard,
                   hint("Today's and tomorrow's breaks are kept on this PC: they air even when the internet is down, and "
-                       "the proof of play waits here until RadiQ Online is back. They show in Events (made by RadiQ "
+                       "the proof of play waits here until RadiQ Online is back. They show in the Schedule (made by RadiQ "
                        "Online: change them there). While linked, RadiQ Bridge's own events in this player are turned "
                        "off, or every ad would air twice."),
                   self.online_unused,

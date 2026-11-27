@@ -66,6 +66,17 @@ DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 ENGINE_NAME = "radiq-engine.exe" if sys.platform == "win32" else "radiq-engine"
 
 
+def schedule_kind(event):
+    """(type, tip) for the Schedule list: a RadiQ Online item (directly, or through RadiQ Bridge) is a Break, Program or
+    Mention; one added here is Local (it plays the same, without what is about ads)."""
+    if event.get("source") in ("radiq-online", "radiq"):
+        via = "RadiQ Online" if event.get("source") == "radiq-online" else "RadiQ Online, through RadiQ Bridge"
+        category = (event.get("category") or "").lower()
+        kind = "Program" if category == "program" else "Mention" if category == "mention" or not event.get("files") else "Break"
+        return kind, f"{kind} from {via}: change it there"
+    return "Local", "The station's own, added here: it plays at its times, without what is about ads (proof of play, the check before a break, recordings)"
+
+
 def engine_data_dir():
     # the engine's default data folder (engine/src/config.rs default_data_dir); run from the source code,
     # the development one (window_watchdog.DEVELOPMENT), never the installed player's
@@ -173,7 +184,7 @@ BUTTON_ICONS = {
     "Add…": "plus", "Add": "plus", "Add files…": "plus", "Edit…": "edit", "Remove": "trash", "New…": "plus",
     "Rename…": "edit", "Change": "edit", "Delete": "trash", "Delete…": "trash", "Up": "up", "Down": "down", "↑": "up", "↓": "down", "Set for the selected hours": "check",
     "Save": "save", "Add to queue": "plus", "Play next": "play-next", "Music folders…": "folder", "Rescan": "refresh",
-    "New event…": "plus", "Run now": "play", "Put after": "play-next", "Close": "clear", "Remove folder": "trash",
+    "Add…": "plus", "Run now": "play", "Put after": "play-next", "Close": "clear", "Remove folder": "trash",
     "Add folder…": "folder", "Clear": "clear", "Choose…": "folder", "Stop all": "stop", "Cue points…": "sliders", "Song rules…": "music",
 }
 
@@ -3599,7 +3610,7 @@ class EventDialog(QDialog):
 
     def __init__(self, parent=None, event=None):
         super().__init__(parent)
-        self.title = "Edit timed event" if event else "New timed event"
+        self.title = "Edit a schedule item" if event else "Add to the schedule"
         self.setWindowTitle(self.title)
         self.files = []
         self.ticks = {}       # "HH:MM:SS" -> sorted days ticked
@@ -3703,6 +3714,11 @@ class EventDialog(QDialog):
         dates.addStretch()
         self.hard = QCheckBox("Start exactly on time (fade out what's playing)")
         self.hard.setChecked(True)
+        own = QLabel("For the station's own things at set times: the news, station IDs, a show. Ads are booked in RadiQ "
+                     "Online and come here as breaks, with their proof of play.")
+        own.setWordWrap(True)
+        own.setObjectName("muted")
+        form.addRow(own)
         form.addRow("Plays", pick)
         form.addRow("", self.files_label)
         form.addRow("Name", self.name)
@@ -4080,7 +4096,7 @@ class RecordingsDialog(QDialog):
             self.select = None
         settings = answer.get("settings") or {}
         if not settings.get("enabled", True):
-            self.note.setText("Recording is off (Options › Events › Break recordings).")
+            self.note.setText("Recording is off (Options › Schedule › Break recordings).")
         else:
             self.note.setText(f"{len(rows)} recording{'s' if len(rows) != 1 else ''} that day · kept {settings.get('keep_days', 30)} days "
                               f"· {answer.get('folder', '')}. Point at a break's ads to see where each starts in the recording.")
@@ -4608,8 +4624,8 @@ class StudioWindow(QMainWindow):
         row.addWidget(self.break_text, 1)
         self.break_sync = make_button("Sync now", lambda: self.api.call("POST", "/online/sync", {}))
         self.break_sync.setToolTip("Ask RadiQ Online again: an ad not downloaded may come now")
-        self.break_events = make_button("Events", self.show_events_tab)
-        self.break_events.setToolTip("The Events tab: the event and its files")
+        self.break_events = make_button("Schedule", self.show_events_tab)
+        self.break_events.setToolTip("The Schedule tab: the break and its files")
         hide = QPushButton("✕")
         hide.setObjectName("missed_close")
         hide.setFixedSize(32, 30)
@@ -4703,7 +4719,7 @@ class StudioWindow(QMainWindow):
         self.side_tabs.tabBar().setExpanding(False)
         right.setMinimumWidth(420)
         for build, name, icon_name in ((self.build_files, "Files", "folder"), (self.build_library, "Library", "library"),
-                                       (self.build_carts, "Jingles", "grid"), (self.build_events, "Events", "calendar"),
+                                       (self.build_carts, "Jingles", "grid"), (self.build_events, "Schedule", "calendar"),
                                        (self.build_ads_today, "Ads today", "megaphone")):
             self.side_tabs.addTab(build(), theme.icon(icon_name, theme.TEXT_DIM), name)
         self.side_tabs.setCurrentIndex(0)
@@ -4766,7 +4782,7 @@ class StudioWindow(QMainWindow):
             row.addLayout(box)
             return value
 
-        self.next_event = readout("NEXT TIMED EVENT", "readout")
+        self.next_event = readout("NEXT ON THE SCHEDULE", "readout")
         divider = QFrame()
         divider.setObjectName("vline")
         row.addWidget(divider)
@@ -5044,7 +5060,8 @@ class StudioWindow(QMainWindow):
             "stream": self.action("Streaming…", "stream", self.edit_stream, None, "Send the station to an Icecast or Shoutcast server"),
             "input": self.action("Mic / line input…", "mic", self.edit_input, None, "Which input the Mic button opens, its gain and the dip"),
             "silence": self.action("Silence alarm…", "bell", self.edit_silence, None, "What to do when the station goes silent"),
-            "event": self.action("New timed event…", "calendar", self.new_event, "Ctrl+E", "Play something at a set time"),
+            "event": self.action("Add to the schedule…", "calendar", self.new_event, "Ctrl+E",
+                                 "Play something of the station's own at a set time (news, IDs, a show); ads come from RadiQ Online"),
             "options": self.action("Options…", "sliders", lambda: self.show_options(), "Ctrl+,",
                                    "Start-up, theme, sound card, trimming and loudness"),
         }
@@ -5084,7 +5101,7 @@ class StudioWindow(QMainWindow):
         menu.addAction(a["folders"])
         menu.addAction(a["rescan"])
         menu.addAction(a["import_cues"])
-        self.build_events_menu(bar.addMenu("&Events"), a["event"])
+        self.build_events_menu(bar.addMenu("&Schedule"), a["event"])
         menu = bar.addMenu("&Tools")
         menu.addAction(a["voice"])
         menu.addAction(self.action("Voice tracking ahead…", "calendar", self.plan_ahead, None,
@@ -5159,7 +5176,7 @@ class StudioWindow(QMainWindow):
         tools.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         tools.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         short = {"add": "Add files", "next": "Play next", "voice": "Voice tracks", "folders": "Folders", "rescan": "Rescan",
-                 "event": "New event", "stream": "Streaming", "input": "Mic / line", "silence": "Silence alarm"}
+                 "event": "Schedule", "stream": "Streaming", "input": "Mic / line", "silence": "Silence alarm"}
         for key in ("add", "next", "voice", None, "folders", "rescan", None, "event", None, "stream", "input", "silence"):
             if key is None:
                 tools.addSeparator()
@@ -5169,20 +5186,20 @@ class StudioWindow(QMainWindow):
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tools)
 
     def build_events_menu(self, menu, new_event):
-        """Everything about timed events in one menu. Edit, Enable/Disable, Move, Run now and Delete act on the
-        event chosen in the Events list (as its right-click menu does); without one they are greyed."""
+        """Everything about the schedule (timed events) in one menu. Edit, Enable/Disable, Move, Run now and Delete act
+        on the item chosen in the Schedule list (as its right-click menu does); without one they are greyed."""
         menu.addAction(new_event)
-        menu.addAction(self.action("Show the events list", "queue", self.show_events_tab, None,
-                                   "The Events tab on the right: every timed event, its times and days"))
+        menu.addAction(self.action("Show the schedule", "queue", self.show_events_tab, None,
+                                   "The Schedule tab on the right: RadiQ Online's breaks, programs and mentions, and the station's own"))
         menu.addSeparator()
         self.event_menu_actions = {
-            "edit": self.action("Edit the chosen event…", "edit", self.edit_event),
+            "edit": self.action("Edit the chosen item…", "edit", self.edit_event),
             "enable": self.action("Enable", "check", lambda: self.enable_chosen_event(True)),
             "disable": self.action("Disable", "clear", lambda: self.enable_chosen_event(False)),
         }
         for key in ("edit", "enable", "disable"):
             menu.addAction(self.event_menu_actions[key])
-        self.event_move_menu = menu.addMenu(theme.icon("up"), "Move (among the events at its time)")
+        self.event_move_menu = menu.addMenu(theme.icon("up"), "Move (among the items at its time)")
         for text, to in (("First", "first"), ("Up", "up"), ("Down", "down"), ("Last", "last")):
             self.event_menu_actions[to] = self.event_move_menu.addAction(text, lambda to=to: self.move_event(to))
         self.event_menu_actions["run"] = self.action("Run now", "play", self.run_event)
@@ -5190,8 +5207,8 @@ class StudioWindow(QMainWindow):
         menu.addAction(self.event_menu_actions["run"])
         menu.addAction(self.event_menu_actions["delete"])
         menu.addSeparator()
-        menu.addAction(self.action("Reminder before events…", "bell", lambda: self.show_options("Events"), None,
-                                   "How many seconds before an event the window reminds you (Options › Events)"))
+        menu.addAction(self.action("Reminder before scheduled items…", "bell", lambda: self.show_options("Schedule"), None,
+                                   "How many seconds before a scheduled item the window reminds you (Options › Schedule)"))
         menu.aboutToShow.connect(self.update_events_menu)
         self.update_events_menu()
 
@@ -5212,7 +5229,7 @@ class StudioWindow(QMainWindow):
         self.event_move_menu.setEnabled(len(block) > 1)
         name = event["name"] if event else ""
         short = name if len(name) <= 30 else name[:28] + "…"
-        self.event_menu_actions["edit"].setText(f"Edit “{short}”…" if event else "Edit the chosen event… (choose one in the list)")
+        self.event_menu_actions["edit"].setText(f"Edit “{short}”…" if event else "Edit the chosen item… (choose one in the list)")
 
     def enable_chosen_event(self, on):
         event_id = self.selected_event()
@@ -5443,6 +5460,7 @@ class StudioWindow(QMainWindow):
         if not error:
             self.online_linked = linked
             self.join_action.setVisible(not linked)
+            self.schedule_hint.setVisible(not linked)
             self.show_ads_tab(linked)
             self.watch_first_link(answer, linked)
         self.online_divider.setVisible(linked or not error)
@@ -5693,7 +5711,7 @@ class StudioWindow(QMainWindow):
             "Ctrl+O\tAdd files to the queue",
             "Ctrl+Shift+O\tPlay files next",
             "Ctrl+R\tVoice tracks",
-            "Ctrl+E\tNew timed event",
+            "Ctrl+E\tAdd to the schedule",
             "Delete\tRemove the selected queue items",
             "Ctrl+Q\tClose the window " + self.closing_says())))
 
@@ -6166,12 +6184,26 @@ class StudioWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(10, 10, 10, 10)
-        self.events_table = QTableWidget(0, 6)
-        self.events_table.setHorizontalHeaderLabels(["Time", "Order", "Days", "Name", "Start", "Plays"])
-        self.events_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
-        for column in (0, 1):
+        # not linked: where ads come from (they are RadiQ Online's: breaks, proof of play, missed ads, recordings)
+        self.schedule_hint = QLabel(
+            f"<b>Ads come from RadiQ Online.</b> Breaks booked there air here at their times, with proof of play, "
+            f"missed-ad alerts, the check before each break and break recordings. "
+            f"<a href='link' style='color:{theme.CYAN}'>Link this player</a> · "
+            f"<a href='join' style='color:{theme.CYAN}'>Join RadiQ Online</a>")
+        self.schedule_hint.setWordWrap(True)
+        self.schedule_hint.setTextFormat(Qt.TextFormat.RichText)
+        self.schedule_hint.setStyleSheet(f"color:{theme.TEXT_SOFT};padding:4px 2px 8px 2px")
+        self.schedule_hint.linkActivated.connect(lambda link: self.show_options("RadiQ Online") if link == "link" else self.show_join())
+        self.schedule_hint.hide()   # until the engine says the player isn't linked (show_online)
+        layout.addWidget(self.schedule_hint)
+        self.events_table = QTableWidget(0, 7)
+        self.events_table.setHorizontalHeaderLabels(["Time", "Order", "Days", "Name", "Type", "Start", "Plays"])
+        self.events_table.horizontalHeaderItem(4).setToolTip("Break, Program or Mention: from RadiQ Online (its ads, with proof "
+                                                             "of play). Local: the station's own, added here")
+        self.events_table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        for column in (0, 1, 4):
             self.events_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        self.events_table.horizontalHeaderItem(1).setToolTip("Events at the same time play one after another in this order "
+        self.events_table.horizontalHeaderItem(1).setToolTip("Items at the same time play one after another in this order "
                                                              "(right-click › Move to change it)")
         self.events_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.events_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -6185,7 +6217,7 @@ class StudioWindow(QMainWindow):
         self.events_table.doubleClicked.connect(lambda _index: self.edit_event())
         self.events_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.events_table.customContextMenuRequested.connect(self.events_menu)
-        for text, slot in (("New event…", self.new_event), ("Edit…", self.edit_event), ("Run now", self.run_event),
+        for text, slot in (("Add…", self.new_event), ("Edit…", self.edit_event), ("Run now", self.run_event),
                            ("Delete", self.delete_event)):
             button = make_button(text)
             button.clicked.connect(slot)
@@ -7862,8 +7894,9 @@ class StudioWindow(QMainWindow):
                 when += f" · until {date_text(end)}"
             off = not event.get("enabled", True)
             in_block = f"{place[time]} of {blocks[time]}" if blocks[time] > 1 else ""
+            kind, kind_tip = schedule_kind(event)
             cells = [time_12(time), in_block, when,
-                     event["name"] + ("  (expired)" if expired else "") + ("  (off)" if off else ""),
+                     event["name"] + ("  (expired)" if expired else "") + ("  (off)" if off else ""), kind,
                      "Exactly" if event.get("hard", True) else "After the song",
                      ", ".join(self.play_name(f) for f in event.get("files", []))]
             plays_tip = chr(10).join(f"{n}: {self.play_name(f)}" + (f"  ({Path(f).name})" if self.play_name(f) != Path(f).name else "")
@@ -7872,10 +7905,12 @@ class StudioWindow(QMainWindow):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, event["id"])
                 item.setData(Qt.ItemDataRole.UserRole + 1, time)
-                item.setToolTip((plays_tip if column == 5 and plays_tip else text) + (f"\nAt {time_12(time)} it plays {place[time]} of {blocks[time]}, after the ones "
+                item.setToolTip((plays_tip if column == 6 and plays_tip else kind_tip if column == 4 else text) + (f"\nAt {time_12(time)} it plays {place[time]} of {blocks[time]}, after the ones "
                                         "above it (right-click › Move to change)" if blocks[time] > 1 else ""))
                 if expired or off:
                     item.setForeground(QColor(theme.TEXT_FAINT))
+                elif column == 4:
+                    item.setForeground(QColor(theme.TEXT_DIM if kind == "Local" else theme.CYAN))
                 if expired:
                     item.setToolTip(f"Expired: its last day was {date_text(end)}; it doesn't run any more")
                 elif off:
@@ -8090,7 +8125,7 @@ class StudioWindow(QMainWindow):
                 RecordingsDialog(self, at[:10], select=take["file"]).exec()
             else:
                 QMessageBox.information(self, "Break recordings", f"No recording of the break {title} played in. "
-                                        "Recording may have been off then (Options › Events › Break recordings).")
+                                        "Recording may have been off then (Options › Schedule › Break recordings).")
 
         self.api.call("GET", f"/recordings?date={at[:10]}", done=found)
 
@@ -8122,7 +8157,7 @@ class StudioWindow(QMainWindow):
             return
         mentions = [p for p in chosen if (p.get("category") or "") == "mention"]
         if mentions and not self.window_settings.get("show_scripts"):
-            QMessageBox.information(self, "Play missed ads", "A mention's script shows only with Options › Events › Scripts › "
+            QMessageBox.information(self, "Play missed ads", "A mention's script shows only with Options › Schedule › Scripts › "
                                     "Show scripts to read on air ticked: turn it on first, then play the mention again.")
             chosen = [p for p in chosen if p not in mentions]
             if not chosen:
@@ -8436,7 +8471,7 @@ class StudioWindow(QMainWindow):
         """The play log: when each item started, its title and the event it played in."""
         table = self.log_table
         table.setColumnCount(3)
-        table.setHorizontalHeaderLabels(["Started", "Title", "Event"])
+        table.setHorizontalHeaderLabels(["Started", "Title", "Scheduled as"])
         header = table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
@@ -8481,7 +8516,7 @@ class StudioWindow(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             event = dialog.event_data()
             if not event["files"]:
-                QMessageBox.warning(self, "New timed event", "Choose at least one file to play.")
+                QMessageBox.warning(self, "Add to the schedule", "Choose at least one file to play.")
                 return
             self.api.call("POST", "/events", event, self.after)
 
@@ -8517,7 +8552,7 @@ class StudioWindow(QMainWindow):
         menu.addAction("Enable", lambda: self.enable_event(event["id"], True)).setEnabled(not on)
         menu.addAction("Disable", lambda: self.enable_event(event["id"], False)).setEnabled(on)
         menu.addSeparator()
-        move = menu.addMenu("Move (among the events at this time)")
+        move = menu.addMenu("Move (among the items at this time)")
         move.setEnabled(len(block) > 1)
         for text, to, can in (("First", "first", where > 0), ("Up", "up", where > 0),
                               ("Down", "down", where < len(block) - 1), ("Last", "last", where < len(block) - 1)):
@@ -8576,7 +8611,7 @@ class StudioWindow(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             changed = dialog.event_data()
             if not changed["files"]:
-                QMessageBox.warning(self, "Edit timed event", "Choose at least one file to play.")
+                QMessageBox.warning(self, "Edit a schedule item", "Choose at least one file to play.")
                 return
             changed["enabled"] = event.get("enabled", True)
             self.api.call("PUT", f"/events/{event_id}", changed, self.after)
@@ -8588,7 +8623,7 @@ class StudioWindow(QMainWindow):
 
     def delete_event(self):
         event_id = self.selected_event()
-        if event_id is not None and self.confirmed("confirm_delete_event", "Delete event", "Delete this timed event?"):
+        if event_id is not None and self.confirmed("confirm_delete_event", "Delete from the schedule", "Delete this item from the schedule?"):
             self.api.call("DELETE", f"/events/{event_id}", None, self.after)
 
 

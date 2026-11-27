@@ -70,7 +70,7 @@ def main():
         call("POST", "/queue", {"files": [str(media / "song.wav"), str(media / "after.wav")]})
         call("POST", "/play")
         at = (datetime.now() + timedelta(seconds=9)).replace(microsecond=0)
-        call("POST", "/events", {"name": "Break 1", "time": at.strftime("%H:%M:%S"), "hard": True,
+        call("POST", "/events", {"source": "radiq", "name": "Break 1", "time": at.strftime("%H:%M:%S"), "hard": True,
                                  "files": [str(media / "loud ad.wav"), str(media / "quiet ad.wav")]})
         found = wait(lambda: call("GET", "/recordings")[1].get("recordings"), (at - datetime.now()).total_seconds() + 20) or []
         take = found[0] if found else {}
@@ -94,14 +94,23 @@ def main():
                                  and abs(parts[3] - 0.24) < 0.05, parts))
         # a break that starts while another is still on air (cut into it): one recording, both breaks named
         at = (datetime.now() + timedelta(seconds=6)).replace(microsecond=0)
-        call("POST", "/events", {"name": "Break A", "time": at.strftime("%H:%M:%S"), "hard": True, "files": [str(media / "loud ad.wav")]})
-        call("POST", "/events", {"name": "Break B", "time": (at + timedelta(seconds=2)).strftime("%H:%M:%S"), "hard": True,
+        call("POST", "/events", {"source": "radiq", "name": "Break A", "time": at.strftime("%H:%M:%S"), "hard": True, "files": [str(media / "loud ad.wav")]})
+        call("POST", "/events", {"source": "radiq", "name": "Break B", "time": (at + timedelta(seconds=2)).strftime("%H:%M:%S"), "hard": True,
                                  "files": [str(media / "quiet ad.wav")]})
         joined = wait(lambda: next((t for t in call("GET", "/recordings")[1].get("recordings", []) if "Break A" in t.get("name", "")), None),
                       (at - datetime.now()).total_seconds() + 20) or {}
         results.append(check("a break starting while another is on air: one recording, both named (\"Break A + Break B\")",
                              joined.get("name") == "Break A + Break B" and len(joined.get("items", [])) == 2,
                              (joined.get("name"), [i.get("title") for i in joined.get("items", [])])))
+        # the station's own (Local) item: plays, but isn't recorded (break recordings are RadiQ Online's)
+        at = (datetime.now() + timedelta(seconds=6)).replace(microsecond=0)
+        call("POST", "/events", {"name": "Local news", "time": at.strftime("%H:%M:%S"), "hard": True, "files": [str(media / "quiet ad.wav")]})
+        played = wait(lambda: any(p.get("event_name") == "Local news" for p in call("GET", "/played?limit=20")[1] or []),
+                      (at - datetime.now()).total_seconds() + 10)
+        time.sleep(3 + 6)
+        names = [t.get("name", "") for t in call("GET", "/recordings")[1].get("recordings", [])]
+        results.append(check("the station's own (Local) item plays but isn't recorded", bool(played) and not any("Local" in n for n in names),
+                             (bool(played), names)))
         # the settings
         code, answer = call("POST", "/recordings/settings", {"keep_days": 60, "folder": str(work / "proof")})
         wrong = [call("POST", "/recordings/settings", body)[0] for body in ({"keep_days": 0}, {"kbps": 100}, {"enabled": "yes"})]
@@ -115,7 +124,7 @@ def main():
         call("POST", "/queue", {"files": [str(media / "song.wav")]})
         call("POST", "/play")
         at = (datetime.now() + timedelta(seconds=6)).replace(microsecond=0)
-        call("POST", "/events", {"name": "Break 2", "time": at.strftime("%H:%M:%S"), "hard": True, "files": [str(media / "quiet ad.wav")]})
+        call("POST", "/events", {"source": "radiq", "name": "Break 2", "time": at.strftime("%H:%M:%S"), "hard": True, "files": [str(media / "quiet ad.wav")]})
         time.sleep((at - datetime.now()).total_seconds() + 3 + 8)
         results.append(check("turned off: a break isn't recorded", call("GET", "/recordings")[1].get("recordings") == []))
         results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))

@@ -70,6 +70,13 @@ fn parse_date(text: &Option<String>) -> Option<NaiveDate> {
 }
 
 impl Event {
+    /// Made by RadiQ Online: directly (`online::SOURCE`) or through RadiQ Bridge ("radiq"). Only these get what is about
+    /// ads (the check before a break, break recordings); a station's own (Local) events play the same but get none of it
+    /// (the user, 2026-11-27: ads go through RadiQ Online).
+    pub fn from_radiq(&self) -> bool {
+        matches!(self.source.as_deref(), Some(crate::online::SOURCE) | Some("radiq"))
+    }
+
     /// Its times, each with its days: the first (`time`, `days`), then `more_times`.
     pub fn slots(&self) -> Vec<(&str, &[u32])> {
         std::iter::once((self.time.as_str(), self.days.as_slice())).chain(self.more_times.iter().map(|s| (s.time.as_str(), s.days.as_slice()))).collect()

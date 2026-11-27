@@ -144,31 +144,41 @@ yake (mfano muziki wa chini ya mtangazaji unaweza kushusha muziki zaidi), <b>loo
 pengo mpaka uibofye) au kuihamisha kundi lingine. Kitufe kinaonyesha kilichowekwa: ↻ loop, volume yake kwa
 dB, ↓ music dip yake. <i>Playback › Stop all jingles</i> (au <b>Stop all</b>) inazisimamisha zote, katika
 makundi yote.</p>"""),
-    ("events", "Matukio ya muda", """
-<p>Tukio la muda linapiga faili au playlist saa iliyowekwa, siku za wiki na tarehe zilizochaguliwa.</p>
+    ("events", "Ratiba", """
+<p><b>Ratiba</b> (Schedule) inapiga vitu kwa saa zilizowekwa, siku za wiki na tarehe zilizochaguliwa. Ina aina mbili za
+vitu (safu ya <b>Type</b> inaonyesha ni ipi):</p>
+<ul><li><b>Break</b>, <b>Program</b> na <b>Mention</b> zinatoka <a href="page:online">RadiQ Online</a> (au RadiQ Bridge,
+inayozichukua kutoka RadiQ Online). Matangazo yanabukiwa huko, hivyo kila kitu kuhusu matangazo kinafanya kazi kwa hivi
+tu: proof of play, matangazo yaliyokosa kupigwa baadaye, ukaguzi kabla ya kila break na rekodi za break. Zibadilishe ndani
+ya RadiQ Online: sync inayofuata italeta mabadiliko.</li>
+<li><b>Local</b>: vya kituo chenyewe, vilivyoongezwa hapa: habari, vitambulisho vya kituo, kipindi. Vinapigwa kwa saa zake
+kama vingine, bila chochote kinachohusu matangazo.</li></ul>
+<p>Kama bado hujaunganishwa na RadiQ Online, tab ya Schedule inaeleza matangazo yanatoka wapi, pamoja na <i>Link this
+player</i> na <i>Join RadiQ Online</i>.</p>
+<p>Jinsi kinavyoanza:</p>
 <ul><li><b>Hard</b>: kwa wakati kamili; kinachopigwa kinafifishwa. Ukiweka alama kwenye
-<i>Options › Events › After a break, carry on the song it cut</i> (imezimwa isipowashwa), wimbo uliokatwa unarudi
+<i>Options › Schedule › After a break, carry on the song it cut</i> (imezimwa isipowashwa), wimbo uliokatwa unarudi
 mara baada ya matangazo, kuanzia sekunde 2 kabla ya pale ulipokatwa (foleni inaonyesha "Carries on from 2:31"),
 isipokuwa kama zilibaki chini ya sekunde 30 zake.</li>
 <li><b>Soft</b>: baada ya wimbo unaopigwa kuisha.</li></ul>
-<p>Kila tukio linakaguliwa dakika 10 kabla (<i>Options › Events › Before a break</i>): kila faili litakalopigwa lipo
-na linapigika hadi mwisho, na break ya RadiQ Online ina matangazo yake yote yamepakuliwa. Tatizo linaonekana kama
+<p>Kila break ya RadiQ Online inakaguliwa dakika 10 kabla (<i>Options › Schedule › Before a break</i>): kila faili litakalopigwa lipo
+na linapigika hadi mwisho, na matangazo yake yote yamepakuliwa. Tatizo linaonekana kama
 mstari mwekundu kwenye dirisha kuu (break ipi, baada ya muda gani, tangazo lipi na kwa nini), kwa wakati wa
-kurekebisha, na linatumwa pia kwa watu walio kwenye ukurasa wa Silence alarm (barua pepe, SMS). Kwa RadiQ Online,
-<b>Sync now</b> inaomba tena tangazo ambalo halijapakuliwa.</p>
-<p><b>Rekodi za break</b>: kila break inarekodiwa kama ilivyorushwa, kuanzia sekunde 5 kabla hadi sekunde 5 baada (MP3,
-MB chache), pamoja na matangazo yaliyomo na yalipoanzia: ushahidi kwa mteja kwamba tangazo lake lilirushwa. 
+kurekebisha, na linatumwa pia kwa watu walio kwenye ukurasa wa Silence alarm (barua pepe, SMS).
+<b>Sync now</b> inaomba tena RadiQ Online tangazo ambalo halijapakuliwa.</p>
+<p><b>Rekodi za break</b>: kila break ya RadiQ Online inarekodiwa kama ilivyorushwa, kuanzia sekunde 5 kabla hadi sekunde 5 baada (MP3,
+MB chache), pamoja na matangazo yaliyomo na yalipoanzia: ushahidi kwa mteja kwamba tangazo lake lilirushwa.
 <i>Tools › Break recordings…</i> inazionyesha kwa siku (Listen, Open the folder); kwenye <i>Ads today</i>, bofya kulia tangazo ›
 <b>Listen to its break</b>. Matangazo yanaitwa kwa majina ya RadiQ Online; elekeza kipanya juu yake kuona kila
 moja linaanzia wapi kwenye rekodi. Break inayoanza wakati nyingine inapigwa iko kwenye rekodi hiyo hiyo, zote
-zimetajwa. Zinahifadhiwa siku 30, kisha zinafutwa (<i>Options › Events › Break recordings</i>: washa au
-zima, muda gani, folda nyingine). Rekodi ya kipindi si break na hairekodiwi.</p>
-<p>Tab ya <b>Events</b> inaorodhesha yatakayotokea kwanza, la karibu zaidi juu (ya leo, kisha ya siku zinazofuata);
-kisha matukio yasiyotokea tena (siku yao ya mwisho imepita), kisha yaliyozimwa, kwa rangi ya kijivu.</p>
-<p>Menyu ya <b>Events</b> ina kila kitu kuhusu matukio: <i>New timed event…</i> (Ctrl+E), <i>Show the events
-list</i>, na kwa tukio lililochaguliwa kwenye orodha <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
-<i>Run now</i> na <i>Delete</i>; <i>Reminder before events…</i> inaweka ukumbusho.</p>
-<p><i>New event…</i>: kwanza <i>Choose files…</i> (tukio linachukua jina la faili la kwanza; ukipenda
+zimetajwa. Zinahifadhiwa siku 30, kisha zinafutwa (<i>Options › Schedule › Break recordings</i>: washa au
+zima, muda gani, folda nyingine). Rekodi ya kipindi si break na hairekodiwi, wala vitu vya Local.</p>
+<p>Tab ya <b>Schedule</b> inaorodhesha vitakavyopigwa kwanza, cha karibu zaidi juu (vya leo, kisha vya siku zinazofuata);
+kisha visivyopigwa tena (siku yao ya mwisho imepita), kisha vilivyozimwa, kwa rangi ya kijivu.</p>
+<p>Menyu ya <b>Schedule</b> ina kila kitu kuhusu ratiba: <i>Add to the schedule…</i> (Ctrl+E), <i>Show the schedule</i>,
+na kwa kitu kilichochaguliwa kwenye orodha <i>Edit</i>, <i>Enable</i>, <i>Disable</i>, <i>Move</i>,
+<i>Run now</i> na <i>Delete</i>; <i>Reminder before scheduled items…</i> inaweka ukumbusho.</p>
+<p><i>Add…</i> (kitu cha Local): kwanza <i>Choose files…</i> (kinachukua jina la faili la kwanza; ukipenda
 libadilishe). Kisha nyakati na siku zake, kwenye jedwali: mstari kwa kila nusu saa ya siku (<b>Every</b>
 inabadilisha kuwa dakika 5, 10, 15, 20 au saa moja, na inakumbukwa kwa wakati ujao) na safu kwa kila siku.
 Mwanzoni hakuna alama: bofya kisanduku kuweka au kuondoa alama ya siku hiyo kwa saa hiyo; bofya saa
@@ -176,24 +186,22 @@ Mwanzoni hakuna alama: bofya kisanduku kuweka au kuondoa alama ya siku hiyo kwa 
 alama. Kwa saa iliyo kati ya mistari (mfano 6:05 PM, au hadi sekunde), iweke kwenye <b>Another time</b>
 (12 AM ni saa sita usiku, 12 PM ni saa sita mchana) na ubofye <i>Add</i>: inapata mstari wake wa kuwekea
 alama. Chini ya jedwali, mstari mmoja unafupisha vilivyowekewa alama. Kisha, ukipenda, <b>From</b> (siku yake ya kwanza) na <b>Until</b> (siku yake ya
-mwisho): baada ya siku yake ya mwisho limeisha muda, linabaki kwenye orodha kwa rangi hafifu na "(expired)"
-na halipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
-<p>RadiQ Bridge inaongeza kila kipindi cha matangazo na kila kipindi kilichorekodiwa kama tukio, na
-inasoma kumbukumbu ya vilivyopigwa (play log) kuthibitisha vimeenda hewani. <i>Run now</i> inapiga tukio
-papo hapo. <i>Edit…</i> (au kubofya mara mbili juu yake) inabadilisha tukio: jina, muda, siku,
-tarehe, faili na jinsi linavyoanza.</p>
-<p><b>Nyakati kadhaa.</b> Tukio linaweza kupigwa zaidi ya wakati mmoja, kila mmoja kwa siku zake (mfano
+mwisho): baada ya siku yake ya mwisho kimeisha muda, kinabaki kwenye orodha kwa rangi hafifu na "(expired)"
+na hakipigwi. Orodha inaonyesha saa kwa AM/PM.</p>
+<p><i>Run now</i> inapiga kitu papo hapo. <i>Edit…</i> (au kubofya mara mbili juu yake) inabadilisha kitu: jina, muda, siku,
+tarehe, faili na jinsi kinavyoanza.</p>
+<p><b>Nyakati kadhaa.</b> Kitu kinaweza kupigwa zaidi ya wakati mmoja, kila mmoja kwa siku zake (mfano
 habari saa 7:00 AM Jumatatu hadi Ijumaa na 9:00 AM Jumamosi na Jumapili):
-ziwekee alama kwenye jedwali. Orodha ya Events inaonyesha mstari kwa kila wakati.</p>
-<p><b>Matukio ya wakati mmoja</b> yanapigwa moja baada ya jingine, kama kundi: safu ya <b>Order</b>
-inaonyesha nafasi ya kila moja ("1 of 3"). Bofya kulia moja › <i>Move</i> › First, Up, Down au Last
+ziwekee alama kwenye jedwali. Orodha ya Schedule inaonyesha mstari kwa kila wakati.</p>
+<p><b>Vitu vya wakati mmoja</b> vinapigwa kimoja baada ya kingine, kama kundi: safu ya <b>Order</b>
+inaonyesha nafasi ya kila kimoja ("1 of 3"). Bofya kulia kimoja › <i>Move</i> › First, Up, Down au Last
 kubadilisha mpangilio.</p>
-<p><b>Bofya kulia tukio</b> kupata <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (linabaki kwenye orodha,
-kwa rangi hafifu na "(off)", na halipigwi), <i>Move</i>, <i>Run now</i> na <i>Delete</i>.</p>
-<p><b>Ukumbusho.</b> Sekunde chache kabla tukio halijaanza, muda unaohesabiwa juu (<i>Next timed event</i>)
+<p><b>Bofya kulia kitu</b> kupata <i>Edit…</i>, <i>Enable</i>, <i>Disable</i> (kinabaki kwenye orodha,
+kwa rangi hafifu na "(off)", na hakipigwi), <i>Move</i>, <i>Run now</i> na <i>Delete</i>.</p>
+<p><b>Ukumbusho.</b> Sekunde chache kabla kitu hakijaanza, muda unaohesabiwa juu (<i>Next on the schedule</i>)
 unakuwa wa buluu na mstari mtulivu kwenye upana wa dirisha unaonyesha kinachokuja, saa ngapi na jinsi gani
 ("Coming up: ..."). Hakuna tatizo: ni ukumbusho tu. Sekunde
-ngapi (10 mwanzoni; 0 inazima): <i>Settings › Options › Events</i> (au <i>Events › Reminder before events…</i>). Haitoi sauti (ingeenda
+ngapi (10 mwanzoni; 0 inazima): <i>Settings › Options › Schedule</i> (au <i>Schedule › Reminder before scheduled items…</i>). Haitoi sauti (ingeenda
 hewani).</p>"""),
     ("mic", "Mic na voice tracks", """
 <p><i>Tools › Mic / line input…</i> inachagua chanzo cha sauti (mic au line out ya mixer), gain yake na muziki
@@ -262,7 +270,7 @@ kwa karibu nusu dakika, inaweka toleo jipya mahali pa la zamani na kuifungua ten
 ratiba na muziki havibadilishwi; usakinishaji ukishindikana, toleo la zamani linabaki. <b>Install later</b>
 inahifadhi upakuaji kwa kitufe cha juu kulia.</li>
 <li><b>Appearance</b>: giza, mwanga, au kama Windows.</li>
-<li><b>Events</b>: ukumbusho kabla ya tukio la muda, na maandishi yanayoonyeshwa kwenye skrini.</li>
+<li><b>Schedule</b>: ukumbusho kabla ya kitu cha ratiba, maandishi yanayoonyeshwa kwenye skrini, ukaguzi kabla ya break, rekodi za break.</li>
 <li><b>Backup</b>: nakala ya kilichopo kwenye PC hii pekee (mipangilio, ratiba, play log, nakala ya RadiQ Online na
 uthibitisho wa kupigwa unaosubiri), inatengenezwa kila siku yenyewe na kwa <i>Back up now</i>. Chagua folda kwenye
 diski nyingine au USB. <i>Restore…</i> inarudisha nakala: engine inaanza upya kutoka kwake, na nakala ya hali ya sasa
@@ -305,7 +313,7 @@ zile.</p>
 nembo ya kituo (si kituo chako? hakiki account id) na kufuatilia sync ya kwanza hatua kwa hatua: wasifu wa kituo,
 sauti za matangazo zikipakuliwa, vipindi vya matangazo vya leo na kesho na kinachofuata, na ratiba ya vipindi.
 Linasema kama player inapiga (matangazo yanarushwa tu ikipiga, pamoja na kitufe cha <b>Play</b>) na kama matangazo
-yanaanza kwa wakati kamili, na kukupeleka kwenye <b>Ads today</b>, <b>Events</b>, <b>Programs timetable</b> au
+yanaanza kwa wakati kamili, na kukupeleka kwenye <b>Ads today</b>, <b>Schedule</b>, <b>Programs timetable</b> au
 kuunganisha <b>OnAir Phone</b>. Linaonekana mara moja kwa kila akaunti.</p>
 <ul>
 <li>Kila baada ya dakika chache (<i>Sync every</i>) inasawazisha kwa mpangilio wa RadiQ Bridge: wasifu wa kituo,
@@ -315,7 +323,7 @@ kuunganisha <b>OnAir Phone</b>. Linaonekana mara moja kwa kila akaunti.</p>
 ikishalipa jipya, na faili za matangazo yaliyoondolewa huko: baada ya sync, siku moja baada ya kutotumiwa na chochote
 (tangazo, kipindi cha matangazo, foleni au script). Rekodi za vipindi na za simu haziguswi kamwe. Inapakua faili za matangazo na kuhakikisha kila moja inapigika. Faili isiyopigika inaachwa nje ya kipindi chake na
 kutajwa kwenye ukurasa.</li>
-<li>Vipindi vya matangazo vya leo na kesho vinakuwa <a href="page:events">matukio ya muda</a> (yametengenezwa na
+<li>Vipindi vya matangazo vya leo na kesho vinaingia kwenye <a href="page:events">ratiba (Schedule)</a> (yametengenezwa na
 RadiQ Online: yabadilishe ndani ya RadiQ Online, sync inayofuata italeta mabadiliko). Kipindi kilichorekodiwa
 kinapigwa kutoka kwenye rekodi yake kwenye PC hii kwa muda wake. Player inauliza kila dakika 5 (au bonyeza
 <b>Sync now</b>): break au kipindi kilichopangwa muda mfupi kabla ya muda wake, kikifika hadi dakika 5 baada ya muda
@@ -333,7 +341,7 @@ zimetajwa kwenye maelezo yake). Ubofye kupata matangazo, Ads today, Sync now na 
 <li>Taa iliyo chini ya dirisha: <b>● RadiQ Online</b> kijani imeunganishwa, <b>⚠</b> njano kuna tatizo (matangazo
 yaliyopo tayari bado yanapigwa). Bonyeza ili kufungua ukurasa.</li>
 <li><b>Mention</b> (maandishi yanayosomwa na mtangazaji) inafunguka kwenye skrini nzima kwa muda wake, kila moja
-kwenye tab yake, ukiweka alama kwenye <i>Options › Events › Scripts › Show scripts to read on air</i> (imezimwa
+kwenye tab yake, ukiweka alama kwenye <i>Options › Schedule › Scripts › Show scripts to read on air</i> (imezimwa
 isipowashwa). Inaripotiwa kwa RadiQ Online kuwa imesomwa hewani pale tu mtangazaji anapobonyeza <b>Done
 reading</b> (kuifunga kwa ✕ hakuhesabiwi); isiyosomwa inaonekana <b>Missed</b> kwenye Ads today. Kwa hiyo kwa
 mentions, washa scripts. Pia hapo, kila kimoja
@@ -380,7 +388,7 @@ wakati simu ya msikilizaji inaita (pamoja na simu zake za wiki hii), na kila SMS
     ("radiq", "Pamoja na RadiQ Bridge", """
 <p>RadiQ Bridge inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
 RadiQ Player katika <i>Settings › Options › Radio player</i> ya RadiQ. RadiQ inaongeza kila kipindi cha
-matangazo na kila kipindi kama <a href="page:events">tukio la muda</a> na inathibitisha vilivyopigwa kutoka
+matangazo na kila kipindi kama kitu cha <a href="page:events">ratiba (Schedule)</a> na inathibitisha vilivyopigwa kutoka
 kwenye play log ya RadiQ Player.</p>"""),
     ("trouble", "Kitu kikienda vibaya", """
 <ul>

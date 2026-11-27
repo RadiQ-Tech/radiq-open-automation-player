@@ -508,17 +508,18 @@ def window_checks(appdata, results):
                          and "On air now: News" in table.now_label.text() and "Juma Ali" in table.now_label.text(),
                          (slots, cells, table.now_label.text())))
     table.close()
-    # Events › Plays: a RadiQ Online break's ads by their names (not 2-bank.wav), each with its file in the tip
+    # Schedule › Plays: a RadiQ Online break's ads by their names (not 2-bank.wav), each with its file in the tip
     def plays_cell():
         t = window.events_table
         for r in range(t.rowCount()):
-            if t.item(r, 3) and t.item(r, 3).text().startswith("Ad break") and t.item(r, 5).text().startswith("Bank,"):
-                return t.item(r, 5)
+            if t.item(r, 3) and t.item(r, 3).text().startswith("Ad break") and t.item(r, 6).text().startswith("Bank,"):
+                return t.item(r, 6)
         return None
     named = pump(lambda: plays_cell() is not None, 15.0)
     cell = plays_cell()
-    results.append(check("Events › Plays: a RadiQ Online break's ads by RadiQ Online's names, each with its file in the tip",
-                         named and cell.text() == "Bank, Soda" and "1: Bank  (2-bank.wav)" in cell.toolTip(),
+    results.append(check("Schedule › Plays: a RadiQ Online break's ads by RadiQ Online's names, each with its file in the tip; its Type Break",
+                         named and cell.text() == "Bank, Soda" and "1: Bank  (2-bank.wav)" in cell.toolTip()
+                         and window.events_table.item(cell.row(), 4).text() == "Break",
                          cell and (cell.text(), cell.toolTip())))
     # a jingle group for a program: picked from the timetable, then shown while its program is on air
     pump(lambda: bool(window.cart_groups))
