@@ -516,7 +516,9 @@ class OptionsDialog(QDialog):
         self.join_group = group("Not on RadiQ Online yet?", join_row,
                                 hint("This player is free. RadiQ Online, for the clients, bookings, invoices and proof of play, "
                                      "is a subscription: choose a plan and send the station's details; RadiQ's team checks "
-                                     "each station and gives you the account id and API key for here."))
+                                     "each station and gives you the account id and API key for here. Already have an "
+                                     "account? Put its account id and API key in Account below and tick Link this player."))
+        self.join_group.hide()   # until the engine says the player isn't linked (a linked one needs no request)
         return page(
             group("Status", self.online_status),
             self.station_group,
@@ -544,8 +546,12 @@ class OptionsDialog(QDialog):
                   hint("Off by default. The Ads today tab always lists the missed ones, to play them late.")))
 
     def join_online(self):
-        """Join RadiQ Online…: the plans and the request (or the one sent), then this page's line again."""
-        self.window.show_join(self.online_api.text().strip() or (self.online or {}).get("api_url"), from_options=True)
+        """Join RadiQ Online…: the plans and the request (or the one sent), then this page's line again. Its "link this
+        player" (an account there already, or the request approved) comes back here, to the account id."""
+        api = self.online_api.text().strip() or (self.online or {}).get("api_url")
+        if self.window.show_join(api, from_options=True) == join_radiq.LINK:
+            self.online_enabled.setChecked(True)
+            self.online_station.setFocus()
         self.join_line.setText(join_radiq.status_line(self.window.window_settings.get("join_request")))
         self.join_line.setVisible(bool(self.join_line.text()))
 
@@ -570,6 +576,7 @@ class OptionsDialog(QDialog):
         self.online_sync.setValue(int(answer.get("sync_minutes") or 5))
         self.online_hard.setChecked(answer.get("hard_breaks", True) is not False)
         self.online_unused.setChecked(answer.get("delete_unused", True) is not False)
+        self.join_group.setVisible(not answer.get("enabled"))
         self.online_state_loaded(answer, None)
 
     def online_state_loaded(self, answer, error):

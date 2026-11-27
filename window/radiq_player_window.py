@@ -5112,8 +5112,9 @@ class StudioWindow(QMainWindow):
         # the two links, one click away (they are pages of Options)
         menu.addAction(self.action("RadiQ Online…", "cloud", lambda: self.show_options("RadiQ Online"), "Ctrl+Shift+O",
                                    "Link this player to the station's RadiQ Online account, or import an earlier RadiQ's link"))
-        menu.addAction(self.action("Join RadiQ Online…", "cloud", lambda: self.show_join(), None,
-                                   "The plans, and the request for the station's RadiQ Online account (or where the one sent is)"))
+        self.join_action = self.action("Join RadiQ Online…", "cloud", lambda: self.show_join(), None,
+                                       "The plans, and the request for the station's RadiQ Online account (or where the one sent is)")
+        menu.addAction(self.join_action)   # hidden while the player is linked (show_online)
         menu.addAction(self.action("RadiQ Bridge…", "link", lambda: self.show_options("RadiQ Bridge"), "Ctrl+Shift+B",
                                    "How RadiQ Bridge reaches this player: the port, other PCs, the password, its last contact"))
         menu.addSeparator()
@@ -5441,6 +5442,7 @@ class StudioWindow(QMainWindow):
         self.online_button.setVisible(linked or not error)
         if not error:
             self.online_linked = linked
+            self.join_action.setVisible(not linked)
             self.show_ads_tab(linked)
             self.watch_first_link(answer, linked)
         self.online_divider.setVisible(linked or not error)
@@ -6252,12 +6254,13 @@ class StudioWindow(QMainWindow):
                 self, address or join_radiq.DEFAULT_API, self.window_settings.get("join_request"),
                 lambda request: self.save_window_settings({**self.window_settings, "join_request": request}),
                 APP_VERSION, getattr(self, "online_linked", False))
-            if dialog.exec() == 2 and not from_options:
+            result = dialog.exec()
+            if result == join_radiq.LINK and not from_options:
                 self.show_options("RadiQ Online")
+            return result
 
         if api:
-            open_dialog(api)
-            return
+            return open_dialog(api)
         self.api.call("GET", "/online", done=lambda answer, error: open_dialog(
             (answer or {}).get("api_url") if isinstance(answer, dict) else None))
 
