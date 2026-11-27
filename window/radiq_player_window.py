@@ -5112,7 +5112,7 @@ class StudioWindow(QMainWindow):
         # the two links, one click away (they are pages of Options)
         menu.addAction(self.action("RadiQ Online…", "cloud", lambda: self.show_options("RadiQ Online"), "Ctrl+Shift+O",
                                    "Link this player to the station's RadiQ Online account, or import an earlier RadiQ's link"))
-        self.join_action = self.action("Join RadiQ Online…", "cloud", lambda: self.show_join(), None,
+        self.join_action = self.action("Join RadiQ Online…", "cloud-plus", lambda: self.show_join(), None,
                                        "The plans, and the request for the station's RadiQ Online account (or where the one sent is)")
         menu.addAction(self.join_action)   # hidden while the player is linked (show_online)
         menu.addAction(self.action("RadiQ Bridge…", "link", lambda: self.show_options("RadiQ Bridge"), "Ctrl+Shift+B",
