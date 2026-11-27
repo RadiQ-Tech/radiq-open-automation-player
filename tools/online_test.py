@@ -299,6 +299,12 @@ def window_checks(appdata, results):
                          station and "Sauti yako" in dialog.station_text.text() and dialog.station_logo.pixmap() is not None
                          and not dialog.station_logo.pixmap().isNull() and "Radio Test FM" in window.windowTitle(),
                          (dialog.station_text.text(), window.windowTitle())))
+    results.append(check("linked: no Join RadiQ Online (the Settings menu, the Options page)",
+                         not window.join_action.isVisible() and dialog.join_group.isHidden()))
+    window.show_online({"state": {"enabled": False}}, None)   # as an unlinked player's status: offered again
+    offered = window.join_action.isVisible()
+    window.show_online({"state": {"enabled": True}}, None)
+    results.append(check("...not linked: Join RadiQ Online offered again", offered and not window.join_action.isVisible()))
     results.append(check("Options › RadiQ Online: the settings shown (the key hidden, never given back), the state",
                          loaded and dialog.page_title.text() == "RadiQ Online" and dialog.online_enabled.isChecked()
                          and dialog.online_station.text() == STATION and dialog.online_api.text() == ONLINE

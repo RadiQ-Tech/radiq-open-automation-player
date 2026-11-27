@@ -165,6 +165,26 @@ def main():
                          again.pages.currentIndex() == 0 and again.fields["stationName"].text() == "Sauti FM" and kept[-1] is None))
     again.close()
 
+    # an older RadiQ Online without plans/public (404), and nothing listening: said in words, the empty country box hidden
+    old = j.JoinDialog(None, BASE.replace("/api", "/old"), None, kept.append, "9.9.9")
+    pump(lambda: "Loading" not in old.plans_note.text())
+    results.append(check("RadiQ Online without the plans yet: told to write to sales, no Try again, no empty country box",
+                         "sales@radiq.io" in old.plans_note.text() and old.retry.isHidden() and old.country_row.isHidden()
+                         and not old.send.isEnabled(), old.plans_note.text()))
+    old.close()
+    down = j.JoinDialog(None, f"http://127.0.0.1:{PORT - 1}/api", None, kept.append, "9.9.9")
+    pump(lambda: "Loading" not in down.plans_note.text())
+    results.append(check("not reachable: check the internet, Try again offered", "couldn't be reached" in down.plans_note.text()
+                         and not down.retry.isHidden() and down.country_row.isHidden(), down.plans_note.text()))
+    down.web.api = BASE
+    down.retry.click()
+    pump(lambda: down.choice.buttons())
+    results.append(check("Try again: the plans come", len(down.choice.buttons()) == 2 and down.retry.isHidden()
+                         and not down.country_row.isHidden()))
+    down.have_account.linkActivated.emit("link")
+    results.append(check("an account already: 'Link this player to it' takes you to Options › RadiQ Online",
+                         down.result() == j.LINK, down.result()))
+
     passed = sum(bool(r) for r in results)
     print(f"\n{passed}/{len(results)} passed")
     server.shutdown()

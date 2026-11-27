@@ -112,6 +112,20 @@ def plan_html(tier, earlier, core, trial):
     return "<br>".join(lines)
 
 
+LINK = 2   # the dialog's result: open Options › RadiQ Online (to link an account)
+SALES = "sales@radiq.io"
+
+
+def plans_error(status, error):
+    """Why the plans aren't shown, in words a station can act on."""
+    if status == 404:
+        return (f"⚠ This RadiQ Online doesn't take requests from the player yet. Write to {SALES} with your station's "
+                "name, location and the plan you want, or try again after the next update.")
+    if not status:
+        return "⚠ RadiQ Online couldn't be reached to show the plans. Check the internet, then press Try again."
+    return f"⚠ The plans couldn't be loaded ({error or 'no plans in the answer'}). Press Try again in a moment."
+
+
 def state_of(saved):
     """(title, colour, words) for the saved request's last known state (the colour from the theme in use)."""
     title, colour, words = STATES.get((saved or {}).get("state") or "new", STATES["new"])
@@ -221,24 +235,41 @@ class JoinDialog(QDialog):
                        "usually within 24 hours; nothing is charged before you agree.")
         intro.setWordWrap(True)
         column.addWidget(intro)
+        have = QLabel(f"<b>Already have a RadiQ Online account?</b> <a href='link' style='color:{theme.CYAN}'>Link this player to it</a>: "
+                      "the account id and API key go in Options › RadiQ Online, no request needed.")
+        have.setWordWrap(True)
+        have.setTextFormat(Qt.TextFormat.RichText)
+        have.linkActivated.connect(lambda *a: self.done(LINK))
+        self.have_account = have
+        column.addWidget(have)
         if linked:
             note = QLabel("This player is already linked to a RadiQ Online account. Send a request only for another station.")
             note.setWordWrap(True)
             note.setStyleSheet(f"color:{theme.AMBER}")
             column.addWidget(note)
-        country_row = QHBoxLayout()
+        self.country_row = QWidget()
+        country_row = QHBoxLayout(self.country_row)
+        country_row.setContentsMargins(0, 0, 0, 0)
         country_row.addWidget(QLabel("Prices for"))
         self.country = QComboBox()
         self.country.setMinimumWidth(220)
         self.country.activated.connect(lambda *a: self.load_plans(self.country.currentData()))
         country_row.addWidget(self.country)
         country_row.addStretch()
-        column.addLayout(country_row)
+        self.country_row.hide()   # until the plans come (and only with more than one country)
+        column.addWidget(self.country_row)
         self.plans_box = QVBoxLayout()
         self.plans_box.setSpacing(8)
         self.plans_note = QLabel("Loading the plans…")
         self.plans_note.setWordWrap(True)
         self.plans_box.addWidget(self.plans_note)
+        self.retry = QPushButton("Try again")
+        self.retry.clicked.connect(lambda: self.load_plans(self.country.currentData() or ""))
+        self.retry.hide()
+        retry_row = QHBoxLayout()
+        retry_row.addWidget(self.retry)
+        retry_row.addStretch()
+        self.plans_box.addLayout(retry_row)
         column.addLayout(self.plans_box)
         self.trial = QCheckBox("Start with the free trial")
         self.trial.hide()
@@ -281,6 +312,8 @@ class JoinDialog(QDialog):
         row.addWidget(close)
         self.send = QPushButton("Send the request")
         self.send.setObjectName("primary")
+        self.send.setDefault(True)
+        close.setAutoDefault(False)
         self.send.setEnabled(False)
         self.send.clicked.connect(self.send_request)
         row.addWidget(self.send)
@@ -289,12 +322,17 @@ class JoinDialog(QDialog):
 
     def load_plans(self, country):
         self.plans_note.setText("Loading the plans…")
+        self.plans_note.setStyleSheet("")
         self.plans_note.show()
+        self.retry.hide()
         self.web.call("GET", "plans/public" + (f"?country={country}" if country else ""), done=self.plans_loaded)
 
     def plans_loaded(self, status, answer, error):
         if error or not isinstance(answer, dict) or not answer.get("tiers"):
-            self.plans_note.setText(f"⚠ The plans couldn't be loaded: {error or 'no plans in the answer'}")
+            self.plans_note.setText(plans_error(status, error))
+            self.plans_note.setStyleSheet(f"color:{theme.AMBER}")
+            self.retry.setVisible(status != 404)
+            self.country_row.setVisible(self.country.count() > 1)
             return
         self.plans = answer
         chosen = self.chosen_plan()
@@ -304,7 +342,7 @@ class JoinDialog(QDialog):
             self.country.addItem(f"{c.get('name')} ({c.get('currency')})", c.get("iso2"))
         index = self.country.findData((answer.get("priced") or {}).get("country"))
         self.country.setCurrentIndex(max(0, index))
-        self.country.setVisible(self.country.count() > 1)
+        self.country_row.setVisible(self.country.count() > 1)
         self.country.blockSignals(False)
         for button in self.choice.buttons():
             self.choice.removeButton(button)
@@ -420,7 +458,7 @@ class JoinDialog(QDialog):
         row.addWidget(self.check)
         self.link = QPushButton("Options › RadiQ Online…")
         self.link.setObjectName("primary")
-        self.link.clicked.connect(lambda: self.done(2))   # the window opens the page
+        self.link.clicked.connect(lambda: self.done(LINK))   # the window opens the page
         row.addWidget(self.link)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
