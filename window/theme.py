@@ -388,6 +388,8 @@ QPushButton#picker::menu-indicator {{ image: url("{a}/down.png"); width: 11px; h
     subcontrol-origin: padding; subcontrol-position: center right; right: 10px; }}
 QScrollArea#music_scroll, QWidget#music_page {{ background: transparent; }}
 QScrollArea#cart_scroll, QWidget#cart_wall {{ background: transparent; }}
+QScrollArea#join_scroll, QWidget#join_body {{ background: transparent; }}
+QFrame#join_footer {{ background: {BAR}; border-top: 1px solid {LINE}; }}
 QTabWidget#side QTabBar::tab {{ padding: 9px 10px 9px 8px; margin-right: 2px; }}
 """
 
