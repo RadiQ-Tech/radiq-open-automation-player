@@ -90,8 +90,13 @@ def main():
                          body["fullName"] == "Amina" and body["message"] is None and body["kind"] == "trial" and body["plan"] == "growth"
                          and body["source"] == "radiq_player" and body["referral_code"] == "AB12", body))
     tier = plans("")["tiers"][0]
-    results.append(check("a plan's prices and limits in words", j.price_text(tier) == "TZS 50,000 a month · TZS 540,000 a year (TZS 45,000 a month)"
-                         and j.limits_text(tier) == "3 users, 1 studio", (j.price_text(tier), j.limits_text(tier))))
+    results.append(check("a plan's prices by period (a month's, the total, % saved), its limits and short feature names",
+                         j.price_for(tier, 12) == (45000, 540000, 10, "TZS") and j.price_for(tier, 1)[2] == 0 and j.price_for(tier, 3) is None
+                         and j.limit_lines(tier) == ["3 users", "1 studio", "Support: e-mail"] and j.periods(plans("")["tiers"]) == [1, 12]
+                         and j.short_feature("Accounting: journal entries") == "Accounting",
+                         (j.price_for(tier, 12), j.limit_lines(tier))))
+    body = j.request_body({"message": "95.3 FM"}, "growth", False, "", 12)
+    results.append(check("the billing period chosen goes in the message", body["message"] == "95.3 FM\n\nBilling preferred: yearly.", body["message"]))
 
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -119,10 +124,19 @@ def main():
     results.append(check("another plan: no trial", dialog.trial.isHidden(), dialog.chosen_plan()))
     dialog.country.setCurrentIndex(dialog.country.findData("XX"))
     dialog.load_plans("XX")
-    pump(lambda: "USD" in dialog.findChildren(j.QLabel)[-1].text() or any("USD" in l.text() for l in dialog.findChildren(j.QLabel)))
+    usd = lambda: [l.text() for l in dialog.findChildren(j.QLabel) if "USD" in l.text() and not l.isHidden() and l.window() is dialog]   # noqa: E731
+    pump(lambda: any("USD 20<" in x for x in usd()))
+    app.processEvents()
     results.append(check("prices for another country (its currency), the plan chosen kept",
-                         any("USD 20 a month" in l.text() for l in dialog.findChildren(j.QLabel)) and dialog.chosen_plan() == "starter"
+                         any("USD 20<" in x for x in usd()) and dialog.chosen_plan() == "starter"
                          and len(dialog.choice.buttons()) == 2, dialog.chosen_plan()))
+    dialog.period.button(12).setChecked(True)
+    app.processEvents()
+    texts = [l.text() for card in dialog.cards.values() for l in card.findChildren(j.QLabel)]
+    results.append(check("Yearly: each card a month's price billed yearly and what it saves, the plan chosen kept, its card marked",
+                         any("USD 18<" in x for x in texts) and any("USD 216 billed yearly" in x and "save 10%" in x for x in texts)
+                         and dialog.chosen_plan() == "starter" and "border" in dialog.cards["starter"].styleSheet()
+                         and dialog.cards["growth"].styleSheet() == "", dialog.chosen_plan()))
     dialog.choice.buttons()[1].setChecked(True)
     dialog.send_request()
     results.append(check("an empty form isn't sent: told what is missing", not STATE["sent"] and not dialog.error.isHidden()
@@ -142,7 +156,7 @@ def main():
     sent = STATE["sent"][-1]
     results.append(check("sent: the plan, the trial, from the player; the token kept, the status page asked",
                          sent.get("plan") == "growth" and sent.get("kind") == "trial" and sent.get("source") == "radiq_player"
-                         and sent.get("message") == "95.3 FM" and kept[-1]["token"] == TOKEN and kept[-1]["station"] == "Sauti FM"
+                         and sent.get("message") == "95.3 FM\n\nBilling preferred: yearly." and kept[-1]["months"] == 12 and kept[-1]["token"] == TOKEN and kept[-1]["station"] == "Sauti FM"
                          and dialog.pages.currentIndex() == 1 and "Sent" in dialog.status_title.text() and dialog.link.isHidden(),
                          (sent, kept[-1:])))
     results.append(check("Options' line for it", j.status_line(kept[-1]).startswith("Request to join (Growth, free trial) sent ")
