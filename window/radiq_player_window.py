@@ -3605,7 +3605,7 @@ class EventDialog(QDialog):
     first), an optional first and last date (it doesn't run outside them: an expired event stays listed but
     never plays). Given an event (from GET /api/events), it edits that one."""
 
-    ROW_HEIGHT = 26
+    ROW_HEIGHT = 32
     STEPS = (5, 10, 15, 20, 30, 60)   # minutes between the grid's rows
 
     def __init__(self, parent=None, event=None):
@@ -3746,6 +3746,9 @@ class EventDialog(QDialog):
         if self.first_view:
             time, self.first_view = self.first_view, None
             QTimer.singleShot(0, lambda: self.scroll_to(time))
+            # again once the dialog has its size: scrolled while it was still being laid out, the grid's range was
+            # shorter and the jump stopped early (it opened at 2:30 AM for 10:30 PM)
+            QTimer.singleShot(150, lambda: self.scroll_to(time))
 
     # the grid
     def times(self):
