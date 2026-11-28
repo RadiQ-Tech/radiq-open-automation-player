@@ -105,17 +105,22 @@ def window_checks(appdata, results):
     shown = pump(lambda: dialog.table.rowCount() == 3)
     names = [dialog.table.item(r, 1).text() for r in range(dialog.table.rowCount())]
     played = dialog.table.item(0, 3).text() if dialog.table.rowCount() else ""
-    results.append(check("Tools › Program recordings…: today's three listed (show, length, what played), Listen ready, off said",
+    spans = [dialog.table.item(r, 0).text() for r in range(dialog.table.rowCount())]
+    results.append(check("Tools › Program recordings…: opens on Recordings, today's three listed (from…to, show, length, what played), "
+                         "where they're saved, off said",
                          "Program recordings…" in menu and shown and sorted(names) == ["Desk test", "Lost input", "Morning test"]
+                         and dialog.tabs.currentIndex() == 0 and all(" to " in s for s in spans)
+                         and "program recordings" in dialog.list_note.text()
                          and any("song" in (dialog.table.item(r, 3).text()) for r in range(3)) and "Off" in dialog.state.text(),
-                         (names, played, dialog.state.text()[:80])))
+                         (names, spans, played, dialog.state.text()[:80])))
     if SHOTS:
         dialog.tabs.setCurrentIndex(0)
         app.processEvents()
         dialog.grab().save(str(Path(SHOTS) / "program_recordings_list.png"))
     dialog.tabs.setCurrentIndex(1)
     filled = (not dialog.enabled.isChecked() and dialog.shows_table.rowCount() == 3 and dialog.source.itemData(0) == ""
-              and dialog.quality.currentData() == 128 and dialog.keep.value() == 14 and dialog.timetable.isHidden())
+              and dialog.quality.currentData() == 128 and dialog.keep.value() == 14 and dialog.timetable.isHidden()
+              and dialog.folder_text.text().endswith("program recordings") and not dialog.default_folder.isEnabled())
     results.append(check("...Shows and settings: the shows, what the player plays, 128 kbps, 14 days; the timetable only when linked",
                          filled, [dialog.shows_table.item(r, 0).text() for r in range(dialog.shows_table.rowCount())]))
     dialog.shows = [{"name": "The Morning Show", "start": "06:00", "end": "09:00", "days": [1, 2, 3, 4, 5]},
@@ -123,12 +128,16 @@ def window_checks(appdata, results):
     dialog.draw_shows()
     dialog.enabled.setChecked(True)
     dialog.keep.setValue(30)
+    chosen = appdata / "Recorded shows"
+    dialog.folder = str(chosen)
+    dialog.show_folder()
     dialog.save()
     saved = pump(lambda: dialog.saved_note.text().startswith("Saved"))
     s = call("GET", "/program-recordings")[1]
-    results.append(check("...a show added and saved: the engine has it, the next show said (06:00 or 22:00)",
+    results.append(check("...a show added and another folder chosen, saved: the engine has them, the next show said (06:00 or 22:00)",
                          saved and [x["name"] for x in s["settings"]["shows"]] == ["The Morning Show", "Night Drive"]
                          and s["settings"]["keep_days"] == 30 and s["settings"]["enabled"]
+                         and s["settings"]["folder"] == str(chosen) and chosen.is_dir() and dialog.default_folder.isEnabled()
                          and (s.get("next") or {}).get("name") in ("The Morning Show", "Night Drive")
                          and dialog.shows_table.item(0, 2).text() == "Mon to Fri",
                          (dialog.saved_note.text(), s.get("next"), s.get("now"))))

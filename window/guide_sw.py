@@ -181,7 +181,7 @@ imeunganishwa na RadiQ Online, kila kipindi kwenye ratiba yake kinaweza kurekodi
 (habari ndani ya kipindi cha asubuhi), kirefu ndicho kinarekodiwa. <b>Record</b>: sauti ya player ina muziki, matangazo
 na jingle, lakini mtangazaji anayeongea kwenye mic ya mixer hayumo; unganisha program (record) output ya mixer kwenye
 line-in ya kompyuta na uchague input hiyo. Isipofunguka, sauti ya player inarekodiwa na dirisha linasema kwa nini.
-Zinahifadhiwa siku 14 (unaweza kubadilisha), kwenye folda <i>program recordings</i> ndani ya folda ya data; saa moja kwa
+Zinahifadhiwa siku 14 (unaweza kubadilisha), kwenye folda <i>program recordings</i> ndani ya folda ya data au folda unayochagua (<b>Save in</b> › Choose…); saa moja kwa
 128 kbps ni karibu MB 60.</p>
 <p>Tab ya <b>Schedule</b> inaorodhesha vitakavyopigwa kwanza, cha karibu zaidi juu (vya leo, kisha vya siku zinazofuata);
 kisha visivyopigwa tena (siku yao ya mwisho imepita), kisha vilivyozimwa, kwa rangi ya kijivu.</p>
