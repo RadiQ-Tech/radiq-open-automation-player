@@ -132,7 +132,14 @@ def window_checks(appdata, results):
     filled = (dialog.save_button.isVisible() and not dialog.enabled.isChecked() and dialog.shows_table.rowCount() == 1 and dialog.split.currentData() == 0 and dialog.source.itemData(0) == ""
               and dialog.quality.currentData() == 128 and dialog.keep.value() == 14 and dialog.timetable.isHidden()
               and dialog.folder_text.text().endswith("program recordings") and not dialog.default_folder.isEnabled())
-    results.append(check("...Shows and settings (Save in the footer beside Close): the show, what the player plays, 128 kbps, one file a show, 14 days; the timetable only when linked",
+    opened = []
+    window.show_options = lambda page=None: opened.append(("options", page))
+    window.show_join = lambda: opened.append(("join", None))
+    links = dialog.timetable_note.text()
+    dialog.timetable_note.linkActivated.emit("link")
+    dialog.timetable_note.linkActivated.emit("join")
+    filled = filled and "href='link'" in links and "href='join'" in links and opened == [("options", "RadiQ Online"), ("join", None)]
+    results.append(check("...Shows and settings (Save in the footer beside Close; not linked: Link this player… and Join RadiQ Online… work): the show, what the player plays, 128 kbps, one file a show, 14 days; the timetable only when linked",
                          filled, [dialog.shows_table.item(r, 0).text() for r in range(dialog.shows_table.rowCount())]))
     dialog.shows = [{"name": "The Morning Show", "start": "06:00", "end": "09:00", "days": [1, 2, 3, 4, 5]},
                     {"name": "Night Drive", "start": "22:00", "end": "02:00", "days": []}]
