@@ -182,7 +182,7 @@ imeunganishwa na RadiQ Online, kila kipindi kwenye ratiba yake kinaweza kurekodi
 na jingle, lakini mtangazaji anayeongea kwenye mic ya mixer hayumo; unganisha program (record) output ya mixer kwenye
 line-in ya kompyuta na uchague input hiyo. Isipofunguka, sauti ya player inarekodiwa na dirisha linasema kwa nini.
 Zinahifadhiwa siku 14 (unaweza kubadilisha), kwenye folda <i>program recordings</i> ndani ya folda ya data au folda unayochagua (<b>Save in</b> › Choose…); saa moja kwa
-128 kbps ni karibu MB 60.</p>
+128 kbps ni karibu MB 60. <b>Save as</b>: faili moja kwa kipindi kizima (kipindi cha saa 3 ni MP3 moja ya karibu MB 180), au faili kila dakika 15, 30 au 60, zinazoitwa (part 1), (part 2)…, moja baada ya nyingine bila pengo.</p>
 <p>Tab ya <b>Schedule</b> inaorodhesha vitakavyopigwa kwanza, cha karibu zaidi juu (vya leo, kisha vya siku zinazofuata);
 kisha visivyopigwa tena (siku yao ya mwisho imepita), kisha vilivyozimwa, kwa rangi ya kijivu.</p>
 <p>Menyu ya <b>Schedule</b> ina kila kitu kuhusu ratiba: <i>Add to the schedule…</i> (Ctrl+E), <i>Show the schedule</i>,

@@ -16,6 +16,8 @@ import studio
 import theme
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+SPLITS = [(0, "One file for the whole show"), (15, "A file every 15 minutes"), (30, "A file every 30 minutes"),
+          (60, "A file every 60 minutes")]
 QUALITY = [(64, "64 kbps (about 30 MB an hour)"), (96, "96 kbps (about 45 MB an hour)"), (128, "128 kbps (about 60 MB an hour)")]
 
 
@@ -349,6 +351,16 @@ class ProgramRecordingsDialog(QDialog):
         for kbps, text in QUALITY:
             self.quality.addItem(text, kbps)
         form.addRow("Quality", self.quality)
+        self.split = QComboBox()
+        self.split.setFixedWidth(260)
+        for minutes, text in SPLITS:
+            self.split.addItem(text, minutes)
+        form.addRow("Save as", self.split)
+        self.split_note = QLabel("")
+        self.split_note.setObjectName("muted")
+        self.split_note.setWordWrap(True)
+        form.addRow("", self.split_note)
+        self.split.currentIndexChanged.connect(lambda _: self.explain_split())
         self.keep = QSpinBox()
         self.keep.setFixedWidth(130)
         self.keep.setRange(1, 365)
@@ -390,6 +402,11 @@ class ProgramRecordingsDialog(QDialog):
         self.source.setCurrentIndex(max(0, self.source.findData(s.get("source") or "")))
         self.quality.setCurrentIndex(max(0, self.quality.findData(s.get("kbps", 128))))
         self.keep.setValue(int(s.get("keep_days", 14)))
+        minutes = int(s.get("split_minutes") or 0)
+        if self.split.findData(minutes) < 0:
+            self.split.addItem(f"A file every {minutes} minutes", minutes)
+        self.split.setCurrentIndex(max(0, self.split.findData(minutes)))
+        self.explain_split()
         self.folder = s.get("folder") or None
         self.show_folder()
         self.shows = [dict(x) for x in s.get("shows") or []]
@@ -444,6 +461,15 @@ class ProgramRecordingsDialog(QDialog):
             self.draw_shows()
             self.saved_note.setText("Not saved yet: press Save.")
 
+    def explain_split(self):
+        minutes = self.split.currentData() or 0
+        if not minutes:
+            self.split_note.setText("A 3-hour show is one MP3 (about 180 MB at 128 kbps), growing while it airs, finished at its end.")
+        else:
+            parts = -(-180 // minutes)
+            self.split_note.setText(f"A 3-hour show is {parts} MP3s of {minutes} minutes, named \"(part 1)\", \"(part 2)\"…, one after "
+                                    f"the other without a gap; each is finished (ready to use) as the next begins.")
+
     def show_folder(self):
         self.folder_text.setText(self.folder or self.answer.get("default_folder") or self.answer.get("folder") or "")
         self.folder_text.setToolTip(self.folder_text.text())
@@ -463,7 +489,7 @@ class ProgramRecordingsDialog(QDialog):
 
     def body(self):
         return {"enabled": self.enabled.isChecked(), "timetable": self.timetable.isChecked(), "shows": self.shows,
-                "source": self.source.currentData() or "", "kbps": self.quality.currentData(), "keep_days": self.keep.value(),
+                "source": self.source.currentData() or "", "kbps": self.quality.currentData(), "keep_days": self.keep.value(), "split_minutes": self.split.currentData() or 0,
                 "folder": self.folder}
 
     def save(self):
