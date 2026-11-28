@@ -179,6 +179,15 @@ a few MB), with the ads in it and where each starts: proof for a client that the
 break</b>. The ads are named as in RadiQ Online; point at them to see where each starts in the recording. A break that
 starts while another is on air is in the same recording, both named. They are kept 30 days, then deleted (<i>Options › Schedule › Break recordings</i>: on or off, how long, another
 folder). A program's recording isn't a break and isn't recorded, nor are Local items.</p>
+<p><b>Program recordings</b>: whole shows recorded as they air (the morning show from 6 to 9), one MP3 each with every song,
+ad and jingle in it and the minute it played: for re-runs, podcasts, or a sponsor's proof. <i>Tools › Program recordings…</i>:
+turn it on in <b>Shows and settings</b> and add the station's shows (name, time, days; one ending after midnight is recorded
+to its end the next morning); when the player is linked to RadiQ Online, every program in its timetable can be recorded by
+itself. When two overlap (the news inside the morning show), the longer one is recorded. <b>Record</b>: what the player
+plays has the music, ads and jingles, but a presenter talking on the mixing desk's mic isn't in it; connect the desk's
+program (record) output to the PC's line-in and choose that input. If it can't be opened, the player's own sound is
+recorded and the window says why. Kept 14 days (you can change it), in <i>program recordings</i> in the data folder;
+an hour at 128 kbps is about 60 MB.</p>
 <p>The <b>Schedule</b> tab lists what runs next first, the soonest at the top (today's, then the next days'); then
 items that don't run any more (their last day gone), then those turned off, in grey.</p>
 <p>The <b>Schedule</b> menu has everything about it: <i>Add to the schedule…</i> (Ctrl+E), <i>Show the schedule</i>,

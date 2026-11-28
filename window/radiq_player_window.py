@@ -56,6 +56,7 @@ import onair_phone  # noqa: E402
 import online_welcome  # noqa: E402
 import online_ads  # noqa: E402
 import join_radiq  # noqa: E402
+import program_recordings  # noqa: E402
 from splash import Splash  # noqa: E402
 
 APP_VERSION = "0.20.6"  # the window's version: the same as the engine's (tools/make_package.py checks it)
@@ -5118,6 +5119,8 @@ class StudioWindow(QMainWindow):
                                    "The station's programs from RadiQ Online, and the one on air now"))
         menu.addAction(self.action("Break recordings…", "mic", self.show_recordings, None,
                                    "Each break as it went out (proof for clients), with the ads in it"))
+        menu.addAction(self.action("Program recordings…", "mic", self.show_program_recordings, None,
+                                   "Whole shows recorded as they air (the morning show, 6 to 9), with what played in each"))
         menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
                                    "Listeners' SMS and calls from the studio phone, pairing it, and the client SMS before their ads"))
         menu.addSeparator()
@@ -8176,6 +8179,9 @@ class StudioWindow(QMainWindow):
 
     def show_recordings(self):
         RecordingsDialog(self).exec()
+
+    def show_program_recordings(self):
+        program_recordings.ProgramRecordingsDialog(self).exec()
 
     def choose_all_missed(self):
         self.ads_table.clearSelection()

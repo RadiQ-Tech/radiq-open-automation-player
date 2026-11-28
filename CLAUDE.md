@@ -169,6 +169,10 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   cut-short files found 5 min before, one 40 min off not yet, a Local item not checked, told once (webhook), mended goes, 0 off, 500 refused: 8 checks.
 - `python tools/recording_test.py` - break recordings (port 9336): on by default, a day older than kept deleted, a break
   recorded 5 s before to 5 s after with its ads' offsets, the sound in it (waveform), a break cutting into another (one recording, both named), a Local item played but not recorded, the settings, off: 8 checks.
+- `python tools/program_recording_test.py` - program recordings (port 9332, ~3 min: one-minute shows at the minute's turn): off by
+  default, wrong settings refused, a show on air recorded from the player's sound to its end with what played, the next
+  from an input ("test-tone"), an input that can't open falls back to the player's sound (and says why), turned off ends it;
+  Tools › Program recordings (offscreen; `RADIQ_SHOTS` saves its pages as pictures): 15 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
   left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
@@ -269,6 +273,12 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   makes a copy with `QueueItem::resume` (file seconds, from `first_frame` + frames played to the fade's start, less
   `RESUME_BACK_SECONDS`), queued after the event's items; `start_item` opens it with that cue in and `seek`, faded in;
   no intro lead into it (`lead_after`), shorter in `timeline` and the queue's `seconds`; the play's `resumed`.
+- Program recordings (`aircheck::ShowConfig`, config `program_recordings`, the user 2026-11-28): whole shows as they air, a
+  second take (`Msg::ShowStart/ShowItem/ShowEnd`) in the break recorder's thread, from its tap or an input's ring (the desk's
+  program out). Shows: the station's own list + RadiQ Online's timetable (`Online::shows`); `aircheck::show_at` the longest
+  covering now (overnight ones too). `Engine::watch_shows` (tick) starts/ends them; an input is opened in its own thread
+  (`input::start` blocks) and falls back to the tap (`show_note`). Its .json is written at start and each minute
+  (`recording: true`). API GET /api/program-recordings, POST .../settings; the window's `program_recordings.py` (Tools).
 - The check before each break: `Engine::check_breaks` (its own thread, `main.rs`, every 15 s; config `break_check_minutes`,
   `break_check_alert`): `deck::check` decodes each file to its end (kept by modified time and size), `Online::break_contents`
   names a break's booked ads left out (not downloaded); `State::break_checks` in the status; the window's `break_banner`.
