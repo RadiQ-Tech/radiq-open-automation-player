@@ -419,7 +419,7 @@ def window_checks(appdata, results):
                          rang and "Called twice and sent 1 SMS this week" in window.call_bar.text() and sms,
                          (window.call_bar.text(), window.sms_bar.text())))
     # Messages (RadiQ Bridge's window): the day's as cards, the new SMS outlined and counted in the status bar
-    counted = pump(lambda: "1 new" in window.messages_button.text(), 5.0)
+    counted = pump(lambda: "1 new" in window.messages_button.text() and window.messages_action.iconText() == " Messages (1)", 5.0)
     window.sms_bar.click()
     box = window.messages
     shown = pump(lambda: box.isVisible() and len(box.cards) >= 3, 5.0)
@@ -439,7 +439,7 @@ def window_checks(appdata, results):
     box.close()
     read = pump(lambda: box.inbox.unread == 0 and window.messages_button.text() == "✉ Messages", 3.0)
     results.append(check("Messages (Ctrl+Shift+M, the SMS line's click): the day's SMS and calls as cards, newest first and new "
-                         "outlined (counted in the status bar), Calls only, a search, A+ kept; closed: read",
+                         "outlined (counted in the status bar and the toolbar's Messages), Calls only, a search, A+ kept; closed: read",
                          counted and shown and senders[0] == "+255712000444" and first_new and set(calls) == {"call"}
                          and found == ["Juma"] and bigger and read, (counted, shown, first_new, bigger, read, senders, calls, found, window.messages_button.text())))
     ended = datetime.now().astimezone()
