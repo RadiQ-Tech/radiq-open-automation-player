@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
 
 import theme
 
-DEFAULT_API = "https://api.radiq.io/api"
+DEFAULT_API = "https://api.demo.radiq.io/api"   # as the engine's online::DEFAULT_API (the demo server for now)
 SOURCE = "radiq_player"
 LIMIT_WORDS = {"users": ("user", "users"), "studios": ("studio", "studios"), "phones": ("studio phone", "studio phones")}
 FIELDS = ["fullName", "stationName", "location", "email", "mobile", "message"]

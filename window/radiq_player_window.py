@@ -60,7 +60,7 @@ import join_radiq  # noqa: E402
 import program_recordings  # noqa: E402
 from splash import Splash  # noqa: E402
 
-APP_VERSION = "0.20.6"  # the window's version: the same as the engine's (tools/make_package.py checks it)
+APP_VERSION = "0.21.0"  # the window's version: the same as the engine's (tools/make_package.py checks it)
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API = "http://127.0.0.1:9310"
 AUDIO_FILTER = "Audio and playlists (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.mp4 *.aiff *.aif *.m3u *.m3u8 *.pls);;All files (*)"

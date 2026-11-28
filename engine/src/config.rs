@@ -311,10 +311,16 @@ impl Default for Config {
 
 impl Config {
     pub fn load(dir: &Path) -> Config {
-        std::fs::read_to_string(dir.join("config.json"))
+        let mut config: Config = std::fs::read_to_string(dir.join("config.json"))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // a player not linked yet that kept the old default (the live server) uses the current one (the demo server);
+        // a linked player keeps the address it was linked with
+        if !config.online.enabled && config.online.api_url.trim().trim_end_matches('/') == crate::online::LIVE_API {
+            config.online.api_url = crate::online::DEFAULT_API.into();
+        }
+        config
     }
 
     pub fn save(&self, dir: &Path) {
@@ -349,5 +355,24 @@ pub fn default_data_dir() -> PathBuf {
         home.join("Library").join("Application Support").join(name)
     } else {
         home.join(".local").join("share").join(if dev { "radiq-player-dev" } else { "radiq-player" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Not linked with the old default (the live server): the demo server now; linked: kept.
+    #[test]
+    fn unlinked_player_moves_to_the_current_default() {
+        let dir = std::env::temp_dir().join(format!("radiq-config-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), r#"{"online": {"enabled": false, "api_url": "https://api.radiq.io/api/"}}"#).unwrap();
+        assert_eq!(Config::load(&dir).online.api_url, crate::online::DEFAULT_API);
+        std::fs::write(dir.join("config.json"), r#"{"online": {"enabled": true, "api_url": "https://api.radiq.io/api", "station": "s"}}"#).unwrap();
+        assert_eq!(Config::load(&dir).online.api_url, crate::online::LIVE_API);
+        std::fs::write(dir.join("config.json"), r#"{"online": {"enabled": false, "api_url": "https://radiq.example/api"}}"#).unwrap();
+        assert_eq!(Config::load(&dir).online.api_url, "https://radiq.example/api");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -442,7 +442,7 @@ class OptionsDialog(QDialog):
         self.online_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.online_enabled = QCheckBox("Link this player to RadiQ Online")
         self.online_api = QLineEdit()
-        self.online_api.setPlaceholderText("https://api.radiq.io/api")
+        self.online_api.setPlaceholderText(join_radiq.DEFAULT_API)
         self.online_station = QLineEdit()
         self.online_station.setPlaceholderText("The station's account id, as in RadiQ Online")
         self.online_key = QLineEdit()
@@ -556,7 +556,7 @@ class OptionsDialog(QDialog):
         self.join_line.setVisible(bool(self.join_line.text()))
 
     def online_body(self):
-        return {"enabled": self.online_enabled.isChecked(), "api_url": self.online_api.text().strip() or "https://api.radiq.io/api",
+        return {"enabled": self.online_enabled.isChecked(), "api_url": self.online_api.text().strip() or join_radiq.DEFAULT_API,
                 "station": self.online_station.text().strip(), "api_key": self.online_key.text().strip(),
                 "sync_minutes": self.online_sync.value(), "hard_breaks": self.online_hard.isChecked(),
                 "delete_unused": self.online_unused.isChecked()}

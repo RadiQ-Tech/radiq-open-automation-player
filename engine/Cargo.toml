@@ -1,6 +1,6 @@
 [package]
 name = "radiq-engine"
-version = "0.20.6"
+version = "0.21.0"
 edition = "2024"
 
 [dependencies]
