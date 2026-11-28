@@ -432,8 +432,8 @@ class OnAirTermsDialog(QDialog):
 
 
 class OnAirPhoneDialog(QDialog):
-    """Tools › OnAir Phone: listeners' SMS and calls (live), the paired phones (pair with a QR code, unpair), and
-    the client SMS before their ads (its wording and today's)."""
+    """Tools › OnAir Phone: the paired phones (pair with a QR code after the terms, unpair) and the client SMS before
+    their ads (its wording and today's). Listeners' SMS and calls are in Tools › Messages (messages_window.py)."""
 
     def __init__(self, window):
         super().__init__(window)
@@ -449,7 +449,6 @@ class OnAirPhoneDialog(QDialog):
         # pairing first: the messages and calls come from a paired phone
         self.phones_page = self.build_phones()
         self.tabs.addTab(self.phones_page, "Phones")
-        self.tabs.addTab(self.build_feed(), "Messages and calls")
         self.tabs.addTab(self.build_sms(), "Client SMS")
         layout.addWidget(self.tabs, 1)
         row = QHBoxLayout()
@@ -458,94 +457,13 @@ class OnAirPhoneDialog(QDialog):
         close.clicked.connect(self.close)
         row.addWidget(close)
         layout.addLayout(row)
-        self.cursor = FeedCursor()
-        self.events = []
         self.pairing_left = 0
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(1000)
         self.ticks = 0
-        self.load_feed()
         self.load_phones()
         self.load_sms()
-
-    # --- messages and calls ---
-
-    def build_feed(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        self.feed_table = table(["Time", "From", "Message or call"])
-        self.feed_table.itemSelectionChanged.connect(self.feed_selected)
-        layout.addWidget(self.feed_table, 1)
-        row = QHBoxLayout()
-        self.feed_note = hint("")
-        row.addWidget(self.feed_note, 1)
-        self.recording_button = QPushButton("Put the recording next in the queue")
-        self.recording_button.setEnabled(False)
-        self.recording_button.clicked.connect(self.queue_recording)
-        row.addWidget(self.recording_button)
-        layout.addLayout(row)
-        return page
-
-    def load_feed(self):
-        self.api.call("GET", "/online/phone/feed?" + self.cursor.query(), done=self.feed_loaded, timeout=30000)
-
-    def feed_loaded(self, answer, error):
-        if error:
-            self.feed_note.setText(f"⚠ {error}")
-            return
-        new = self.cursor.take(answer)
-        if new:
-            self.events.extend(new)
-            self.events = self.events[-500:]
-            self.show_feed()
-        self.feed_note.setText(f"{len(self.events)} in the last day · newest at the top" if self.events
-                               else "No SMS or calls in the last day")
-
-    def show_feed(self):
-        rows = list(reversed(self.events))
-        self.feed_table.setRowCount(len(rows))
-        for r, event in enumerate(rows):
-            at = local(event.get("at"))
-            who, what = columns(event)
-            cells = [at.strftime("%H:%M") if at and at.date() == datetime.now().date() else (at.strftime("%d %b %H:%M") if at else ""), who, what]
-            for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setData(Qt.ItemDataRole.UserRole, event)
-                if event.get("type") == "call.ringing":
-                    item.setForeground(QColor(theme.AMBER))
-                elif event.get("type") == "sms.failed":
-                    item.setForeground(QColor(theme.RED))
-                self.feed_table.setItem(r, c, item)
-        self.feed_table.resizeColumnToContents(0)
-        # From fits a client's name and number ("Vodacom Company (+255752956122)"), the message keeps the rest
-        self.feed_table.resizeColumnToContents(1)
-        self.feed_table.setColumnWidth(1, max(220, min(self.feed_table.columnWidth(1), 360)))
-
-    def selected_event(self):
-        item = self.feed_table.item(self.feed_table.currentRow(), 0) if self.feed_table.currentRow() >= 0 else None
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
-
-    def feed_selected(self):
-        event = self.selected_event() or {}
-        has = (event.get("type") == "call.ended" and event.get("recording")) or (event.get("type") == "call.recording" and event.get("call"))
-        self.recording_button.setEnabled(bool(has))
-
-    def queue_recording(self):
-        event = self.selected_event() or {}
-        call = event.get("call") if event.get("type") == "call.recording" else event.get("id")
-        self.feed_note.setText("Getting the recording from RadiQ Online…")
-
-        def queued(_answer, error):
-            self.feed_note.setText(f"⚠ {error}" if error else "The call's recording is next in the queue")
-
-        def got(answer, error):
-            if error or not (answer or {}).get("path"):
-                self.feed_note.setText(f"⚠ {error or 'no recording'}")
-                return
-            self.api.call("POST", "/queue", {"files": [answer["path"]], "next": True}, queued)
-
-        self.api.call("GET", f"/online/phone/recordings/{call}", done=got, timeout=130000)
 
     # --- phones ---
 
@@ -571,7 +489,7 @@ class OnAirPhoneDialog(QDialog):
         row.addWidget(self.terms_link)
         left.addLayout(row)
         self.phones_note = hint("Install RadiQ OnAir on the studio phone, then Pair a phone and scan the code with it. "
-                                "The phone sends listeners' SMS and calls to RadiQ Online; they show here.")
+                                "The phone sends listeners' SMS and calls to RadiQ Online; they show in Tools › Messages.")
         left.addWidget(self.phones_note)
         layout.addLayout(left, 3)
         self.pairing = QWidget()
@@ -848,8 +766,6 @@ class OnAirPhoneDialog(QDialog):
                 self.qr.set_text("")
                 self.pair_code.setText("")
                 self.pair_left.setText("The code expired: Pair a phone for a new one")
-        if self.ticks % 5 == 0:
-            self.load_feed()
         if self.ticks % 15 == 0:
             self.load_phones()
         if self.ticks % 60 == 0:

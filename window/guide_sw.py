@@ -389,8 +389,6 @@ OnAir Phone (kinachokusanywa, na wajibu wa kituo kama kuwaambia wanaopiga kuhusu
 yakibadilika, mtu mwenye dhamana ya kituo anaandika jina na cheo chake, anaweka alama kwamba anayakubali kwa niaba ya
 kituo, na kubonyeza <b>Accept</b>. Kisha QR code inaonekana; iscan kwa RadiQ OnAir kwenye simu. <b>Terms and
 privacy ›</b> inayafungua ili kuyasoma wakati wowote. <b>Unpair</b> simu iliyopotea au iliyobadilishwa.</li>
-<li><b>Messages and calls</b>: SMS na simu za siku iliyopita, mpya juu kabisa, zinasasishwa zenyewe. Simu yenye
-rekodi: ichague, kisha <b>Put the recording next in the queue</b> ili kuipiga hewani.</li>
 <li><b>Client SMS</b>: RadiQ Online inaweza kumtumia kila mteja SMS kutoka kwenye simu dakika chache kabla ya tangazo
 lake. Weka dakika na maneno hapa; SMS za leo na jinsi kila moja ilivyokwenda zinaorodheshwa. Player inaiambia RadiQ
 Online wakati kila kipindi cha matangazo kinatarajiwa hasa, ili SMS iende kwa wakati hata kipindi kikisogea.</li>
@@ -402,7 +400,8 @@ kila SMS mpya kwa dakika moja.</li>
 simu za wasikilizaji hewani. Kila moja ni kadi yenye herufi za mwanzo za jina la msikilizaji, jina au namba, ilipofika
 na kipindi chake; mpya juu kabisa, mpya zimezungushiwa mstari hadi uzibonyeze, <b>Mark all as read</b> au dirisha
 lifungwe. Onyesha All, SMS au Calls, kipindi kimoja (SMS inayoanza na msimbo wa kipindi, mfano "KBS salamu…", ni ya
-kipindi hicho; nyingine ni za kipindi kilichokuwa hewani ilipofika), au tafuta jina, namba au maneno. <b>A+</b> na
+kipindi hicho; nyingine ni za kipindi kilichokuwa hewani ilipofika), au tafuta jina, namba au maneno. Simu ambayo RadiQ OnAir iliirekodi ina <b>Play next</b>: rekodi yake inawekwa
+inayofuata kwenye foleni, ili kuipiga hewani. <b>A+</b> na
 <b>A−</b> zinakuza au kupunguza maandishi ili kusoma ukiwa kwenye mic (yanabaki hivyo). Liache wazi pembeni ya player au
 kwenye skrini ya pili: ujumbe mpya unafika ndani ya sekunde chache.</p>"""),
     ("radiq", "Pamoja na RadiQ Bridge", """

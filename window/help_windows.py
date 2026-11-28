@@ -377,8 +377,6 @@ shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools �
 they change, someone responsible for the station types their name and role, ticks that they accept them for the
 station, and presses <b>Accept</b>. Then a QR code shows; scan it with RadiQ OnAir on the phone. <b>Terms and
 privacy ›</b> opens them to read at any time. <b>Unpair</b> a lost or replaced phone.</li>
-<li><b>Messages and calls</b>: the last day's SMS and calls, newest at the top, kept up to date. A call with a
-recording: select it, then <b>Put the recording next in the queue</b> to play it on air.</li>
 <li><b>Client SMS</b>: RadiQ Online can send each client an SMS from the phone a few minutes before their ad. Set
 the minutes and the wording here; today's SMS and how each went are listed. The player tells RadiQ Online when each
 break is really expected, so the SMS goes on time even when a break moves.</li>
@@ -390,7 +388,8 @@ each new SMS for a minute.</li>
 SMS and calls on air. Each is a card with the listener's initials, name or number, when it came and its programme;
 the newest at the top, new ones outlined until clicked, <b>Mark all as read</b> or the window closed. Show All, SMS or
 Calls, one programme (an SMS starting with a programme's code, e.g. "KBS salamu…", is that programme's; others the
-one on air when it came), or search a name, number or words. <b>A+</b> and <b>A−</b> make the text bigger or smaller
+one on air when it came), or search a name, number or words. A call RadiQ OnAir recorded has <b>Play next</b>: its recording goes next in the
+queue, to play it on air. <b>A+</b> and <b>A−</b> make the text bigger or smaller
 to read from the mic (kept). Keep it open beside the player or on a second screen: new messages come within a few
 seconds.</p>"""),
     ("radiq", "With RadiQ Bridge", """

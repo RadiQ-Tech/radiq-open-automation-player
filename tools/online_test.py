@@ -343,17 +343,20 @@ def window_checks(appdata, results):
                          light, (window.phone_button.text(), window.phone_button.toolTip())))
     phone = w.onair_phone.OnAirPhoneDialog(window)
     first_tab = (phone.tabs.tabText(phone.tabs.currentIndex()), [phone.tabs.tabText(i) for i in range(phone.tabs.count())])
-    results.append(check("Tools › OnAir Phone: Phones (pairing) the first tab, open at it; then Messages and calls, Client SMS",
-                         first_tab == ("Phones", ["Phones", "Messages and calls", "Client SMS"]), first_tab))
-    fed = pump(lambda: phone.feed_table.rowCount() == 2 and phone.jobs_table.rowCount() == 1 and phone.sms_settings is not None)
-    cells = [[phone.feed_table.item(r, c).text() for c in range(3)] for r in range(phone.feed_table.rowCount())]
-    results.append(check("Tools › OnAir Phone: listeners' SMS and calls (newest first, the listener's name), today's client SMS, "
+    results.append(check("Tools › OnAir Phone: Phones (pairing) the first tab, open at it; then Client SMS (listeners' messages "
+                         "are in Tools › Messages)",
+                         first_tab == ("Phones", ["Phones", "Client SMS"]), first_tab))
+    box = window.inbox_window()
+    fed = pump(lambda: len(box.inbox.messages) == 2 and phone.jobs_table.rowCount() == 1 and phone.sms_settings is not None, 25.0)
+    box.show_messages()
+    listed = [(m.sender, m.number, m.text) for m in box.inbox.messages]
+    results.append(check("Messages: listeners' SMS and calls (newest first, the listener's name); OnAir Phone: today's client SMS, "
                          "its wording with a preview",
-                         fed and cells[0][1] == "+255712000222" and cells[0][2] == "Incoming call, 2:15"
-                         and cells[1] == [cells[1][0], "Juma (+255712000111)", "Salamu kwa wote"]
+                         fed and listed == [("+255712000222", "+255712000222", "Incoming call, 2:15"),
+                                            ("Juma", "+255712000111", "Salamu kwa wote")]
                          and phone.jobs_table.item(0, 4).text() == "Delivered · time corrected"
                          and "Radio" not in phone.sms_preview.text() and "Vodacom Bundles" in phone.sms_preview.text(),
-                         (cells, phone.sms_preview.text())))
+                         (listed, phone.sms_preview.text())))
     # Pair a phone: the terms window first (RadiQ Bridge's): Accept only with a name and the tick
     phone.pair()
     terms = pump(lambda: phone.terms_dialog is not None and phone.terms_dialog.isVisible()
@@ -382,16 +385,20 @@ def window_checks(appdata, results):
                          read_only and reading.accept_button is None, read_only))
     if reading:
         reading.reject()
-    phone.feed_table.selectRow(0)
-    enabled = phone.recording_button.isEnabled()
-    phone.queue_recording()
+    # a recorded call's Play next (Messages): its recording next in the queue; an SMS has none
+    call_card = next((c for c in box.cards if c.message.kind == "call"), None)
+    sms_card = next((c for c in box.cards if c.message.kind == "sms"), None)
+    enabled = bool(call_card and call_card.play and call_card.play.isEnabled()) and not getattr(sms_card, "play", None)
+    if call_card and call_card.play:
+        call_card.play.click()
     def recording_taken():   # queued next; or already on air or played, if the song before it ended meanwhile
         on_air = (call("GET", "/status")[1].get("now_playing") or {}).get("file") or ""
         return (any(Path(q["file"]).name == "call-2.wav" for q in call("GET", "/queue")[1]) or Path(on_air).name == "call-2.wav"
                 or any(Path(p.get("file") or "").name == "call-2.wav" for p in call("GET", "/played?limit=5")[1]))
 
     queued = pump(recording_taken, 10.0)
-    results.append(check("...a call's recording put next in the queue", enabled and queued, (enabled, phone.feed_note.text())))
+    results.append(check("...Messages: a recorded call's Play next puts its recording next in the queue", enabled and queued,
+                         (enabled, box.summary.text())))
     phone.sms_enabled.setChecked(True)
     phone.sms_minutes.setValue(3)
     phone.save_sms()
