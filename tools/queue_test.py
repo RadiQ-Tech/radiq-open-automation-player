@@ -1342,6 +1342,22 @@ def window_checks(media, appdata, engine, results):
     results.append(check("not linked: the Schedule says ads come from RadiQ Online (Link, Join); linked: not",
                          hint_shown and window.schedule_hint.isHidden()))
     window.show_online({"state": {"enabled": False}}, None)
+    # OnAir Phone, not linked: what it needs and the next step (Link this player…, Join); no pairing tried
+    phone = w.onair_phone.OnAirPhoneDialog(window)
+    told = wait(lambda: phone.linked is False and not phone.link_banner.isHidden(), 4.0)
+    opened = []
+    real_options = window.show_options
+    window.show_options = lambda page=None: opened.append(page)
+    phone.pair()
+    phone.link_button.click()
+    window.show_options = real_options
+    results.append(check("OnAir Phone, not linked: says RadiQ Online is needed first with Link this player… (Options › RadiQ "
+                         "Online) and Join; Pair a phone, the terms and Client SMS off; no code asked for",
+                         told and "Link this player to RadiQ Online first" in phone.link_text.text()
+                         and not phone.pair_button.isEnabled() and not phone.terms_link.isEnabled()
+                         and not phone.tabs.isTabEnabled(1) and opened == ["RadiQ Online"] and phone.pairing.isHidden(),
+                         (told, opened, phone.status.text())))
+    phone.close()
     window.refresh_lists()
     wait(lambda: window.events_table.rowCount() > 0 and window.events_table.item(0, 3).text() != "Soon", 4.0)
     # the check before a break: a red line across the window, what can't play and why; ✕ hides it until it changes
