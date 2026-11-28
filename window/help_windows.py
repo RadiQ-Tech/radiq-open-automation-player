@@ -656,6 +656,26 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.21.0", "2026-11-28", [
+        "Program recordings (Tools › Program recordings…): whole shows recorded as they air, from what the player "
+        "plays or from the mixing desk's output on a line-in. Add the station's shows (name, time, days), or record "
+        "RadiQ Online's programs timetable when linked. Save each show as one MP3 or a file every 15, 30 or 60 "
+        "minutes, with a list of what played and when; each recording has its own Listen. The status bar shows "
+        "● REC and the show's name while one records.",
+        "Messages (Tools › Messages…, Ctrl+Shift+M, or Messages on the toolbar): listeners' SMS and calls from the "
+        "studio phone as large cards to read on air, newest at the top, new ones outlined and counted. Show SMS or "
+        "calls, one programme, or search; A+ and A− change the text size. A recorded call has Play next.",
+        "OnAir Phone moved to Settings › OnAir Phone…. Pairing a phone needs the player linked to RadiQ Online first "
+        "(the window says how), then the station accepts the OnAir Phone terms (name, role and a tick) before the "
+        "first code. Terms and privacy › shows them at any time.",
+        "Timed events are now the Schedule: RadiQ Online's items show as Break, Program or Mention, the station's own "
+        "as Local. Ads come from RadiQ Online; the check before a break and break recordings are for its breaks.",
+        "Join RadiQ Online (Settings › Join RadiQ Online…): the plans for your country and a request for the "
+        "station's account, sent to RadiQ's team, which checks each station. The player stays free.",
+        "This version uses RadiQ Online's demo server (api.demo.radiq.io). A player already linked keeps its address.",
+        "Settings › RadiQ Online… is now Ctrl+Shift+L (Ctrl+Shift+O stays Play next…).",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.20.6", "2026-11-24", [
         "Music scheduling with Repeat playlist on: the songs the hour clocks pick are no longer put back in the queue. "
         "They kept the queue full, so no new song was picked and the same one or two came round again and again. "

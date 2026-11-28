@@ -32,7 +32,11 @@ use crate::schedule::Event;
 pub const SOURCE: &str = "radiq-online";
 /// The events RadiQ Desktop adds (its RadiQ Player adapter): off while the direct link is on, or every ad would air twice.
 pub const DESKTOP_SOURCE: &str = "radiq";
-pub const DEFAULT_API: &str = "https://api.radiq.io/api";
+/// The address a new player (or one not linked yet) uses: RadiQ Online's demo server for now (the user, 2026-11-28:
+/// releases point to the demo API). The live one is `LIVE_API`; a linked player keeps the address it was linked with.
+pub const DEFAULT_API: &str = "https://api.demo.radiq.io/api";
+/// RadiQ Online's live server: the default before 0.21.0 (`Config::load` moves an unlinked player off it).
+pub const LIVE_API: &str = "https://api.radiq.io/api";
 /// Proof of play sent at once, at most (the server takes 500).
 const BATCH: usize = 200;
 /// How long a play waits to be sent after it aired (a few go together).
@@ -1715,7 +1719,7 @@ mod tests {
         assert_eq!(clock_time("9:05").as_deref(), Some("09:05:00"));
         let mut c = OnlineConfig { enabled: true, station: "abc".into(), api_key: "k".into(), ..Default::default() };
         assert!(c.validate().is_ok());
-        assert_eq!(c.url("ads/desktop_api"), "https://api.radiq.io/api/abc/ads/desktop_api");
+        assert_eq!(c.url("ads/desktop_api"), "https://api.demo.radiq.io/api/abc/ads/desktop_api");
         c.station = "a/b".into();
         assert!(c.validate().is_err());
         c.station = "abc".into();

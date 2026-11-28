@@ -804,7 +804,7 @@ def main():
         code, answer = call("GET", "/online")
         results.append(check("not linked at first: the address to RadiQ Online's, no key",
                              code == 200 and answer.get("enabled") is False and answer.get("has_key") is False
-                             and answer.get("api_url") == "https://api.radiq.io/api", answer))
+                             and answer.get("api_url") == "https://api.demo.radiq.io/api", answer))
         setup = {"enabled": True, "api_url": ONLINE, "station": STATION, "api_key": KEY, "sync_minutes": 5}
         wrong = call("POST", "/online/test", {**setup, "api_key": "nope"})[1]
         right = call("POST", "/online/test", setup)[1]
