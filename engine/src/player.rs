@@ -448,6 +448,8 @@ struct ShowNow {
     key: String,
     name: String,
     since: String,
+    /// When it ends (its start + its length).
+    until: String,
     /// Ends the input's thread (an input recorded instead of the player's sound).
     stop: Option<std::sync::mpsc::Sender<()>>,
 }
@@ -2409,7 +2411,8 @@ impl Engine {
             self.tell_aircheck(crate::aircheck::Msg::ShowEnd);
             self.log(&format!("program recording: \"{}\" over", old.name));
         }
-        let (Some((name, from, _)), Some(key)) = (found, key) else { return };
+        let (Some((name, from, minutes)), Some(key)) = (found, key) else { return };
+        let until = (from + Duration::minutes(minutes as i64)).format("%Y-%m-%dT%H:%M:%S").to_string();
         let root = config.root(&self.data_dir);
         let since = from.format("%Y-%m-%dT%H:%M:%S").to_string();
         let source = config.source.trim().to_string();
@@ -2417,7 +2420,7 @@ impl Engine {
         if source.is_empty() {
             self.tell_aircheck(crate::aircheck::Msg::ShowStart { name: name.clone(), root, kbps: config.kbps, input: None });
             self.log(&format!("program recording: \"{name}\" (what the player plays)"));
-            st.show = Some(ShowNow { key, name, since, stop: None });
+            st.show = Some(ShowNow { key, name, since, until, stop: None });
             return;
         }
         // an input (the desk's program out): opened in a thread of its own (it can take a moment), which then starts the
@@ -2446,7 +2449,7 @@ impl Engine {
                 }
             }
         });
-        st.show = Some(ShowNow { key, name, since, stop: Some(stop_tx) });
+        st.show = Some(ShowNow { key, name, since, until, stop: Some(stop_tx) });
     }
 
     /// GET /api/program-recordings?date=YYYY-MM-DD (today by default): that day's program recordings, the days kept, the
@@ -2461,7 +2464,7 @@ impl Engine {
             .map(|e| e.file_name().to_string_lossy().to_string())
             .filter(|n| chrono::NaiveDate::parse_from_str(n, "%Y-%m-%d").is_ok()).collect();
         days.sort();
-        let now = self.lock().show.as_ref().map(|s| json!({"name": s.name, "since": s.since}));
+        let now = self.lock().show.as_ref().map(|s| json!({"name": s.name, "since": s.since, "until": s.until}));
         // the next airing to record, a week ahead (each minute's start)
         let shows = self.shows(&config);
         let here = Local::now().naive_local();
@@ -2470,7 +2473,8 @@ impl Engine {
                 .map(|(name, from, long)| json!({"name": name, "at": from.format("%Y-%m-%dT%H:%M:%S").to_string(), "minutes": long}))
         });
         let linked = self.config.lock().map(|c| c.online.enabled).unwrap_or(false);
-        Ok(json!({"date": day.to_string(), "folder": root.to_string_lossy(), "days": days,
+        let default_folder = crate::aircheck::ShowConfig { folder: None, ..config.clone() }.root(&self.data_dir);
+        Ok(json!({"date": day.to_string(), "folder": root.to_string_lossy(), "default_folder": default_folder.to_string_lossy(), "days": days,
                   "recordings": crate::aircheck::list(&root, day), "settings": config, "now": now,
                   "next": if config.enabled { next } else { None }, "note": self.show_note.lock().unwrap().clone(),
                   "linked": linked, "timetable": if linked { self.online.shows() } else { Vec::new() },
@@ -2865,7 +2869,7 @@ impl Engine {
             "carts_playing": carts_on,
             "script_dip_db": st.script_dip.map(|d| d.0),
             "break_checks": st.break_checks,
-            "program_recording": st.show.as_ref().map(|s| json!({"name": s.name, "since": s.since})),
+            "program_recording": st.show.as_ref().map(|s| json!({"name": s.name, "since": s.since, "until": s.until})),
             "music": {
                 "enabled": music.enabled,
                 "clock": music.clock_at(wall).map(|c| c.name.clone()),

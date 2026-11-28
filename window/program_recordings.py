@@ -4,9 +4,11 @@ settings: on or off, the station's own shows (name, start, end, days), RadiQ Onl
 the player plays, or an input: the desk's program out, with the presenter's mic), the quality and the days kept."""
 from pathlib import Path
 
+from datetime import datetime, timedelta
+
 from PyQt6.QtCore import QEvent, QTime, Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
-from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                              QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                              QTimeEdit, QVBoxLayout, QWidget)
 
@@ -24,6 +26,20 @@ def time_text(hhmm):
     except ValueError:
         return str(hhmm)
     return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def span_text(started, seconds=None, minutes=None):
+    """A recording's or show's time: "6:00 AM to 9:00 AM" (from its start and its length)."""
+    try:
+        start = datetime.fromisoformat(str(started)[:19])
+    except ValueError:
+        return ""
+    if minutes is not None:
+        seconds = minutes * 60
+    begin = time_text(start.strftime("%H:%M"))
+    if seconds is None:
+        return begin
+    return f"{begin} to {time_text((start + timedelta(seconds=round(float(seconds)))).strftime('%H:%M'))}"
 
 
 def days_text(days):
@@ -149,14 +165,14 @@ class ProgramRecordingsDialog(QDialog):
         top.addWidget(button("Open the folder", self.open_folder, "folder"))
         column.addLayout(top)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Started", "Show", "Length", "What played"])
+        self.table.setHorizontalHeaderLabels(["Time", "Show", "Length", "What played"])
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(30)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.horizontalHeader().setStretchLastSection(True)
-        for col, width in ((0, 90), (1, 200), (2, 80)):
+        for col, width in ((0, 170), (1, 200), (2, 120)):
             self.table.setColumnWidth(col, width)
         self.table.doubleClicked.connect(lambda _: self.listen())
         self.table.itemSelectionChanged.connect(self.chosen_changed)
@@ -196,7 +212,10 @@ class ProgramRecordingsDialog(QDialog):
             each = "\n".join(f"{studio.length_text(i.get('at_seconds'))}   {i.get('title') or Path(i.get('file') or '').name}" for i in items)
             length = studio.length_text(take.get("seconds")) + ("  ● recording" if take.get("recording") else "")
             played = f"{len(items)} item{'s' if len(items) != 1 else ''}: " + ", ".join(i.get("title") or "" for i in items[:6]) + (" …" if len(items) > 6 else "") if items else ""
-            for col, text in enumerate([(take.get("started") or "")[11:16], take.get("name") or "", length, played]):
+            span = span_text(take.get("started"), take.get("seconds"))
+            if take.get("recording"):
+                span = span_text(take.get("started")) + " to now"
+            for col, text in enumerate([span, take.get("name") or "", length, played]):
                 cell = QTableWidgetItem(text)
                 cell.setData(Qt.ItemDataRole.UserRole, take.get("file"))
                 cell.setToolTip(f"Where each starts in the recording:\n{each}" if col == 3 and each else take.get("file") or "")
@@ -205,13 +224,11 @@ class ProgramRecordingsDialog(QDialog):
                 self.table.setItem(r, col, cell)
         s = answer.get("settings") or {}
         self.list_note.setText(f"{len(rows)} recording{'s' if len(rows) != 1 else ''} that day · kept {s.get('keep_days', 14)} days · "
-                               f"{answer.get('folder', '')}. Point at what played to see where each starts in the recording.")
+                               f"saved in {answer.get('folder', '')}\nPoint at what played to see where each starts in the recording.")
         self.chosen_changed()
         self.show_state()
         if first:
             self.fill_settings(s)
-            if not s.get("enabled"):
-                self.tabs.setCurrentIndex(1)   # nothing recorded yet: where to turn it on
 
     def show_state(self):
         a = self.answer
@@ -219,12 +236,14 @@ class ProgramRecordingsDialog(QDialog):
         if not s.get("enabled"):
             text = f"<span style='color:{theme.TEXT_DIM}'>○ Off: shows aren't recorded. Turn it on in Shows and settings.</span>"
         elif a.get("now"):
-            text = (f"<span style='color:{theme.RED}'>● Recording now: <b>{a['now'].get('name')}</b></span>"
-                    f" <span style='color:{theme.TEXT_DIM}'>(since {time_text((a['now'].get('since') or '')[11:16])})</span>")
+            now = a["now"]
+            until = f" to {time_text(now['until'][11:16])}" if now.get("until") else ""
+            text = (f"<span style='color:{theme.RED}'>● Recording now: <b>{now.get('name')}</b></span>"
+                    f" <span style='color:{theme.TEXT_DIM}'>({time_text((now.get('since') or '')[11:16])}{until})</span>")
         elif a.get("next"):
             n = a["next"]
             text = (f"<span style='color:{theme.GREEN}'>● On.</span> Next: <b>{n.get('name')}</b>, "
-                    f"{(n.get('at') or '')[:10]} at {time_text((n.get('at') or '')[11:16])}")
+                    f"{(n.get('at') or '')[:10]}, {span_text(n.get('at'), minutes=n.get('minutes'))}")
         else:
             text = f"<span style='color:{theme.AMBER}'>● On, but no show to record: add the station's shows in Shows and settings.</span>"
         if a.get("note") and a.get("now"):
@@ -305,8 +324,7 @@ class ProgramRecordingsDialog(QDialog):
         column.addSpacing(8)
         form = QFormLayout()
         self.source = QComboBox()
-        self.source.setMinimumWidth(360)
-        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.source.setFixedWidth(420)
         self.source.setToolTip("What the player plays has the music, ads and jingles, and a presenter only if their mic goes through "
                                "this player. A presenter on the desk's mic: record an input fed from the desk's program (or record) out.")
         form.addRow("Record", self.source)
@@ -315,13 +333,24 @@ class ProgramRecordingsDialog(QDialog):
         source_note.setObjectName("muted")
         source_note.setWordWrap(True)
         form.addRow("", source_note)
+        # where the recordings go: the data folder's "program recordings", or one the station picks (another drive...)
+        self.folder = None
+        folder_row = QHBoxLayout()
+        self.folder_text = QLineEdit()
+        self.folder_text.setReadOnly(True)
+        folder_row.addWidget(self.folder_text, 1)
+        folder_row.addWidget(button("Choose…", self.choose_folder, "folder"))
+        self.default_folder = button("Default", self.use_default_folder)
+        self.default_folder.setToolTip("The player's own data folder (program recordings)")
+        folder_row.addWidget(self.default_folder)
+        form.addRow("Save in", folder_row)
         self.quality = QComboBox()
         self.quality.setFixedWidth(260)
         for kbps, text in QUALITY:
             self.quality.addItem(text, kbps)
         form.addRow("Quality", self.quality)
         self.keep = QSpinBox()
-        self.keep.setFixedWidth(110)
+        self.keep.setFixedWidth(130)
         self.keep.setRange(1, 365)
         self.keep.setSuffix(" days")
         form.addRow("Keep for", self.keep)
@@ -361,6 +390,8 @@ class ProgramRecordingsDialog(QDialog):
         self.source.setCurrentIndex(max(0, self.source.findData(s.get("source") or "")))
         self.quality.setCurrentIndex(max(0, self.quality.findData(s.get("kbps", 128))))
         self.keep.setValue(int(s.get("keep_days", 14)))
+        self.folder = s.get("folder") or None
+        self.show_folder()
         self.shows = [dict(x) for x in s.get("shows") or []]
         self.draw_shows()
 
@@ -413,9 +444,27 @@ class ProgramRecordingsDialog(QDialog):
             self.draw_shows()
             self.saved_note.setText("Not saved yet: press Save.")
 
+    def show_folder(self):
+        self.folder_text.setText(self.folder or self.answer.get("default_folder") or self.answer.get("folder") or "")
+        self.folder_text.setToolTip(self.folder_text.text())
+        self.default_folder.setEnabled(bool(self.folder))
+
+    def choose_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Save program recordings in", self.folder_text.text())
+        if folder:
+            self.folder = str(Path(folder))
+            self.show_folder()
+            self.saved_note.setText("Not saved yet: press Save.")
+
+    def use_default_folder(self):
+        self.folder = None
+        self.show_folder()
+        self.saved_note.setText("Not saved yet: press Save.")
+
     def body(self):
         return {"enabled": self.enabled.isChecked(), "timetable": self.timetable.isChecked(), "shows": self.shows,
-                "source": self.source.currentData() or "", "kbps": self.quality.currentData(), "keep_days": self.keep.value()}
+                "source": self.source.currentData() or "", "kbps": self.quality.currentData(), "keep_days": self.keep.value(),
+                "folder": self.folder}
 
     def save(self):
         def done(answer, error):
