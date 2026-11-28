@@ -185,18 +185,19 @@ class ProgramRecordingsDialog(QDialog):
         top.addStretch()
         top.addWidget(button("Open the folder", self.open_folder, "folder"))
         column.addLayout(top)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Time", "Show", "Length", "What played"])
+        # each recording has its own Listen at the end of its row
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Time", "Show", "Length", "What played", ""])
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        for col, width in ((0, 170), (1, 200), (2, 120)):
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        for col, width in ((0, 170), (1, 200), (2, 120), (4, 104)):
             self.table.setColumnWidth(col, width)
         self.table.doubleClicked.connect(lambda _: self.listen())
-        self.table.itemSelectionChanged.connect(self.chosen_changed)
         column.addWidget(self.table, 1)
         self.table_empty = QLabel("", self.table.viewport())
         self.table_empty.setObjectName("muted")
@@ -207,11 +208,6 @@ class ProgramRecordingsDialog(QDialog):
         self.list_note.setObjectName("muted")
         self.list_note.setWordWrap(True)
         column.addWidget(self.list_note)
-        row = QHBoxLayout()
-        row.addStretch()
-        self.listen_button = button("Listen", self.listen, "play")
-        row.addWidget(self.listen_button)
-        column.addLayout(row)
         return page
 
     def load(self, day):
@@ -248,13 +244,21 @@ class ProgramRecordingsDialog(QDialog):
                 if col == 2 and take.get("recording"):
                     cell.setForeground(QColor(theme.RED))
                 self.table.setItem(r, col, cell)
+            # the row's own Listen, in a holder so the button keeps its size inside the cell
+            holder = QWidget()
+            line = QHBoxLayout(holder)
+            line.setContentsMargins(4, 0, 4, 0)
+            play = button("Listen", lambda _=False, f=take.get("file"): self.listen(f), "play")
+            play.setToolTip(f"Listen to {take.get('name') or 'this recording'}" + (" (so far)" if take.get("recording") else ""))
+            play.setFixedHeight(26)
+            line.addWidget(play)
+            self.table.setCellWidget(r, 4, holder)
         s = answer.get("settings") or {}
         self.table_empty.setText(self.empty_text(answer))
         self.table_empty.setGeometry(self.table.viewport().rect().adjusted(24, 0, -24, 0))
         self.table_empty.setVisible(not rows)
         self.list_note.setText(f"{len(rows)} recording{'s' if len(rows) != 1 else ''} that day · kept {s.get('keep_days', 14)} days · "
-                               f"saved in {answer.get('folder', '')}\nPoint at what played to see where each starts in the recording.")
-        self.chosen_changed()
+                               f"saved in {answer.get('folder', '')}\nListen plays a recording; point at what played to see where each starts in it.")
         self.show_state()
         if first:
             self.fill_settings(s)
@@ -303,11 +307,8 @@ class ProgramRecordingsDialog(QDialog):
             return items[0].data(Qt.ItemDataRole.UserRole)
         return self.table.item(0, 0).data(Qt.ItemDataRole.UserRole) if self.table.rowCount() == 1 else None
 
-    def chosen_changed(self):
-        self.listen_button.setEnabled(bool(self.chosen_file()))
-
-    def listen(self):
-        file = self.chosen_file()
+    def listen(self, file=None):
+        file = file or self.chosen_file()
         if file:
             QDesktopServices.openUrl(QUrl.fromLocalFile(file))
 

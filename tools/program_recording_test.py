@@ -107,10 +107,11 @@ def window_checks(appdata, results):
     names = [dialog.table.item(r, 1).text() for r in range(dialog.table.rowCount())]
     played = dialog.table.item(0, 3).text() if dialog.table.rowCount() else ""
     spans = [dialog.table.item(r, 0).text() for r in range(dialog.table.rowCount())]
-    results.append(check("Tools › Program recordings…: opens on Recordings (no Save), today's three listed (from…to, show, length, what played), "
+    results.append(check("Tools › Program recordings…: opens on Recordings (no Save; Listen on each row), today's three listed (from…to, show, length, what played), "
                          "where they're saved, off said",
                          "Program recordings…" in menu and shown and sorted(names) == ["Desk test", "Long show (part 1)", "Long show (part 2)", "Lost input", "Morning test"]
                          and dialog.tabs.currentIndex() == 0 and dialog.save_button.isHidden() and dialog.table_empty.isHidden()
+                         and all(dialog.table.cellWidget(r, 4).findChild(w.program_recordings.QPushButton).text() == "Listen" for r in range(5))
                          and dialog.close_button.width() < dialog.width() / 3 and dialog.close_button.x() > dialog.width() / 2 and all(" to " in s for s in spans)
                          and "program recordings" in dialog.list_note.text()
                          and any("song" in (dialog.table.item(r, 3).text()) for r in range(5)) and "Off" in dialog.state.text(),
