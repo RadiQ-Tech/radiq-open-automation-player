@@ -445,7 +445,9 @@ struct State {
 
 /// A program recording under way: which airing (`key`: its name and start), and how to close its input.
 struct ShowNow {
+    /// The airing (name and start); `part` the part of it now (`ShowConfig::split_minutes`).
     key: String,
+    part: i64,
     name: String,
     since: String,
     /// When it ends (its start + its length).
@@ -2401,7 +2403,29 @@ impl Engine {
         let config = self.config.lock().map(|c| c.program_recordings.clone()).unwrap_or_default();
         let found = if config.enabled { crate::aircheck::show_at(&self.shows(&config), Local::now().naive_local()) } else { None };
         let key = found.as_ref().map(|(name, from, _)| format!("{name}|{from}"));
+        // its part now, and the part's name, start and end
+        let split = config.split_minutes as i64;
+        let part_of = |name: &str, from: chrono::NaiveDateTime, minutes: u32| {
+            let long = minutes as i64;
+            let part = if split > 0 && long > split { (Local::now().naive_local() - from).num_minutes().clamp(0, long - 1) / split } else { 0 };
+            let (begin, end) = if split > 0 && long > split {
+                (from + Duration::minutes(part * split), from + Duration::minutes(((part + 1) * split).min(long)))
+            } else {
+                (from, from + Duration::minutes(long))
+            };
+            let title = if split > 0 && long > split { format!("{name} (part {})", part + 1) } else { name.to_string() };
+            (part, title, begin.format("%Y-%m-%dT%H:%M:%S").to_string(), end.format("%Y-%m-%dT%H:%M:%S").to_string())
+        };
         if st.show.as_ref().map(|s| &s.key) == key.as_ref() {
+            // the same airing: its next part (the sound goes on into a new file at the same sample)
+            if let (Some(now), Some((name, from, minutes))) = (st.show.as_mut(), found.as_ref()) {
+                let (part, title, since, until) = part_of(name, *from, *minutes);
+                if part != now.part {
+                    self.tell_aircheck(crate::aircheck::Msg::ShowSplit { name: title.clone(), root: config.root(&self.data_dir), kbps: config.kbps });
+                    self.log(&format!("program recording: \"{title}\""));
+                    (now.part, now.name, now.since, now.until) = (part, title, since, until);
+                }
+            }
             return;
         }
         if let Some(old) = st.show.take() {
@@ -2411,16 +2435,15 @@ impl Engine {
             self.tell_aircheck(crate::aircheck::Msg::ShowEnd);
             self.log(&format!("program recording: \"{}\" over", old.name));
         }
-        let (Some((name, from, minutes)), Some(key)) = (found, key) else { return };
-        let until = (from + Duration::minutes(minutes as i64)).format("%Y-%m-%dT%H:%M:%S").to_string();
+        let (Some((show_name, from, minutes)), Some(key)) = (found, key) else { return };
+        let (part, name, since, until) = part_of(&show_name, from, minutes);
         let root = config.root(&self.data_dir);
-        let since = from.format("%Y-%m-%dT%H:%M:%S").to_string();
         let source = config.source.trim().to_string();
         *self.show_note.lock().unwrap() = None;
         if source.is_empty() {
             self.tell_aircheck(crate::aircheck::Msg::ShowStart { name: name.clone(), root, kbps: config.kbps, input: None });
             self.log(&format!("program recording: \"{name}\" (what the player plays)"));
-            st.show = Some(ShowNow { key, name, since, until, stop: None });
+            st.show = Some(ShowNow { key, part, name, since, until, stop: None });
             return;
         }
         // an input (the desk's program out): opened in a thread of its own (it can take a moment), which then starts the
@@ -2449,7 +2472,7 @@ impl Engine {
                 }
             }
         });
-        st.show = Some(ShowNow { key, name, since, until, stop: Some(stop_tx) });
+        st.show = Some(ShowNow { key, part, name, since, until, stop: Some(stop_tx) });
     }
 
     /// GET /api/program-recordings?date=YYYY-MM-DD (today by default): that day's program recordings, the days kept, the
@@ -2482,7 +2505,7 @@ impl Engine {
     }
 
     /// POST /api/program-recordings/settings `{enabled, timetable, shows: [{name, start, end, days}], source, keep_days,
-    /// kbps, folder}`. Takes effect at the next tick (a show on air now starts recording at once).
+    /// kbps, folder, split_minutes}`. Takes effect at the next tick (a show on air now starts recording at once).
     pub fn set_program_recordings(&self, body: &Value) -> ApiResult {
         let mut config = self.config.lock().map(|c| c.program_recordings.clone()).unwrap_or_default();
         if let Some(on) = body.get("enabled") {
@@ -2522,6 +2545,10 @@ impl Engine {
         }
         if let Some(kbps) = body.get("kbps") {
             config.kbps = kbps.as_u64().filter(|k| [64, 96, 128].contains(k)).ok_or_else(|| bad("kbps is 64, 96 or 128"))? as u32;
+        }
+        if let Some(split) = body.get("split_minutes") {
+            config.split_minutes = split.as_u64().filter(|m| *m <= 240)
+                .ok_or_else(|| bad("split_minutes is 0 (one file a show) to 240"))? as u32;
         }
         if let Some(folder) = body.get("folder") {
             config.folder = match folder {

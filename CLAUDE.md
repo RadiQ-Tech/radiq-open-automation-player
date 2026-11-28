@@ -172,7 +172,8 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - `python tools/program_recording_test.py` - program recordings (port 9332, ~3 min: one-minute shows at the minute's turn): off by
   default, wrong settings refused, a show on air recorded from the player's sound to its end with what played, the next
   from an input ("test-tone"), an input that can't open falls back to the player's sound (and says why), turned off ends it;
-  Tools › Program recordings (offscreen; `RADIQ_SHOTS` saves its pages as pictures): 15 checks.
+  a show saved in parts (`split_minutes`, a file a minute here) with no gap between them;
+  Tools › Program recordings (offscreen; `RADIQ_SHOTS` saves its pages as pictures): 16 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
   left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link
@@ -278,7 +279,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   program out). Shows: the station's own list + RadiQ Online's timetable (`Online::shows`); `aircheck::show_at` the longest
   covering now (overnight ones too). `Engine::watch_shows` (tick) starts/ends them; an input is opened in its own thread
   (`input::start` blocks) and falls back to the tap (`show_note`). Its .json is written at start and each minute
-  (`recording: true`). API GET /api/program-recordings, POST .../settings; the window's `program_recordings.py` (Tools).
+  (`recording: true`). `split_minutes` saves it in parts: `Msg::ShowSplit` finishes one take and opens the next at the same sample, the input kept. API GET /api/program-recordings, POST .../settings; the window's `program_recordings.py` (Tools).
 - The check before each break: `Engine::check_breaks` (its own thread, `main.rs`, every 15 s; config `break_check_minutes`,
   `break_check_alert`): `deck::check` decodes each file to its end (kept by modified time and size), `Online::break_contents`
   names a break's booked ads left out (not downloaded); `State::break_checks` in the status; the window's `break_banner`.

@@ -2,8 +2,9 @@
 settings refused; a show of the station's own list on air now recorded from what the player plays, to its end (the
 minute's turn), with what played in it listed and the song's sound in it; the next show recorded from an input (the
 built-in "test-tone": the tone's level, not the song's); an input that can't be opened: the player's sound instead,
-and why; turned off, the one under way ends; Tools › Program recordings (offscreen): the day's recordings and what played
-in each, the settings filled in, a show added and saved. About three minutes.
+and why; turned off, the one under way ends; a show saved in parts (one file a minute here) from an input, the next
+part beginning where the one before ended; Tools › Program recordings (offscreen): the day's recordings and what played
+in each, the settings filled in, a show added and saved. About five minutes.
 
     python tools/program_recording_test.py [engine exe]
 """
@@ -102,41 +103,43 @@ def window_checks(appdata, results):
     menu = [a.text() for a in window.menuBar().actions() for a in (a.menu().actions() if a.menu() else [])]
     dialog = w.program_recordings.ProgramRecordingsDialog(window)
     dialog.show()
-    shown = pump(lambda: dialog.table.rowCount() == 3)
+    shown = pump(lambda: dialog.table.rowCount() == 5)
     names = [dialog.table.item(r, 1).text() for r in range(dialog.table.rowCount())]
     played = dialog.table.item(0, 3).text() if dialog.table.rowCount() else ""
     spans = [dialog.table.item(r, 0).text() for r in range(dialog.table.rowCount())]
     results.append(check("Tools › Program recordings…: opens on Recordings, today's three listed (from…to, show, length, what played), "
                          "where they're saved, off said",
-                         "Program recordings…" in menu and shown and sorted(names) == ["Desk test", "Lost input", "Morning test"]
+                         "Program recordings…" in menu and shown and sorted(names) == ["Desk test", "Long show (part 1)", "Long show (part 2)", "Lost input", "Morning test"]
                          and dialog.tabs.currentIndex() == 0 and all(" to " in s for s in spans)
                          and "program recordings" in dialog.list_note.text()
-                         and any("song" in (dialog.table.item(r, 3).text()) for r in range(3)) and "Off" in dialog.state.text(),
+                         and any("song" in (dialog.table.item(r, 3).text()) for r in range(5)) and "Off" in dialog.state.text(),
                          (names, spans, played, dialog.state.text()[:80])))
     if SHOTS:
         dialog.tabs.setCurrentIndex(0)
         app.processEvents()
         dialog.grab().save(str(Path(SHOTS) / "program_recordings_list.png"))
     dialog.tabs.setCurrentIndex(1)
-    filled = (not dialog.enabled.isChecked() and dialog.shows_table.rowCount() == 3 and dialog.source.itemData(0) == ""
+    filled = (not dialog.enabled.isChecked() and dialog.shows_table.rowCount() == 1 and dialog.split.currentData() == 0 and dialog.source.itemData(0) == ""
               and dialog.quality.currentData() == 128 and dialog.keep.value() == 14 and dialog.timetable.isHidden()
               and dialog.folder_text.text().endswith("program recordings") and not dialog.default_folder.isEnabled())
-    results.append(check("...Shows and settings: the shows, what the player plays, 128 kbps, 14 days; the timetable only when linked",
+    results.append(check("...Shows and settings: the show, what the player plays, 128 kbps, one file a show, 14 days; the timetable only when linked",
                          filled, [dialog.shows_table.item(r, 0).text() for r in range(dialog.shows_table.rowCount())]))
     dialog.shows = [{"name": "The Morning Show", "start": "06:00", "end": "09:00", "days": [1, 2, 3, 4, 5]},
                     {"name": "Night Drive", "start": "22:00", "end": "02:00", "days": []}]
     dialog.draw_shows()
     dialog.enabled.setChecked(True)
     dialog.keep.setValue(30)
+    dialog.split.setCurrentIndex(dialog.split.findData(30))
     chosen = appdata / "Recorded shows"
     dialog.folder = str(chosen)
     dialog.show_folder()
     dialog.save()
     saved = pump(lambda: dialog.saved_note.text().startswith("Saved"))
     s = call("GET", "/program-recordings")[1]
-    results.append(check("...a show added and another folder chosen, saved: the engine has them, the next show said (06:00 or 22:00)",
+    results.append(check("...a show added, a file every 30 minutes and another folder chosen, saved: the engine has them, the next show said (06:00 or 22:00)",
                          saved and [x["name"] for x in s["settings"]["shows"]] == ["The Morning Show", "Night Drive"]
-                         and s["settings"]["keep_days"] == 30 and s["settings"]["enabled"]
+                         and s["settings"]["keep_days"] == 30 and s["settings"]["enabled"] and s["settings"]["split_minutes"] == 30
+                         and "6 MP3s of 30 minutes" in dialog.split_note.text()
                          and s["settings"]["folder"] == str(chosen) and chosen.is_dir() and dialog.default_folder.isEnabled()
                          and (s.get("next") or {}).get("name") in ("The Morning Show", "Night Drive")
                          and dialog.shows_table.item(0, 2).text() == "Mon to Fri",
@@ -233,6 +236,23 @@ def main():
         results.append(check("...its sound the player's (the song); turned off, the one under way ends",
                              bool(ended) and abs(heard - 0.24) < 0.05 and call("GET", "/status")[1].get("program_recording") is None,
                              (heard, c.get("seconds"))))
+        # a two-minute show saved a file a minute, from the input
+        long = [{"name": "Long show", "start": hm(m + timedelta(minutes=3)), "end": hm(m + timedelta(minutes=5))}]
+        code, _ = call("POST", "/program-recordings/settings", {"enabled": True, "shows": long, "source": "test-tone", "split_minutes": 1})
+        refused = call("POST", "/program-recordings/settings", {"split_minutes": 300})[0]
+        until(m + timedelta(minutes=5, seconds=5))
+        one, two = taken("Long show (part 1)") or {}, taken("Long show (part 2)") or {}
+        gap = None
+        if one.get("started") and two.get("started"):
+            gap = (datetime.fromisoformat(two["started"]) - datetime.fromisoformat(one["started"])).total_seconds() - one.get("seconds", 0)
+        levels = [level(x["file"], 3, x.get("seconds", 10) - 3) if x.get("file") else 0 for x in (one, two)]
+        results.append(check("saved in parts (a file a minute): part 1 and part 2, the second beginning where the first ended, both "
+                             "from the input (test-tone, 0.1), both finished; 300 minutes refused",
+                             code == 200 and refused == 400 and gap is not None and abs(gap) < 0.3
+                             and abs(two.get("seconds", 0) - 60) < 2 and all(abs(x - 0.1) < 0.03 for x in levels)
+                             and one.get("recording") is False and two.get("recording") is False,
+                             (one.get("started"), one.get("seconds"), two.get("started"), two.get("seconds"), gap, levels)))
+        call("POST", "/program-recordings/settings", {"enabled": False, "source": "", "split_minutes": 0})
         results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
         window_checks(work / "appdata", results)
     finally:

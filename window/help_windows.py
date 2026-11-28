@@ -187,7 +187,7 @@ itself. When two overlap (the news inside the morning show), the longer one is r
 plays has the music, ads and jingles, but a presenter talking on the mixing desk's mic isn't in it; connect the desk's
 program (record) output to the PC's line-in and choose that input. If it can't be opened, the player's own sound is
 recorded and the window says why. Kept 14 days (you can change it), in <i>program recordings</i> in the data folder or a folder you choose (<b>Save in</b> › Choose…);
-an hour at 128 kbps is about 60 MB.</p>
+an hour at 128 kbps is about 60 MB. <b>Save as</b>: one file for the whole show (a 3-hour show is one MP3 of about 180 MB), or a file every 15, 30 or 60 minutes, named (part 1), (part 2)…, one after the other without a gap.</p>
 <p>The <b>Schedule</b> tab lists what runs next first, the soonest at the top (today's, then the next days'); then
 items that don't run any more (their last day gone), then those turned off, in grey.</p>
 <p>The <b>Schedule</b> menu has everything about it: <i>Add to the schedule…</i> (Ctrl+E), <i>Show the schedule</i>,

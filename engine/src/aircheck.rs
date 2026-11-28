@@ -99,6 +99,9 @@ pub struct ShowConfig {
     pub kbps: u32,
     #[serde(default)]
     pub folder: Option<String>,
+    /// Save a show in parts of this many minutes (0: one file for the whole show).
+    #[serde(default)]
+    pub split_minutes: u32,
 }
 
 fn default_show_days() -> u32 {
@@ -112,7 +115,7 @@ fn default_show_kbps() -> u32 {
 impl Default for ShowConfig {
     fn default() -> Self {
         ShowConfig { enabled: false, timetable: true, shows: Vec::new(), source: String::new(), keep_days: default_show_days(),
-                     kbps: default_show_kbps(), folder: None }
+                     kbps: default_show_kbps(), folder: None, split_minutes: 0 }
     }
 }
 
@@ -181,6 +184,9 @@ pub enum Msg {
     ShowItem { title: String, file: String, start_time: String },
     /// It is over: finished at once.
     ShowEnd,
+    /// The next part of it (`ShowConfig::split_minutes`): this one finished and the next begun at the same sample, from the
+    /// same sound (an input stays open).
+    ShowSplit { name: String, root: PathBuf, kbps: u32 },
 }
 
 struct Take {
@@ -344,6 +350,23 @@ pub fn run(rate: u32, mut ring: rtrb::Consumer<f32>, messages: mpsc::Receiver<Ms
                     }
                 }
                 Ok(Msg::ShowEnd) => end_show(&mut show, rate, &log),
+                Ok(Msg::ShowSplit { name, root, kbps }) => {
+                    if let Some((old, input)) = show.take() {
+                        match old.finish(rate) {
+                            Ok(path) => log(&format!("program recorded: {}", path.display())),
+                            Err(e) => log(&format!("program recording: {e}")),
+                        }
+                        match open_take(&root, name, kbps, rate, 0) {
+                            Ok(t) => {
+                                let _ = t.about(rate, false);
+                                log(&format!("program recording: {}", t.path.display()));
+                                saved = std::time::Instant::now();
+                                show = Some((t, input));
+                            }
+                            Err(e) => log(&format!("program recording: {e}")),
+                        }
+                    }
+                }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     end_show(&mut show, rate, &log);
