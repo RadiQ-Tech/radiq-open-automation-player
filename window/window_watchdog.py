@@ -164,6 +164,8 @@ def supervise(args):
                 started = now
             last = now
             age = heartbeat_age()
+            if age is not None:   # the file may be the window before's: never older than this window
+                age = min(age, now - started)
             if now - started > START_GRACE and (age is None or age > HUNG_SECONDS):
                 if not restart_on():   # off: left as it is (it may come back by itself)
                     if not told_hung:
