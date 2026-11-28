@@ -5304,6 +5304,16 @@ class StudioWindow(QMainWindow):
         self.phone_checks = 0
         for widget in (self.phone_button, self.phone_divider):
             bar.addPermanentWidget(widget)
+        # program recordings: shown only while they are on (red while a show is being recorded); a click opens them
+        self.rec_button = QPushButton("")
+        self.rec_button.setFlat(True)
+        self.rec_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rec_button.clicked.connect(self.show_program_recordings)
+        self.rec_button.hide()
+        self.rec_divider = divider()
+        self.rec_divider.hide()
+        for widget in (self.rec_button, self.rec_divider):
+            bar.addPermanentWidget(widget)
         for widget in (self.online_button, self.online_divider, self.stream_label, divider(), self.mic_label, divider(),
                        self.output_label, divider(), self.engine_label, divider(), self.version_label, self.update_button):
             bar.addPermanentWidget(widget)
@@ -6476,6 +6486,26 @@ class StudioWindow(QMainWindow):
         self.to_hour.setStyleSheet(f"color: {theme.AMBER};" if left <= 60 else "")
         self.api.call("GET", "/status", done=self.show_status)
 
+    def show_program_recording(self, status):
+        """The status bar's light for program recordings: hidden while off; "● REC <show>" in red while one is recorded;
+        "○ Recording on" between shows."""
+        now = status.get("program_recording")
+        on = bool(status.get("program_recordings_on")) or bool(now)
+        self.rec_button.setVisible(on)
+        self.rec_divider.setVisible(on)
+        if not on:
+            return
+        if now:
+            until = (now.get("until") or "")[11:16]
+            self.rec_button.setText(f"● REC  {now.get('name')}")
+            self.rec_button.setStyleSheet(f"color: {theme.RED}; font-weight: 600; padding: 0 4px; border: none;")
+            self.rec_button.setToolTip(f"Recording the show {now.get('name')}" + (f" until {program_recordings.time_text(until)}" if until else "")
+                                       + ". Click to see the program recordings.")
+        else:
+            self.rec_button.setText("○ Recording on")
+            self.rec_button.setStyleSheet(f"color: {theme.TEXT_DIM}; padding: 0 4px; border: none;")
+            self.rec_button.setToolTip("Program recordings are on: each show is recorded when it starts. Click to see them.")
+
     def show_status(self, status, error):
         if error or not status:
             self.on_air_label.setStyleSheet(f"background: {theme.BUTTON}; color: {theme.TEXT_DIM};")
@@ -6534,6 +6564,7 @@ class StudioWindow(QMainWindow):
             self.stream_label.setText("Not streaming")
             self.stream_label.setStyleSheet("")
             self.stream_label.setToolTip("Settings → Streaming…")
+        self.show_program_recording(status)
         mics = {m.get("mic"): m for m in status.get("mics") or []}
         for number, button in enumerate(self.more_mics, 2):
             other = mics.get(number)

@@ -2897,6 +2897,7 @@ impl Engine {
             "script_dip_db": st.script_dip.map(|d| d.0),
             "break_checks": st.break_checks,
             "program_recording": st.show.as_ref().map(|s| json!({"name": s.name, "since": s.since, "until": s.until})),
+            "program_recordings_on": self.config.lock().map(|c| c.program_recordings.enabled).unwrap_or(false),
             "music": {
                 "enabled": music.enabled,
                 "clock": music.clock_at(wall).map(|c| c.name.clone()),
