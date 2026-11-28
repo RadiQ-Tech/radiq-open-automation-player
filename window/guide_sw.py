@@ -173,6 +173,16 @@ MB chache), pamoja na matangazo yaliyomo na yalipoanzia: ushahidi kwa mteja kwam
 moja linaanzia wapi kwenye rekodi. Break inayoanza wakati nyingine inapigwa iko kwenye rekodi hiyo hiyo, zote
 zimetajwa. Zinahifadhiwa siku 30, kisha zinafutwa (<i>Options › Schedule › Break recordings</i>: washa au
 zima, muda gani, folda nyingine). Rekodi ya kipindi si break na hairekodiwi, wala vitu vya Local.</p>
+<p><b>Rekodi za vipindi</b>: vipindi vizima vinarekodiwa vinaporushwa (kipindi cha asubuhi saa 12 hadi saa 3), MP3 moja kwa
+kila kipindi pamoja na orodha ya kila wimbo, tangazo na jingle vilivyomo na dakika vilipopigwa: kwa marudio, podcast, au
+ushahidi kwa mdhamini. <i>Tools › Program recordings…</i>: iwashe kwenye <b>Shows and settings</b> na uongeze vipindi vya
+kituo (jina, muda, siku; kinachoisha baada ya saa sita usiku kinarekodiwa hadi mwisho wake asubuhi). Player ikiwa
+imeunganishwa na RadiQ Online, kila kipindi kwenye ratiba yake kinaweza kurekodiwa chenyewe. Viwili vikipishana
+(habari ndani ya kipindi cha asubuhi), kirefu ndicho kinarekodiwa. <b>Record</b>: sauti ya player ina muziki, matangazo
+na jingle, lakini mtangazaji anayeongea kwenye mic ya mixer hayumo; unganisha program (record) output ya mixer kwenye
+line-in ya kompyuta na uchague input hiyo. Isipofunguka, sauti ya player inarekodiwa na dirisha linasema kwa nini.
+Zinahifadhiwa siku 14 (unaweza kubadilisha), kwenye folda <i>program recordings</i> ndani ya folda ya data; saa moja kwa
+128 kbps ni karibu MB 60.</p>
 <p>Tab ya <b>Schedule</b> inaorodhesha vitakavyopigwa kwanza, cha karibu zaidi juu (vya leo, kisha vya siku zinazofuata);
 kisha visivyopigwa tena (siku yao ya mwisho imepita), kisha vilivyozimwa, kwa rangi ya kijivu.</p>
 <p>Menyu ya <b>Schedule</b> ina kila kitu kuhusu ratiba: <i>Add to the schedule…</i> (Ctrl+E), <i>Show the schedule</i>,

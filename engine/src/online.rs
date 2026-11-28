@@ -503,6 +503,17 @@ impl Online {
         on_air(&self.stored.lock().unwrap().programs, at).map(|p| p.name.clone())
     }
 
+    /// The timetable's programs as shows to record (`aircheck::show_at`: the longest covering a moment, so a bulletin
+    /// inside a show doesn't cut its recording in three).
+    pub fn shows(&self) -> Vec<crate::aircheck::Show> {
+        self.stored.lock().unwrap().programs.iter().map(|p| crate::aircheck::Show {
+            name: p.name.clone(),
+            start: p.start.clone(),
+            end: p.end.clone(),
+            days: p.days.iter().filter_map(|d| DAYS.iter().position(|x| x == d).map(|i| i as u32 + 1)).collect(),
+        }).filter(|s| !s.days.is_empty()).collect()
+    }
+
     /// Mentions read on air (a script shown at `at`): each reported as aired then, as RadiQ Desktop does.
     pub fn aired(&self, key: &str, at: NaiveDateTime) {
         let rows: Vec<Value> = {

@@ -1,0 +1,245 @@
+"""Program recordings: whole shows as they air (--device null, port 9332, a temp data folder). Off by default; wrong
+settings refused; a show of the station's own list on air now recorded from what the player plays, to its end (the
+minute's turn), with what played in it listed and the song's sound in it; the next show recorded from an input (the
+built-in "test-tone": the tone's level, not the song's); an input that can't be opened: the player's sound instead,
+and why; turned off, the one under way ends; Tools › Program recordings (offscreen): the day's recordings and what played
+in each, the settings filled in, a show added and saved. About three minutes.
+
+    python tools/program_recording_test.py [engine exe]
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from e2e_test import EXE, check, tone  # noqa: E402
+
+PORT = 9332
+API = f"http://127.0.0.1:{PORT}/api"
+DATA_NAME = "RadiQ Player (development)"
+SHOTS = os.environ.get("RADIQ_SHOTS")   # a folder: the window's pages saved there as pictures
+KEEP = []
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def wait(condition, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        value = condition()
+        if value:
+            return value
+        time.sleep(0.5)
+    return None
+
+
+def until(moment):
+    """Sleeps until a wall-clock moment."""
+    left = (moment - datetime.now()).total_seconds()
+    if left > 0:
+        time.sleep(left)
+
+
+def level(file, start, end):
+    """The loudest peak in [start, end) seconds of a recording (the engine's waveform)."""
+    code, wave = call("GET", f"/waveform?points=400&file={urllib.parse.quote(file)}")
+    peaks = wave.get("peaks", []) if code == 200 else []
+    if not peaks:
+        return 0.0
+    per = len(peaks) / max(wave.get("seconds", 1), 0.1)
+    return round(max(peaks[int(start * per):int(end * per)] or [0]), 3)
+
+
+def taken(name):
+    return next((t for t in call("GET", "/program-recordings")[1].get("recordings", []) if t.get("name") == name), None)
+
+
+def window_checks(appdata, results):
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ["APPDATA"] = str(appdata)
+    (appdata / DATA_NAME).mkdir(parents=True)
+    (appdata / DATA_NAME / "window.json").write_text(json.dumps({"show_splash": False}))
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "window"))
+    import radiq_player_window as w
+    import theme
+    theme.use("dark")
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication(sys.argv)
+    w.StudioWindow.start_engine = lambda self: None
+    w.window_at_logon = lambda name=None: False
+    w.set_window_at_logon = lambda on, name=None: None
+    w.StudioWindow.set_start_with_windows = lambda self, on: self.start_with_windows.setChecked(False)
+    w.StudioWindow.show_start_with_windows = lambda self: self.start_with_windows.setChecked(False)
+    window = w.StudioWindow(f"http://127.0.0.1:{PORT}", None, w.options.load_window_settings(appdata / DATA_NAME / "window.json"))
+
+    def pump(condition, seconds=8.0):
+        end = time.time() + seconds
+        while time.time() < end:
+            app.processEvents()
+            if condition():
+                return True
+            time.sleep(0.03)
+        return False
+
+    pump(lambda: getattr(window, "engine_up", False))
+    menu = [a.text() for a in window.menuBar().actions() for a in (a.menu().actions() if a.menu() else [])]
+    dialog = w.program_recordings.ProgramRecordingsDialog(window)
+    dialog.show()
+    shown = pump(lambda: dialog.table.rowCount() == 3)
+    names = [dialog.table.item(r, 1).text() for r in range(dialog.table.rowCount())]
+    played = dialog.table.item(0, 3).text() if dialog.table.rowCount() else ""
+    results.append(check("Tools › Program recordings…: today's three listed (show, length, what played), Listen ready, off said",
+                         "Program recordings…" in menu and shown and sorted(names) == ["Desk test", "Lost input", "Morning test"]
+                         and any("song" in (dialog.table.item(r, 3).text()) for r in range(3)) and "Off" in dialog.state.text(),
+                         (names, played, dialog.state.text()[:80])))
+    if SHOTS:
+        dialog.tabs.setCurrentIndex(0)
+        app.processEvents()
+        dialog.grab().save(str(Path(SHOTS) / "program_recordings_list.png"))
+    dialog.tabs.setCurrentIndex(1)
+    filled = (not dialog.enabled.isChecked() and dialog.shows_table.rowCount() == 3 and dialog.source.itemData(0) == ""
+              and dialog.quality.currentData() == 128 and dialog.keep.value() == 14 and dialog.timetable.isHidden())
+    results.append(check("...Shows and settings: the shows, what the player plays, 128 kbps, 14 days; the timetable only when linked",
+                         filled, [dialog.shows_table.item(r, 0).text() for r in range(dialog.shows_table.rowCount())]))
+    dialog.shows = [{"name": "The Morning Show", "start": "06:00", "end": "09:00", "days": [1, 2, 3, 4, 5]},
+                    {"name": "Night Drive", "start": "22:00", "end": "02:00", "days": []}]
+    dialog.draw_shows()
+    dialog.enabled.setChecked(True)
+    dialog.keep.setValue(30)
+    dialog.save()
+    saved = pump(lambda: dialog.saved_note.text().startswith("Saved"))
+    s = call("GET", "/program-recordings")[1]
+    results.append(check("...a show added and saved: the engine has it, the next show said (06:00 or 22:00)",
+                         saved and [x["name"] for x in s["settings"]["shows"]] == ["The Morning Show", "Night Drive"]
+                         and s["settings"]["keep_days"] == 30 and s["settings"]["enabled"]
+                         and (s.get("next") or {}).get("name") in ("The Morning Show", "Night Drive")
+                         and dialog.shows_table.item(0, 2).text() == "Mon to Fri",
+                         (dialog.saved_note.text(), s.get("next"), s.get("now"))))
+    if SHOTS:
+        pump(lambda: False, 1.0)
+        dialog.grab().save(str(Path(SHOTS) / "program_recordings_settings.png"))
+    call("POST", "/program-recordings/settings", {"enabled": False})
+    dialog.close()
+    window.close()
+    KEEP.append(dict(locals()))
+
+
+def main():
+    work = Path(tempfile.mkdtemp(prefix="radiq_shows_"))
+    media, data = work / "media", work / "data"
+    media.mkdir()
+    data.mkdir()
+    tone(media / "song.wav", 240, amp=8000)   # 0.24 of full scale, longer than the test
+    (data / "config.json").write_text(json.dumps({"crossfade_seconds": 0, "trim_silence": False, "normalize_loudness": False,
+                                                  "limiter": False, "resume_on_start": False}), encoding="utf-8")
+    engine = subprocess.Popen([str(EXE), "--device", "null", "--data-dir", str(data), "--listen", f"127.0.0.1:{PORT}"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    results = []
+    try:
+        wait(lambda: call("GET", "/status")[0] == 200, 10)
+        first = call("GET", "/program-recordings")[1]
+        s = first.get("settings", {})
+        results.append(check("off by default; RadiQ Online's timetable used when linked; 14 days kept at 128 kbps; the test-tone input listed",
+                             s.get("enabled") is False and s.get("timetable") is True and s.get("keep_days") == 14 and s.get("kbps") == 128
+                             and first.get("recordings") == [] and first.get("now") is None and "test-tone" in first.get("inputs", []), s))
+        wrong = [call("POST", "/program-recordings/settings", body)[0] for body in (
+            {"shows": [{"name": "X", "start": "25:00", "end": "26:00"}]}, {"shows": [{"name": "X", "start": "06:00", "end": "06:00"}]},
+            {"shows": [{"name": "", "start": "06:00", "end": "07:00"}]}, {"shows": [{"name": "X", "start": "06:00", "end": "07:00", "days": [8]}]},
+            {"kbps": 100}, {"keep_days": 0})]
+        results.append(check("wrong settings refused: a time, a show ending as it starts, no name, a day, the bitrate, the days kept",
+                             wrong == [400] * 6, wrong))
+
+        # three one-minute shows in a row, from the start of a minute with time to spare
+        if datetime.now().second > 30:
+            until(datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=1, seconds=1))
+        m = datetime.now().replace(second=0, microsecond=0)
+        hm = lambda d: d.strftime("%H:%M")   # noqa: E731
+        shows = [{"name": "Morning test", "start": hm(m), "end": hm(m + timedelta(minutes=1))},
+                 {"name": "Desk test", "start": hm(m + timedelta(minutes=1)), "end": hm(m + timedelta(minutes=2))},
+                 {"name": "Lost input", "start": hm(m + timedelta(minutes=2)), "end": hm(m + timedelta(minutes=3)), "days": []}]
+        code, answer = call("POST", "/program-recordings/settings", {"enabled": True, "shows": shows, "source": ""})
+        results.append(check("turned on with three shows of the station's own: saved (config.json)",
+                             code == 200 and answer["settings"]["enabled"] and len(answer["settings"]["shows"]) == 3
+                             and json.loads((data / "config.json").read_text(encoding="utf-8"))["program_recordings"]["enabled"] is True,
+                             answer.get("settings")))
+        on = wait(lambda: call("GET", "/status")[1].get("program_recording"), 5)
+        call("POST", "/queue", {"files": [str(media / "song.wav")]})
+        call("POST", "/play")
+        listed = wait(lambda: taken("Morning test"), 5)
+        results.append(check("a show on air now: recorded at once (the status says so), listed while it records",
+                             bool(on) and on.get("name") == "Morning test" and bool(listed) and listed.get("recording") is True,
+                             (on, listed and {k: listed.get(k) for k in ("name", "recording")})))
+        # the input for the next show
+        call("POST", "/program-recordings/settings", {"source": "test-tone"})
+        until(m + timedelta(minutes=1, seconds=4))
+        a = taken("Morning test") or {}
+        took = (datetime.fromisoformat(a.get("started", "2000-01-01T00:00:00")[:19]) - m).total_seconds()
+        results.append(check("...it ends with its time (the minute's turn), the length right, the song that started in it listed",
+                             a.get("recording") is False and abs(took + a.get("seconds", 0) - 60) < 3
+                             and [Path(i.get("file", "")).name for i in a.get("items", [])] == ["song.wav"],
+                             {k: a.get(k) for k in ("started", "seconds", "recording")} | {"items": [i.get("title") for i in a.get("items", [])]}))
+        if a.get("file"):
+            heard = level(a["file"], 10, a.get("seconds", 30) - 5)
+            results.append(check("...its sound is what the player played (the song, 0.24)", abs(heard - 0.24) < 0.05, heard))
+        results.append(check("...in its own folder: program recordings/<date>/",
+                             Path(a.get("file", "")).parent.parent == data / "program recordings", a.get("file")))
+        now_b = call("GET", "/program-recordings")[1].get("now") or {}
+        results.append(check("the next show starts by itself as the first ends", now_b.get("name") == "Desk test", now_b))
+        # the next input can't be opened
+        call("POST", "/program-recordings/settings", {"source": "no such input here"})
+        until(m + timedelta(minutes=2, seconds=5))
+        b = taken("Desk test") or {}
+        if b.get("file"):
+            heard = level(b["file"], 5, b.get("seconds", 30) - 5)
+            results.append(check("...recorded from its input (test-tone, 0.1), not the song (0.24); finished at its end",
+                                 abs(heard - 0.1) < 0.03 and b.get("recording") is False, (heard, b.get("seconds"))))
+        else:
+            results.append(check("...recorded from its input", False, b))
+        lost = call("GET", "/program-recordings")[1]
+        results.append(check("an input that can't be opened: what the player plays instead, and why",
+                             (lost.get("now") or {}).get("name") == "Lost input" and "couldn't be opened" in (lost.get("note") or ""),
+                             (lost.get("now"), lost.get("note"))))
+        time.sleep(4)
+        call("POST", "/program-recordings/settings", {"enabled": False})
+        ended = wait(lambda: (taken("Lost input") or {}).get("recording") is False, 10)
+        c = taken("Lost input") or {}
+        heard = level(c["file"], 1, max(c.get("seconds", 3) - 1, 2)) if c.get("file") else 0
+        results.append(check("...its sound the player's (the song); turned off, the one under way ends",
+                             bool(ended) and abs(heard - 0.24) < 0.05 and call("GET", "/status")[1].get("program_recording") is None,
+                             (heard, c.get("seconds"))))
+        results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
+        window_checks(work / "appdata", results)
+    finally:
+        try:
+            call("POST", "/quit", {})
+        except OSError:
+            pass
+        try:
+            engine.wait(10)
+        except subprocess.TimeoutExpired:
+            engine.kill()
+        shutil.rmtree(work, ignore_errors=True)
+    passed = sum(1 for r in results if r)
+    print(f"\n{passed}/{len(results)} passed")
+    sys.exit(0 if passed == len(results) else 1)
+
+
+if __name__ == "__main__":
+    main()

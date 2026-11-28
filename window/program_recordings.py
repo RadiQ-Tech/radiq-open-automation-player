@@ -1,0 +1,432 @@
+"""Tools › Program recordings: whole shows recorded as they air (the engine's `aircheck` shows: GET/POST
+/api/program-recordings). The recordings a day at a time (Listen, Open the folder, what played in each), and the
+settings: on or off, the station's own shows (name, start, end, days), RadiQ Online's timetable, what is recorded (what
+the player plays, or an input: the desk's program out, with the presenter's mic), the quality and the days kept."""
+from pathlib import Path
+
+from PyQt6.QtCore import QEvent, QTime, Qt, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+                             QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
+                             QTimeEdit, QVBoxLayout, QWidget)
+
+import studio
+import theme
+
+DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+QUALITY = [(64, "64 kbps (about 30 MB an hour)"), (96, "96 kbps (about 45 MB an hour)"), (128, "128 kbps (about 60 MB an hour)")]
+
+
+def time_text(hhmm):
+    """"06:00" -> "6:00 AM"."""
+    try:
+        h, m = (int(x) for x in str(hhmm)[:5].split(":"))
+    except ValueError:
+        return str(hhmm)
+    return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def days_text(days):
+    days = sorted(set(days or []))
+    if not days or days == list(range(1, 8)):
+        return "Every day"
+    if days == [1, 2, 3, 4, 5]:
+        return "Mon to Fri"
+    if days == [6, 7]:
+        return "Sat and Sun"
+    return ", ".join(DAY_NAMES[d - 1] for d in days if 1 <= d <= 7)
+
+
+def show_text(show):
+    return f"{time_text(show.get('start'))} to {time_text(show.get('end'))}, {days_text(show.get('days')).lower()}"
+
+
+def button(text, slot, icon=None):
+    b = QPushButton(text)
+    if icon:
+        b.setIcon(theme.icon(icon))
+    b.setAutoDefault(False)
+    b.clicked.connect(slot)
+    return b
+
+
+class ShowDialog(QDialog):
+    """A show of the station's own: its name, start and end (an end before the start runs past midnight), its days."""
+
+    def __init__(self, parent, show=None):
+        super().__init__(parent)
+        show = show or {}
+        self.setWindowTitle("Edit a show" if show else "Add a show")
+        form = QFormLayout(self)
+        self.name = QLineEdit(show.get("name", ""))
+        self.name.setPlaceholderText("e.g. The Morning Show")
+        form.addRow("Name", self.name)
+        self.start, self.end = QTimeEdit(), QTimeEdit()
+        for edit, value, default in ((self.start, show.get("start"), "06:00"), (self.end, show.get("end"), "09:00")):
+            edit.setDisplayFormat("h:mm AP")
+            edit.setTime(QTime.fromString((value or default)[:5], "HH:mm"))
+        times = QHBoxLayout()
+        times.addWidget(self.start)
+        times.addWidget(QLabel("to"))
+        times.addWidget(self.end)
+        times.addStretch()
+        form.addRow("Time", times)
+        days = QHBoxLayout()
+        self.days = []
+        ticked = set(show.get("days") or range(1, 8))
+        for number, name in enumerate(DAY_NAMES, 1):
+            box = QCheckBox(name)
+            box.setChecked(number in ticked)
+            self.days.append(box)
+            days.addWidget(box)
+        form.addRow("Days", days)
+        note = QLabel("A show ending after midnight (10 PM to 2 AM) is recorded to its end the next morning.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        form.addRow(note)
+        self.error = QLabel("")
+        self.error.setStyleSheet(f"color:{theme.RED}")
+        self.error.hide()
+        form.addRow(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.check)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def value(self):
+        days = [n for n, box in enumerate(self.days, 1) if box.isChecked()]
+        return {"name": self.name.text().strip(), "start": self.start.time().toString("HH:mm"),
+                "end": self.end.time().toString("HH:mm"), "days": [] if len(days) == 7 else days}
+
+    def check(self):
+        v = self.value()
+        why = ("Give the show a name" if not v["name"] else "It ends when it starts" if v["start"] == v["end"]
+               else "Tick at least one day" if not any(b.isChecked() for b in self.days) else "")
+        if why:
+            self.error.setText("⚠ " + why)
+            self.error.show()
+            return
+        self.accept()
+
+
+class ProgramRecordingsDialog(QDialog):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.setWindowTitle("Program recordings")
+        self.resize(900, 700)
+        self.answer = {}
+        self.shows = []
+        layout = QVBoxLayout(self)
+        self.state = QLabel("")
+        self.state.setTextFormat(Qt.TextFormat.RichText)
+        self.state.setWordWrap(True)
+        layout.addWidget(self.state)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.build_list(), "Recordings")
+        self.tabs.addTab(self.build_settings(), "Shows and settings")
+        layout.addWidget(self.tabs, 1)
+        bottom = QHBoxLayout()
+        bottom.addStretch()
+        close = QPushButton("Close")
+        close.setAutoDefault(False)
+        close.clicked.connect(self.accept)
+        bottom.addWidget(close)
+        layout.addLayout(bottom)
+        self.load(None)
+
+    # --- the recordings
+    def build_list(self):
+        page = QWidget()
+        column = QVBoxLayout(page)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Day"))
+        self.day = QComboBox()
+        self.day.setMinimumWidth(150)
+        self.day.currentIndexChanged.connect(lambda _: self.load(self.day.currentData()))
+        top.addWidget(self.day)
+        top.addStretch()
+        top.addWidget(button("Open the folder", self.open_folder, "folder"))
+        column.addLayout(top)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Started", "Show", "Length", "What played"])
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        for col, width in ((0, 90), (1, 200), (2, 80)):
+            self.table.setColumnWidth(col, width)
+        self.table.doubleClicked.connect(lambda _: self.listen())
+        self.table.itemSelectionChanged.connect(self.chosen_changed)
+        column.addWidget(self.table, 1)
+        self.list_note = QLabel("")
+        self.list_note.setObjectName("muted")
+        self.list_note.setWordWrap(True)
+        column.addWidget(self.list_note)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.listen_button = button("Listen", self.listen, "play")
+        row.addWidget(self.listen_button)
+        column.addLayout(row)
+        return page
+
+    def load(self, day):
+        self.window.api.call("GET", "/program-recordings" + (f"?date={day}" if day else ""), done=self.loaded)
+
+    def loaded(self, answer, error):
+        if error or not isinstance(answer, dict):
+            self.state.setText(f"⚠ The engine didn't answer: {error or 'no answer'}")
+            return
+        first = not self.answer
+        self.answer = answer
+        days = sorted(set(answer.get("days") or []) | {answer.get("date")}, reverse=True)
+        self.day.blockSignals(True)
+        if [self.day.itemData(i) for i in range(self.day.count())] != days:
+            self.day.clear()
+            for d in days:
+                self.day.addItem(d, d)
+        self.day.setCurrentIndex(max(0, self.day.findData(answer.get("date"))))
+        self.day.blockSignals(False)
+        rows = answer.get("recordings") or []
+        self.table.setRowCount(len(rows))
+        for r, take in enumerate(rows):
+            items = take.get("items") or []
+            each = "\n".join(f"{studio.length_text(i.get('at_seconds'))}   {i.get('title') or Path(i.get('file') or '').name}" for i in items)
+            length = studio.length_text(take.get("seconds")) + ("  ● recording" if take.get("recording") else "")
+            played = f"{len(items)} item{'s' if len(items) != 1 else ''}: " + ", ".join(i.get("title") or "" for i in items[:6]) + (" …" if len(items) > 6 else "") if items else ""
+            for col, text in enumerate([(take.get("started") or "")[11:16], take.get("name") or "", length, played]):
+                cell = QTableWidgetItem(text)
+                cell.setData(Qt.ItemDataRole.UserRole, take.get("file"))
+                cell.setToolTip(f"Where each starts in the recording:\n{each}" if col == 3 and each else take.get("file") or "")
+                if col == 2 and take.get("recording"):
+                    cell.setForeground(QColor(theme.RED))
+                self.table.setItem(r, col, cell)
+        s = answer.get("settings") or {}
+        self.list_note.setText(f"{len(rows)} recording{'s' if len(rows) != 1 else ''} that day · kept {s.get('keep_days', 14)} days · "
+                               f"{answer.get('folder', '')}. Point at what played to see where each starts in the recording.")
+        self.chosen_changed()
+        self.show_state()
+        if first:
+            self.fill_settings(s)
+            if not s.get("enabled"):
+                self.tabs.setCurrentIndex(1)   # nothing recorded yet: where to turn it on
+
+    def show_state(self):
+        a = self.answer
+        s = a.get("settings") or {}
+        if not s.get("enabled"):
+            text = f"<span style='color:{theme.TEXT_DIM}'>○ Off: shows aren't recorded. Turn it on in Shows and settings.</span>"
+        elif a.get("now"):
+            text = (f"<span style='color:{theme.RED}'>● Recording now: <b>{a['now'].get('name')}</b></span>"
+                    f" <span style='color:{theme.TEXT_DIM}'>(since {time_text((a['now'].get('since') or '')[11:16])})</span>")
+        elif a.get("next"):
+            n = a["next"]
+            text = (f"<span style='color:{theme.GREEN}'>● On.</span> Next: <b>{n.get('name')}</b>, "
+                    f"{(n.get('at') or '')[:10]} at {time_text((n.get('at') or '')[11:16])}")
+        else:
+            text = f"<span style='color:{theme.AMBER}'>● On, but no show to record: add the station's shows in Shows and settings.</span>"
+        if a.get("note") and a.get("now"):
+            text += f"<br><span style='color:{theme.AMBER}'>⚠ {a['note']}</span>"
+        self.state.setText(text)
+
+    def chosen_file(self):
+        items = self.table.selectedItems()
+        if items:
+            return items[0].data(Qt.ItemDataRole.UserRole)
+        return self.table.item(0, 0).data(Qt.ItemDataRole.UserRole) if self.table.rowCount() == 1 else None
+
+    def chosen_changed(self):
+        self.listen_button.setEnabled(bool(self.chosen_file()))
+
+    def listen(self):
+        file = self.chosen_file()
+        if file:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(file))
+
+    def open_folder(self):
+        file = self.chosen_file()
+        folder = str(Path(file).parent) if file else self.answer.get("folder")
+        if folder and Path(folder).exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+        else:
+            self.list_note.setText("No recordings yet: the folder is made with the first.")
+
+    # --- the settings
+    def build_settings(self):
+        page = QWidget()
+        column = QVBoxLayout(page)
+        self.enabled = QCheckBox("Record shows as they air")
+        self.enabled.setStyleSheet("font-weight:600")
+        column.addWidget(self.enabled)
+        intro = QLabel("Each show is recorded from its start to its end into one MP3, with a list of every song, ad and jingle "
+                       "in it and the minute it played: for re-runs, podcasts, or a sponsor's proof.")
+        intro.setObjectName("muted")
+        intro.setWordWrap(True)
+        column.addWidget(intro)
+        column.addSpacing(8)
+        column.addWidget(QLabel("<b>The station's shows</b>"))
+        self.shows_table = QTableWidget(0, 3)
+        self.shows_table.setHorizontalHeaderLabels(["Show", "Time", "Days"])
+        self.shows_table.verticalHeader().hide()
+        self.shows_table.verticalHeader().setDefaultSectionSize(30)
+        self.shows_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.shows_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.shows_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.shows_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.shows_table.setColumnWidth(1, 200)
+        self.shows_table.setColumnWidth(2, 160)
+        self.shows_table.doubleClicked.connect(lambda _: self.edit_show())
+        self.shows_table.itemSelectionChanged.connect(self.show_buttons)
+        self.shows_table.setMinimumHeight(150)
+        # an empty list says what goes in it (over the table's empty space)
+        self.shows_empty = QLabel("No shows yet. Add the station's shows with their times and days, e.g. The Morning Show, "
+                                  "6:00 AM to 9:00 AM, Mon to Fri.", self.shows_table.viewport())
+        self.shows_empty.setObjectName("muted")
+        self.shows_empty.setWordWrap(True)
+        self.shows_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.shows_table.viewport().installEventFilter(self)
+        column.addWidget(self.shows_table, 1)
+        row = QHBoxLayout()
+        row.addWidget(button("Add a show…", self.add_show, "plus"))
+        self.edit_button = button("Edit…", self.edit_show, "edit")
+        self.remove_button = button("Remove", self.remove_show, "trash")
+        row.addWidget(self.edit_button)
+        row.addWidget(self.remove_button)
+        row.addStretch()
+        column.addLayout(row)
+        self.timetable = QCheckBox("Also record every program in RadiQ Online's timetable")
+        self.timetable_note = QLabel("")
+        self.timetable_note.setObjectName("muted")
+        self.timetable_note.setWordWrap(True)
+        column.addWidget(self.timetable)
+        column.addWidget(self.timetable_note)
+        column.addSpacing(8)
+        form = QFormLayout()
+        self.source = QComboBox()
+        self.source.setMinimumWidth(360)
+        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.source.setToolTip("What the player plays has the music, ads and jingles, and a presenter only if their mic goes through "
+                               "this player. A presenter on the desk's mic: record an input fed from the desk's program (or record) out.")
+        form.addRow("Record", self.source)
+        source_note = QLabel("A presenter talking on the mixing desk isn't in what the player plays: connect the desk's program "
+                             "(record) output to the PC's line-in and choose that input here.")
+        source_note.setObjectName("muted")
+        source_note.setWordWrap(True)
+        form.addRow("", source_note)
+        self.quality = QComboBox()
+        self.quality.setFixedWidth(260)
+        for kbps, text in QUALITY:
+            self.quality.addItem(text, kbps)
+        form.addRow("Quality", self.quality)
+        self.keep = QSpinBox()
+        self.keep.setFixedWidth(110)
+        self.keep.setRange(1, 365)
+        self.keep.setSuffix(" days")
+        form.addRow("Keep for", self.keep)
+        column.addLayout(form)
+        save_row = QHBoxLayout()
+        self.saved_note = QLabel("")
+        self.saved_note.setObjectName("muted")
+        save_row.addWidget(self.saved_note, 1)
+        self.save_button = QPushButton("Save")
+        self.save_button.setObjectName("primary")
+        self.save_button.setAutoDefault(False)
+        self.save_button.clicked.connect(self.save)
+        save_row.addWidget(self.save_button)
+        column.addLayout(save_row)
+        self.show_buttons()
+        return page
+
+    def fill_settings(self, s):
+        a = self.answer
+        self.enabled.setChecked(bool(s.get("enabled")))
+        self.timetable.setChecked(s.get("timetable", True) is not False)
+        linked = bool(a.get("linked"))
+        self.timetable.setVisible(linked)   # not linked: only the line saying it comes with the link
+        programs = a.get("timetable") or []
+        self.timetable_note.setText(
+            (f"{len(programs)} program{'s' if len(programs) != 1 else ''} in the timetable: "
+             + "; ".join(f"{p.get('name')} ({show_text(p)})" for p in programs[:4]) + (" …" if len(programs) > 4 else ""))
+            if linked and programs else "RadiQ Online is linked, but its timetable has no programs yet." if linked
+            else "Linked to RadiQ Online, this player can also record every program in its timetable by itself.")
+        self.source.clear()
+        self.source.addItem("What the player plays", "")
+        for name in a.get("inputs") or []:
+            if name != "test-tone" or s.get("source") == "test-tone":
+                self.source.addItem(f"Input: {name}", name)
+        if s.get("source") and self.source.findData(s.get("source")) < 0:
+            self.source.addItem(f"Input: {s['source']} (not found now)", s["source"])
+        self.source.setCurrentIndex(max(0, self.source.findData(s.get("source") or "")))
+        self.quality.setCurrentIndex(max(0, self.quality.findData(s.get("kbps", 128))))
+        self.keep.setValue(int(s.get("keep_days", 14)))
+        self.shows = [dict(x) for x in s.get("shows") or []]
+        self.draw_shows()
+
+    def eventFilter(self, watched, event):
+        if watched is self.shows_table.viewport() and event.type() == QEvent.Type.Resize:
+            self.shows_empty.setGeometry(watched.rect().adjusted(24, 0, -24, 0))
+        return super().eventFilter(watched, event)
+
+    def draw_shows(self):
+        self.shows.sort(key=lambda x: (x.get("start", ""), x.get("name", "")))
+        self.shows_table.setRowCount(len(self.shows))
+        for r, show in enumerate(self.shows):
+            for col, text in enumerate([show.get("name", ""), f"{time_text(show.get('start'))} to {time_text(show.get('end'))}",
+                                        days_text(show.get("days"))]):
+                self.shows_table.setItem(r, col, QTableWidgetItem(text))
+        self.shows_empty.setGeometry(self.shows_table.viewport().rect().adjusted(24, 0, -24, 0))
+        self.shows_empty.setVisible(not self.shows)
+        self.show_buttons()
+
+    def chosen_show(self):
+        rows = self.shows_table.selectionModel().selectedRows()
+        return rows[0].row() if rows else None
+
+    def show_buttons(self):
+        chosen = self.chosen_show() is not None
+        self.edit_button.setEnabled(chosen)
+        self.remove_button.setEnabled(chosen)
+
+    def add_show(self):
+        dialog = ShowDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.shows.append(dialog.value())
+            self.draw_shows()
+            self.saved_note.setText("Not saved yet: press Save.")
+
+    def edit_show(self):
+        row = self.chosen_show()
+        if row is None:
+            return
+        dialog = ShowDialog(self, self.shows[row])
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.shows[row] = dialog.value()
+            self.draw_shows()
+            self.saved_note.setText("Not saved yet: press Save.")
+
+    def remove_show(self):
+        row = self.chosen_show()
+        if row is not None:
+            del self.shows[row]
+            self.draw_shows()
+            self.saved_note.setText("Not saved yet: press Save.")
+
+    def body(self):
+        return {"enabled": self.enabled.isChecked(), "timetable": self.timetable.isChecked(), "shows": self.shows,
+                "source": self.source.currentData() or "", "kbps": self.quality.currentData(), "keep_days": self.keep.value()}
+
+    def save(self):
+        def done(answer, error):
+            if error or not isinstance(answer, dict):
+                self.saved_note.setText(f"⚠ Not saved: {error or 'no answer'}")
+                self.saved_note.setStyleSheet(f"color:{theme.RED}")
+                return
+            self.saved_note.setStyleSheet("")
+            self.saved_note.setText("Saved." + (" A show on air now is being recorded." if answer.get("now") else ""))
+            self.answer = answer
+            self.show_state()
+            self.load(self.day.currentData())
+
+        self.window.api.call("POST", "/program-recordings/settings", self.body(), done=done)

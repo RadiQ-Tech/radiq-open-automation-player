@@ -439,6 +439,17 @@ struct State {
     /// The events in the break being recorded (another one joining it is named too).
     recording_events: Vec<u64>,
     recordings_pruned: Option<Instant>,
+    /// The show being recorded now (`watch_shows`).
+    show: Option<ShowNow>,
+}
+
+/// A program recording under way: which airing (`key`: its name and start), and how to close its input.
+struct ShowNow {
+    key: String,
+    name: String,
+    since: String,
+    /// Ends the input's thread (an input recorded instead of the player's sound).
+    stop: Option<std::sync::mpsc::Sender<()>>,
 }
 
 /// What the music scheduler picks with (`Engine::picker`, `Engine::pick`).
@@ -496,6 +507,8 @@ pub struct Engine {
     streamers: Mutex<Vec<crate::stream::Streamer>>,
     /// The break recorder's messages (`aircheck::run`), once it runs.
     aircheck: Mutex<Option<std::sync::mpsc::Sender<crate::aircheck::Msg>>>,
+    /// Why a program recording isn't from its input (it couldn't be opened), for the window.
+    show_note: Arc<Mutex<Option<String>>>,
     /// Listening to the station's public stream: the address, the threshold and the listener.
     listener: Mutex<Option<(String, f64, Arc<crate::alerts::Listening>)>>,
     /// The title on air, for the streams (a server that connects later gets it too).
@@ -618,6 +631,7 @@ impl Engine {
             stream_shared: Mutex::new(Vec::new()),
             streamers: Mutex::new(Vec::new()),
             aircheck: Mutex::new(None),
+            show_note: Arc::new(Mutex::new(None)),
             listener: Mutex::new(None),
             on_air_title: Mutex::new(None),
             input: Mutex::new(input),
@@ -671,6 +685,7 @@ impl Engine {
                 recording_break: false,
                 recording_events: Vec::new(),
                 recordings_pruned: None,
+                show: None,
             }),
         });
         let volume = engine.config.lock().unwrap().volume;
@@ -967,6 +982,7 @@ impl Engine {
         self.loop_carts(&mut st);
         self.watch_script_dip(&mut st);
         self.watch_aircheck(&mut st);
+        self.watch_shows(&mut st);
         // a pause moved the mixer's waiting items later by as much (see Mixer::render): these too
         let paused = self.clock.paused_frames.load(Ordering::Acquire);
         let held = paused - st.paused_seen;
@@ -1093,6 +1109,10 @@ impl Engine {
         for play in played {
             self.log(&format!("on air: {} ({})", play.title, play.file));
             self.aircheck_item(st, &play);
+            if st.show.is_some() {
+                let title = self.online.ad_title(&play.file).unwrap_or_else(|| play.title.clone());
+                self.tell_aircheck(crate::aircheck::Msg::ShowItem { title, file: play.file.clone(), start_time: play.start_time.clone() });
+            }
             // a break from RadiQ Online: its proof of play
             if let Some(key) = play.event_id.and_then(|id| st.events.iter().find(|e| e.id == id))
                 .filter(|e| e.source.as_deref() == Some(crate::online::SOURCE)).and_then(|e| e.key.clone()) {
@@ -2356,7 +2376,167 @@ impl Engine {
             if gone > 0 {
                 self.log(&format!("break recordings: {gone} day(s) older than {} days deleted", config.keep_days));
             }
+            let shows = self.config.lock().map(|c| c.program_recordings.clone()).unwrap_or_default();
+            let gone = crate::aircheck::prune(&shows.root(&self.data_dir), shows.keep_days.max(1));
+            if gone > 0 {
+                self.log(&format!("program recordings: {gone} day(s) older than {} days deleted", shows.keep_days));
+            }
         }
+    }
+
+    /// The shows to record: the station's own list, and RadiQ Online's timetable when it is linked (and so asked).
+    fn shows(&self, config: &crate::aircheck::ShowConfig) -> Vec<crate::aircheck::Show> {
+        let mut shows = config.shows.clone();
+        if config.timetable && self.config.lock().map(|c| c.online.enabled).unwrap_or(false) {
+            shows.extend(self.online.shows());
+        }
+        shows
+    }
+
+    /// Each tick: the show on air now (`aircheck::show_at`) recorded from its start to its end; a new airing (another
+    /// show, or the same the next day) ends the one before. Turned off, the one under way ends.
+    fn watch_shows(&self, st: &mut State) {
+        let config = self.config.lock().map(|c| c.program_recordings.clone()).unwrap_or_default();
+        let found = if config.enabled { crate::aircheck::show_at(&self.shows(&config), Local::now().naive_local()) } else { None };
+        let key = found.as_ref().map(|(name, from, _)| format!("{name}|{from}"));
+        if st.show.as_ref().map(|s| &s.key) == key.as_ref() {
+            return;
+        }
+        if let Some(old) = st.show.take() {
+            if let Some(stop) = old.stop {
+                let _ = stop.send(());
+            }
+            self.tell_aircheck(crate::aircheck::Msg::ShowEnd);
+            self.log(&format!("program recording: \"{}\" over", old.name));
+        }
+        let (Some((name, from, _)), Some(key)) = (found, key) else { return };
+        let root = config.root(&self.data_dir);
+        let since = from.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let source = config.source.trim().to_string();
+        *self.show_note.lock().unwrap() = None;
+        if source.is_empty() {
+            self.tell_aircheck(crate::aircheck::Msg::ShowStart { name: name.clone(), root, kbps: config.kbps, input: None });
+            self.log(&format!("program recording: \"{name}\" (what the player plays)"));
+            st.show = Some(ShowNow { key, name, since, stop: None });
+            return;
+        }
+        // an input (the desk's program out): opened in a thread of its own (it can take a moment), which then starts the
+        // take; it can't be opened: the player's own sound instead, and why
+        let Some(sender) = self.aircheck.lock().unwrap().clone() else { return };
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let (rate, data_dir, note, kbps) = (self.clock.rate, self.data_dir.clone(), self.show_note.clone(), config.kbps);
+        let take_name = name.clone();
+        let _ = std::thread::Builder::new().name("radiq-show-input".into()).spawn(move || {
+            let (live, _unused) = rtrb::RingBuffer::<f32>::new(CHANNELS * 64);
+            let (record, consumer) = rtrb::RingBuffer::<f32>::new(rate as usize * CHANNELS * 4);
+            let shared = crate::input::LiveShared::new(0.0, 0.0);
+            shared.recording.store(true, Ordering::Relaxed);
+            match crate::input::start(&source, rate, crate::input::Rings { live, record }, shared) {
+                Ok(running) => {
+                    log_line(&data_dir, &format!("program recording: \"{take_name}\" from the input \"{}\"", running.name));
+                    let _ = sender.send(crate::aircheck::Msg::ShowStart { name: take_name, root, kbps, input: Some(consumer) });
+                    let _ = stop_rx.recv();   // until the show is over (or the engine ends)
+                    running.stop();
+                }
+                Err(e) => {
+                    let why = format!("the input \"{source}\" couldn't be opened ({e}): recording what the player plays instead");
+                    log_line(&data_dir, &format!("program recording: \"{take_name}\": {why}"));
+                    *note.lock().unwrap() = Some(why);
+                    let _ = sender.send(crate::aircheck::Msg::ShowStart { name: take_name, root, kbps, input: None });
+                }
+            }
+        });
+        st.show = Some(ShowNow { key, name, since, stop: Some(stop_tx) });
+    }
+
+    /// GET /api/program-recordings?date=YYYY-MM-DD (today by default): that day's program recordings, the days kept, the
+    /// settings, the show being recorded now, the next one, and the PC's inputs (to record the desk's output).
+    pub fn program_recordings(&self, query: &str) -> ApiResult {
+        let config = self.config.lock().map(|c| c.program_recordings.clone()).unwrap_or_default();
+        let root = config.root(&self.data_dir);
+        let day = query.split('&').find_map(|p| p.strip_prefix("date="))
+            .map(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map_err(|_| bad("date is YYYY-MM-DD")))
+            .transpose()?.unwrap_or_else(|| Local::now().date_naive());
+        let mut days: Vec<String> = std::fs::read_dir(&root).into_iter().flatten().flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| chrono::NaiveDate::parse_from_str(n, "%Y-%m-%d").is_ok()).collect();
+        days.sort();
+        let now = self.lock().show.as_ref().map(|s| json!({"name": s.name, "since": s.since}));
+        // the next airing to record, a week ahead (each minute's start)
+        let shows = self.shows(&config);
+        let here = Local::now().naive_local();
+        let next = (1..=7 * 24 * 60).map(|m| here + Duration::minutes(m)).find_map(|at| {
+            crate::aircheck::show_at(&shows, at).filter(|(_, from, _)| *from > here)
+                .map(|(name, from, long)| json!({"name": name, "at": from.format("%Y-%m-%dT%H:%M:%S").to_string(), "minutes": long}))
+        });
+        let linked = self.config.lock().map(|c| c.online.enabled).unwrap_or(false);
+        Ok(json!({"date": day.to_string(), "folder": root.to_string_lossy(), "days": days,
+                  "recordings": crate::aircheck::list(&root, day), "settings": config, "now": now,
+                  "next": if config.enabled { next } else { None }, "note": self.show_note.lock().unwrap().clone(),
+                  "linked": linked, "timetable": if linked { self.online.shows() } else { Vec::new() },
+                  "inputs": crate::input::list_inputs()}))
+    }
+
+    /// POST /api/program-recordings/settings `{enabled, timetable, shows: [{name, start, end, days}], source, keep_days,
+    /// kbps, folder}`. Takes effect at the next tick (a show on air now starts recording at once).
+    pub fn set_program_recordings(&self, body: &Value) -> ApiResult {
+        let mut config = self.config.lock().map(|c| c.program_recordings.clone()).unwrap_or_default();
+        if let Some(on) = body.get("enabled") {
+            config.enabled = on.as_bool().ok_or_else(|| bad("enabled is true or false"))?;
+        }
+        if let Some(on) = body.get("timetable") {
+            config.timetable = on.as_bool().ok_or_else(|| bad("timetable is true or false"))?;
+        }
+        if let Some(shows) = body.get("shows") {
+            let shows: Vec<crate::aircheck::Show> = serde_json::from_value(shows.clone())
+                .map_err(|_| bad("shows is a list of {name, start, end, days}"))?;
+            for s in &shows {
+                if s.name.trim().is_empty() {
+                    return Err(bad("each show needs a name"));
+                }
+                let (Some(start), Some(end)) = (crate::aircheck::minutes_of(&s.start), crate::aircheck::minutes_of(&s.end)) else {
+                    return Err(bad(format!("{}: its start and end are HH:MM", s.name.trim())));
+                };
+                if start == end {
+                    return Err(bad(format!("{}: it ends when it starts", s.name.trim())));
+                }
+                if s.days.iter().any(|d| !(1..=7).contains(d)) {
+                    return Err(bad(format!("{}: days are 1 (Monday) to 7 (Sunday)", s.name.trim())));
+                }
+            }
+            config.shows = shows.into_iter().map(|s| crate::aircheck::Show { name: s.name.trim().to_string(), ..s }).collect();
+        }
+        if let Some(source) = body.get("source") {
+            config.source = match source {
+                Value::Null => String::new(),
+                Value::String(s) => s.trim().to_string(),
+                _ => return Err(bad("source is an input's name, or empty for what the player plays")),
+            };
+        }
+        if let Some(days) = body.get("keep_days") {
+            config.keep_days = days.as_u64().filter(|d| (1..=365).contains(d)).ok_or_else(|| bad("keep_days is 1 to 365"))? as u32;
+        }
+        if let Some(kbps) = body.get("kbps") {
+            config.kbps = kbps.as_u64().filter(|k| [64, 96, 128].contains(k)).ok_or_else(|| bad("kbps is 64, 96 or 128"))? as u32;
+        }
+        if let Some(folder) = body.get("folder") {
+            config.folder = match folder {
+                Value::Null => None,
+                Value::String(f) if f.trim().is_empty() => None,
+                Value::String(f) => {
+                    std::fs::create_dir_all(f.trim()).map_err(|e| bad(format!("{}: {e}", f.trim())))?;
+                    Some(f.trim().to_string())
+                }
+                _ => return Err(bad("folder is a path, or null for the data folder")),
+            };
+        }
+        {
+            let mut c = self.config.lock().unwrap();
+            c.program_recordings = config;
+            c.save(&self.data_dir);
+        }
+        self.log("program recordings: settings changed");
+        self.program_recordings("")
     }
 
     /// GET /api/recordings?date=YYYY-MM-DD (today by default): that day's break recordings, oldest first, and the days kept.
@@ -2685,6 +2865,7 @@ impl Engine {
             "carts_playing": carts_on,
             "script_dip_db": st.script_dip.map(|d| d.0),
             "break_checks": st.break_checks,
+            "program_recording": st.show.as_ref().map(|s| json!({"name": s.name, "since": s.since})),
             "music": {
                 "enabled": music.enabled,
                 "clock": music.clock_at(wall).map(|c| c.name.clone()),
