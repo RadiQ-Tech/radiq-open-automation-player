@@ -248,7 +248,7 @@ class ProgramRecordingsDialog(QDialog):
                     seconds = max(seconds or 0, (datetime.now() - datetime.fromisoformat(take.get("started"))).total_seconds())
                 except (TypeError, ValueError):
                     pass
-            length = studio.length_text(seconds) + ("  ● recording" if take.get("recording") else "")
+            length = studio.length_text(seconds) + ("  ● recording" if take.get("recording") else "  ⚠ cut short" if take.get("cut_short") else "")
             played = f"{len(items)} item{'s' if len(items) != 1 else ''}: " + ", ".join(i.get("title") or "" for i in items[:6]) + (" …" if len(items) > 6 else "") if items else ""
             span = span_text(take.get("started"), take.get("seconds"))
             if take.get("recording"):
@@ -259,6 +259,10 @@ class ProgramRecordingsDialog(QDialog):
                 cell.setToolTip(f"Where each starts in the recording:\n{each}" if col == 3 and each else take.get("file") or "")
                 if col == 2 and take.get("recording"):
                     cell.setForeground(QColor(theme.RED))
+                elif col == 2 and take.get("cut_short"):
+                    cell.setForeground(QColor(theme.AMBER))
+                    cell.setToolTip("The player stopped or restarted while this was recording: it ends there. "
+                                    "The show went on in a new recording when the player was back.")
                 self.table.setItem(r, col, cell)
             # the row's own Listen, in a holder so the button keeps its size inside the cell
             holder = QWidget()

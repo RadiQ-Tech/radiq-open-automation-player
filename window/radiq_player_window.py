@@ -6308,7 +6308,9 @@ class StudioWindow(QMainWindow):
                 self.engine_process = subprocess.Popen([str(exe), "--supervise"], creationflags=detached, **options)
         else:
             self.engine_process = subprocess.Popen([str(exe), "--supervise"], start_new_session=True, **options)
-        self.footer.setText(f"Started the engine: {exe}")
+        # the path in the tooltip: in the text it took the status bar's room (and showed only its middle)
+        self.footer.setText("Started the engine")
+        self.footer.setToolTip(str(exe))
 
     # --- settings and help ---
 
