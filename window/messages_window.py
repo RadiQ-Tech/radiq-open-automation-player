@@ -58,6 +58,8 @@ class Message:
         self.text = (event.get("text") or "").strip() if self.kind == "sms" else onair_phone.call_text(event)
         self.new = new
         self.programme = None
+        # a call RadiQ OnAir recorded (said on the call, or by a later "call.recording" event): Play next
+        self.recording = self.kind == "call" and bool(event.get("recording"))
 
     @property
     def missed(self):
@@ -164,9 +166,17 @@ class Inbox:
             message.programme = programmes.of(message)
 
     def add(self, events, new=True):
-        """Events from the feed (oldest first); returns the messages added. Ids already seen are skipped."""
+        """Events from the feed (oldest first); returns the messages added. Ids already seen are skipped. A call's
+        recording that comes after the call marks it (`recorded` lists those)."""
         added = []
+        self.recorded = []
         for event in events or []:
+            if event.get("type") == "call.recording" and event.get("call"):
+                for message in self.messages + added:
+                    if message.id == event.get("call") and not message.recording:
+                        message.recording = True
+                        self.recorded.append(message)
+                continue
             if not is_message(event) or event.get("id") in self.ids:
                 continue
             message = Message(event, new=new)
@@ -307,7 +317,7 @@ def call_glyph(colour, size=14):
 class MessageCard(QFrame):
     """One SMS or call. Clicking a new one marks it read."""
 
-    def __init__(self, message, text_size, on_click):
+    def __init__(self, message, text_size, on_click, on_play=None):
         super().__init__()
         self.message = message
         self.on_click = on_click
@@ -370,6 +380,14 @@ class MessageCard(QFrame):
             self.body.setStyleSheet(f"color: {colour};")
             row.addWidget(self.body)
             row.addStretch()
+            self.play = None
+            if message.recording and on_play:
+                # the call's recording, put next in the queue to play on air (from RadiQ Online)
+                self.play = QPushButton("Play next")
+                self.play.setIcon(theme.icon("play-next"))
+                self.play.setToolTip("Put the call's recording next in the queue, to play it on air")
+                self.play.clicked.connect(lambda: on_play(self))
+                row.addWidget(self.play)
             column.addLayout(row)
         layout.addLayout(column, 1)
         self.refresh()
@@ -550,6 +568,8 @@ class MessagesWindow(QDialog):
             self.insert_cards(added)
         else:
             self.show_state()
+        if self.inbox.recorded:
+            self.show_messages()     # a call's recording came: its Play next
         if any(message.new for message in added):
             self.unread_changed.emit(self.inbox.unread)
 
@@ -572,7 +592,7 @@ class MessagesWindow(QDialog):
             card.deleteLater()
         self.cards = []
         for message in self.shown_messages():
-            card = MessageCard(message, self.text_size, self.on_card_clicked)
+            card = MessageCard(message, self.text_size, self.on_card_clicked, self.play_recording)
             self.list_layout.insertWidget(self.list_layout.count() - 3, card)
             self.cards.append(card)
         self.show_state()
@@ -584,7 +604,7 @@ class MessagesWindow(QDialog):
             if message not in shown:
                 continue
             position = shown.index(message)
-            card = MessageCard(message, self.text_size, self.on_card_clicked)
+            card = MessageCard(message, self.text_size, self.on_card_clicked, self.play_recording)
             self.list_layout.insertWidget(position, card)
             self.cards.insert(position, card)
         kept = set(id(m) for m in self.inbox.messages)
@@ -678,6 +698,27 @@ class MessagesWindow(QDialog):
     def on_programme_chosen(self, index):
         self.programme = self.programme_box.itemData(index)
         self.show_messages()
+
+    # --- a call's recording ---
+
+    def play_recording(self, card):
+        """Play next: the call's recording from RadiQ Online (through the engine), then next in the queue."""
+        call_id = card.message.id
+        card.play.setEnabled(False)
+        self.summary.setText("Getting the call's recording from RadiQ Online…")
+
+        def queued(_answer, error):
+            card.play.setEnabled(True)
+            self.summary.setText(f"⚠ {error}" if error else f"The call from {card.message.sender} is next in the queue")
+
+        def got(answer, error):
+            if error or not (answer or {}).get("path"):
+                card.play.setEnabled(True)
+                self.summary.setText(f"⚠ The recording didn't come: {error or 'no recording'}")
+                return
+            self.window.api.call("POST", "/queue", {"files": [answer["path"]], "next": True}, queued)
+
+        self.window.api.call("GET", f"/online/phone/recordings/{call_id}", done=got, timeout=130000)
 
     # --- read / unread ---
 
