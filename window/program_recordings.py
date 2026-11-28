@@ -9,8 +9,9 @@ from datetime import datetime, timedelta
 from PyQt6.QtCore import QEvent, QTime, Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
-                             QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
+                             QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                              QTimeEdit, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import QApplication, QFrame
 
 import studio
 import theme
@@ -138,7 +139,9 @@ class ProgramRecordingsDialog(QDialog):
         super().__init__(window)
         self.window = window
         self.setWindowTitle("Program recordings")
-        self.resize(900, 700)
+        screen = (window.screen() if window else None) or QApplication.primaryScreen()
+        high = screen.availableGeometry().height() - 60 if screen else 700
+        self.resize(900, max(480, min(700, high)))
         self.answer = {}
         self.shows = []
         layout = QVBoxLayout(self)
@@ -241,7 +244,10 @@ class ProgramRecordingsDialog(QDialog):
     def show_state(self):
         a = self.answer
         s = a.get("settings") or {}
-        if not s.get("enabled"):
+        ticked = getattr(self, "enabled", None) is not None and self.enabled.isChecked()
+        if not s.get("enabled") and ticked:
+            text = f"<span style='color:{theme.AMBER}'>○ Not on yet: press Save (Shows and settings) to start recording shows.</span>"
+        elif not s.get("enabled"):
             text = f"<span style='color:{theme.TEXT_DIM}'>○ Off: shows aren't recorded. Turn it on in Shows and settings.</span>"
         elif a.get("now"):
             now = a["now"]
@@ -282,13 +288,25 @@ class ProgramRecordingsDialog(QDialog):
 
     # --- the settings
     def build_settings(self):
+        # the settings scroll on a small screen; Save stays at the bottom, always in view
         page = QWidget()
-        column = QVBoxLayout(page)
+        outer = QVBoxLayout(page)
+        scroll = QScrollArea()
+        scroll.setObjectName("plain_scroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        body.setObjectName("plain_body")
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 8, 0)
         self.enabled = QCheckBox("Record shows as they air")
         self.enabled.setStyleSheet("font-weight:600")
         column.addWidget(self.enabled)
-        intro = QLabel("Each show is recorded from its start to its end into one MP3, with a list of every song, ad and jingle "
-                       "in it and the minute it played: for re-runs, podcasts, or a sponsor's proof.")
+        intro = QLabel("Each show is recorded from its start to its end as MP3 (one file, or a file every 15 to 60 minutes: "
+                       "Save as), with a list of every song, ad and jingle in it and the minute it played: for re-runs, "
+                       "podcasts, or a sponsor's proof.")
         intro.setObjectName("muted")
         intro.setWordWrap(True)
         column.addWidget(intro)
@@ -306,7 +324,8 @@ class ProgramRecordingsDialog(QDialog):
         self.shows_table.setColumnWidth(2, 160)
         self.shows_table.doubleClicked.connect(lambda _: self.edit_show())
         self.shows_table.itemSelectionChanged.connect(self.show_buttons)
-        self.shows_table.setMinimumHeight(150)
+        self.shows_table.setMinimumHeight(130)
+        self.shows_table.setMaximumHeight(190)
         # an empty list says what goes in it (over the table's empty space)
         self.shows_empty = QLabel("No shows yet. Add the station's shows with their times and days, e.g. The Morning Show, "
                                   "6:00 AM to 9:00 AM, Mon to Fri.", self.shows_table.viewport())
@@ -314,7 +333,7 @@ class ProgramRecordingsDialog(QDialog):
         self.shows_empty.setWordWrap(True)
         self.shows_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.shows_table.viewport().installEventFilter(self)
-        column.addWidget(self.shows_table, 1)
+        column.addWidget(self.shows_table)
         row = QHBoxLayout()
         row.addWidget(button("Add a show…", self.add_show, "plus"))
         self.edit_button = button("Edit…", self.edit_show, "edit")
@@ -373,6 +392,7 @@ class ProgramRecordingsDialog(QDialog):
         self.keep.setSuffix(" days")
         form.addRow("Keep for", self.keep)
         column.addLayout(form)
+        column.addStretch(1)
         save_row = QHBoxLayout()
         self.saved_note = QLabel("")
         self.saved_note.setObjectName("muted")
@@ -382,11 +402,32 @@ class ProgramRecordingsDialog(QDialog):
         self.save_button.setAutoDefault(False)
         self.save_button.clicked.connect(self.save)
         save_row.addWidget(self.save_button)
-        column.addLayout(save_row)
+        outer.addLayout(save_row)
         self.show_buttons()
+        # a change not saved yet is said, and the line at the top follows the tick
+        self.filling = False
+        self.enabled.toggled.connect(lambda _: self.changed())
+        self.timetable.toggled.connect(lambda _: self.changed())
+        for box in (self.source, self.quality, self.split):
+            box.currentIndexChanged.connect(lambda _: self.changed())
+        self.keep.valueChanged.connect(lambda _: self.changed())
         return page
 
+    def changed(self):
+        if self.filling:
+            return
+        self.saved_note.setStyleSheet(f"color:{theme.AMBER}")
+        self.saved_note.setText("Not saved yet: press Save.")
+        self.show_state()
+
     def fill_settings(self, s):
+        self.filling = True
+        try:
+            self.fill(s)
+        finally:
+            self.filling = False
+
+    def fill(self, s):
         a = self.answer
         self.enabled.setChecked(bool(s.get("enabled")))
         self.timetable.setChecked(s.get("timetable", True) is not False)
@@ -448,7 +489,7 @@ class ProgramRecordingsDialog(QDialog):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.shows.append(dialog.value())
             self.draw_shows()
-            self.saved_note.setText("Not saved yet: press Save.")
+            self.changed()
 
     def edit_show(self):
         row = self.chosen_show()
@@ -458,14 +499,14 @@ class ProgramRecordingsDialog(QDialog):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.shows[row] = dialog.value()
             self.draw_shows()
-            self.saved_note.setText("Not saved yet: press Save.")
+            self.changed()
 
     def remove_show(self):
         row = self.chosen_show()
         if row is not None:
             del self.shows[row]
             self.draw_shows()
-            self.saved_note.setText("Not saved yet: press Save.")
+            self.changed()
 
     def explain_split(self):
         minutes = self.split.currentData() or 0
@@ -479,6 +520,7 @@ class ProgramRecordingsDialog(QDialog):
     def show_folder(self):
         self.folder_text.setText(self.folder or self.answer.get("default_folder") or self.answer.get("folder") or "")
         self.folder_text.setToolTip(self.folder_text.text())
+        self.folder_text.setCursorPosition(0)
         self.default_folder.setEnabled(bool(self.folder))
 
     def choose_folder(self):
@@ -486,12 +528,12 @@ class ProgramRecordingsDialog(QDialog):
         if folder:
             self.folder = str(Path(folder))
             self.show_folder()
-            self.saved_note.setText("Not saved yet: press Save.")
+            self.changed()
 
     def use_default_folder(self):
         self.folder = None
         self.show_folder()
-        self.saved_note.setText("Not saved yet: press Save.")
+        self.changed()
 
     def body(self):
         return {"enabled": self.enabled.isChecked(), "timetable": self.timetable.isChecked(), "shows": self.shows,
