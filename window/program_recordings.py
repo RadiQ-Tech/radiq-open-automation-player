@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from PyQt6.QtCore import QEvent, QTime, Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
-from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
                              QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                              QTimeEdit, QVBoxLayout, QWidget)
 from PyQt6.QtWidgets import QApplication, QFrame
@@ -19,7 +19,7 @@ import theme
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 SPLITS = [(0, "One file for the whole show"), (15, "A file every 15 minutes"), (30, "A file every 30 minutes"),
           (60, "A file every 60 minutes")]
-QUALITY = [(64, "64 kbps (about 30 MB an hour)"), (96, "96 kbps (about 45 MB an hour)"), (128, "128 kbps (about 60 MB an hour)")]
+QUALITY = [(64, "64 kbps (30 MB an hour)"), (96, "96 kbps (45 MB an hour)"), (128, "128 kbps (60 MB an hour)")]
 
 
 def time_text(hhmm):
@@ -324,8 +324,8 @@ class ProgramRecordingsDialog(QDialog):
         self.shows_table.setColumnWidth(2, 160)
         self.shows_table.doubleClicked.connect(lambda _: self.edit_show())
         self.shows_table.itemSelectionChanged.connect(self.show_buttons)
-        self.shows_table.setMinimumHeight(130)
-        self.shows_table.setMaximumHeight(190)
+        self.shows_table.setMinimumHeight(110)
+        self.shows_table.setMaximumHeight(150)
         # an empty list says what goes in it (over the table's empty space)
         self.shows_empty = QLabel("No shows yet. Add the station's shows with their times and days, e.g. The Morning Show, "
                                   "6:00 AM to 9:00 AM, Mon to Fri.", self.shows_table.viewport())
@@ -349,17 +349,22 @@ class ProgramRecordingsDialog(QDialog):
         column.addWidget(self.timetable)
         column.addWidget(self.timetable_note)
         column.addSpacing(8)
-        form = QFormLayout()
+        # what is recorded, where it goes, and how: compact, so the whole page fits without scrolling
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
         self.source = QComboBox()
         self.source.setFixedWidth(420)
         self.source.setToolTip("What the player plays has the music, ads and jingles, and a presenter only if their mic goes through "
                                "this player. A presenter on the desk's mic: record an input fed from the desk's program (or record) out.")
-        form.addRow("Record", self.source)
-        source_note = QLabel("A presenter talking on the mixing desk isn't in what the player plays: connect the desk's program "
-                             "(record) output to the PC's line-in and choose that input here.")
+        grid.addWidget(QLabel("Record"), 0, 0)
+        grid.addWidget(self.source, 0, 1, Qt.AlignmentFlag.AlignLeft)
+        source_note = QLabel("A presenter on the mixing desk's mic isn't in what the player plays: connect the desk's program "
+                             "(record) output to the PC's line-in and choose that input.")
         source_note.setObjectName("muted")
         source_note.setWordWrap(True)
-        form.addRow("", source_note)
+        grid.addWidget(source_note, 1, 1)
         # where the recordings go: the data folder's "program recordings", or one the station picks (another drive...)
         self.folder = None
         folder_row = QHBoxLayout()
@@ -370,28 +375,37 @@ class ProgramRecordingsDialog(QDialog):
         self.default_folder = button("Default", self.use_default_folder)
         self.default_folder.setToolTip("The player's own data folder (program recordings)")
         folder_row.addWidget(self.default_folder)
-        form.addRow("Save in", folder_row)
-        self.quality = QComboBox()
-        self.quality.setFixedWidth(260)
-        for kbps, text in QUALITY:
-            self.quality.addItem(text, kbps)
-        form.addRow("Quality", self.quality)
+        grid.addWidget(QLabel("Save in"), 2, 0)
+        grid.addLayout(folder_row, 2, 1)
         self.split = QComboBox()
-        self.split.setFixedWidth(260)
         for minutes, text in SPLITS:
             self.split.addItem(text, minutes)
-        form.addRow("Save as", self.split)
+        self.quality = QComboBox()
+        for kbps, text in QUALITY:
+            self.quality.addItem(text, kbps)
+        self.keep = QSpinBox()
+        self.keep.setFixedWidth(120)
+        self.keep.setRange(1, 365)
+        self.keep.setSuffix(" days")
+        how = QHBoxLayout()
+        how.addWidget(self.split)
+        how.addSpacing(14)
+        how.addWidget(QLabel("Quality"))
+        how.addSpacing(6)
+        how.addWidget(self.quality)
+        how.addSpacing(14)
+        how.addWidget(QLabel("Keep for"))
+        how.addSpacing(6)
+        how.addWidget(self.keep)
+        how.addStretch()
+        grid.addWidget(QLabel("Save as"), 3, 0)
+        grid.addLayout(how, 3, 1)
         self.split_note = QLabel("")
         self.split_note.setObjectName("muted")
         self.split_note.setWordWrap(True)
-        form.addRow("", self.split_note)
+        grid.addWidget(self.split_note, 4, 1)
         self.split.currentIndexChanged.connect(lambda _: self.explain_split())
-        self.keep = QSpinBox()
-        self.keep.setFixedWidth(130)
-        self.keep.setRange(1, 365)
-        self.keep.setSuffix(" days")
-        form.addRow("Keep for", self.keep)
-        column.addLayout(form)
+        column.addLayout(grid)
         column.addStretch(1)
         save_row = QHBoxLayout()
         self.saved_note = QLabel("")
