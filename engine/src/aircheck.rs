@@ -437,17 +437,36 @@ pub fn run(rate: u32, mut ring: rtrb::Consumer<f32>, messages: mpsc::Receiver<Ms
 }
 
 /// The recordings of one day, oldest first: each `{file, name, started, seconds, items}`.
+/// A take still marked recording whose .json hasn't been rewritten for this long was cut short (it is rewritten each
+/// minute while it records).
+const STALE: Duration = Duration::from_secs(150);
+
 pub fn list(root: &Path, day: NaiveDate) -> Vec<Value> {
     let folder = root.join(day.format("%Y-%m-%d").to_string());
     let mut found: Vec<Value> = std::fs::read_dir(&folder).into_iter().flatten().flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("json")))
         .filter_map(|e| {
+            let about_written = e.metadata().and_then(|m| m.modified()).ok();
             let mut about: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
             let mp3 = e.path().with_extension("mp3");
             if !mp3.exists() {
                 return None;
             }
             about["file"] = json!(mp3.to_string_lossy());
+            // still marked recording but its .json not kept up: cut short (the engine stopped or restarted in it); its
+            // length is to the MP3's last write (closed then, so its time is right)
+            if about["recording"].as_bool() == Some(true) && about_written.is_some_and(|w| w.elapsed().is_ok_and(|e| e > STALE)) {
+                if let Some(written) = std::fs::metadata(&mp3).and_then(|m| m.modified()).ok() {
+                    let last = chrono::DateTime::<Local>::from(written).naive_local();
+                    let started = about["started"].as_str().and_then(|s| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").ok());
+                    if let Some(started) = started {
+                        let seconds = ((last - started).num_milliseconds() as f64 / 1000.0).max(about["seconds"].as_f64().unwrap_or(0.0));
+                        about["seconds"] = json!((seconds * 10.0).round() / 10.0);
+                    }
+                }
+                about["recording"] = json!(false);
+                about["cut_short"] = json!(true);
+            }
             Some(about)
         })
         .collect();

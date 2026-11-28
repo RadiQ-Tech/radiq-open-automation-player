@@ -273,6 +273,21 @@ def main():
                              and one.get("recording") is False and two.get("recording") is False,
                              (one.get("started"), one.get("seconds"), two.get("started"), two.get("seconds"), gap, levels)))
         call("POST", "/program-recordings/settings", {"enabled": False, "source": "", "split_minutes": 0})
+        # a take the engine stopped in (killed, restarted): its .json says recording but isn't kept up; listed as cut short,
+        # its length to the MP3's last write
+        day = Path(call("GET", "/program-recordings")[1]["folder"]) / datetime.now().date().isoformat()
+        started = datetime.now() - timedelta(minutes=20)
+        stale = day / "cut-short-test.json"
+        stale.write_text(json.dumps({"name": "Cut short", "started": started.strftime("%Y-%m-%dT%H:%M:%S.000"), "seconds": 60.0,
+                                     "items": [], "recording": True}), encoding="utf-8")
+        (day / "cut-short-test.mp3").write_bytes(bytes(1000))
+        os.utime(stale, (time.time() - 600, time.time() - 600))
+        os.utime(day / "cut-short-test.mp3", (time.time() - 300, (started + timedelta(minutes=15)).timestamp()))
+        cut = taken("Cut short") or {}
+        for gone in ("cut-short-test.json", "cut-short-test.mp3"):
+            (day / gone).unlink()
+        results.append(check("a take cut short (its .json not kept up): not recording, cut short, its length to the MP3's last write (15 min)",
+                             cut.get("recording") is False and cut.get("cut_short") is True and abs(cut.get("seconds", 0) - 900) < 2, cut))
         results.append(check("no underruns", call("GET", "/status")[1].get("underruns") == 0))
         window_checks(work / "appdata", results)
     finally:
