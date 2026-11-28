@@ -157,6 +157,16 @@ def window_checks(appdata, results):
     if SHOTS:
         pump(lambda: False, 1.0)
         dialog.grab().save(str(Path(SHOTS) / "program_recordings_settings.png"))
+    # the main window's light: on between shows, REC with the show's name while one records, hidden when off
+    between = pump(lambda: window.rec_button.isVisibleTo(window) and window.rec_button.text() == "○ Recording on")
+    window.show_program_recording({"program_recordings_on": True,
+                                   "program_recording": {"name": "The Motel (part 3)", "since": "2026-11-28T17:30:00", "until": "2026-11-28T17:45:00"}})
+    recording = window.rec_button.text()
+    told = window.rec_button.toolTip()
+    window.show_program_recording({"program_recordings_on": False})
+    results.append(check("the main window's status bar: Recording on between shows, ● REC and the show while one records (until when), hidden when off",
+                         between and recording == "● REC  The Motel (part 3)" and "5:45 PM" in told and not window.rec_button.isVisibleTo(window),
+                         (window.rec_button.text(), recording, told)))
     call("POST", "/program-recordings/settings", {"enabled": False})
     dialog.close()
     window.close()

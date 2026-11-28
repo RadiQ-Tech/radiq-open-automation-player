@@ -6,7 +6,7 @@ from pathlib import Path
 
 from datetime import datetime, timedelta
 
-from PyQt6.QtCore import QEvent, QTime, Qt, QUrl
+from PyQt6.QtCore import QEvent, QTime, QTimer, Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
                              QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
@@ -166,6 +166,14 @@ class ProgramRecordingsDialog(QDialog):
         self.tabs.currentChanged.connect(lambda _: self.footer())
         self.footer()
         self.load(None)
+        # today's list kept up to date while it is in view (a show being recorded grows; a new one appears)
+        self.refresh = QTimer(self)
+        self.refresh.timeout.connect(self.reload_today)
+        self.refresh.start(10000)
+
+    def reload_today(self):
+        if self.isVisible() and self.tabs.currentIndex() == 0 and self.day.currentData() == datetime.now().date().isoformat():
+            self.load(self.day.currentData())
 
     def footer(self):
         on_settings = self.tabs.currentIndex() == 1
@@ -228,11 +236,19 @@ class ProgramRecordingsDialog(QDialog):
         self.day.setCurrentIndex(max(0, self.day.findData(answer.get("date"))))
         self.day.blockSignals(False)
         rows = answer.get("recordings") or []
+        chosen = self.chosen_file() if self.table.selectedItems() else None
         self.table.setRowCount(len(rows))
         for r, take in enumerate(rows):
             items = take.get("items") or []
             each = "\n".join(f"{studio.length_text(i.get('at_seconds'))}   {i.get('title') or Path(i.get('file') or '').name}" for i in items)
-            length = studio.length_text(take.get("seconds")) + ("  ● recording" if take.get("recording") else "")
+            seconds = take.get("seconds")
+            if take.get("recording"):
+                # its .json is written each minute: while it records, its length is from its start to now
+                try:
+                    seconds = max(seconds or 0, (datetime.now() - datetime.fromisoformat(take.get("started"))).total_seconds())
+                except (TypeError, ValueError):
+                    pass
+            length = studio.length_text(seconds) + ("  ● recording" if take.get("recording") else "")
             played = f"{len(items)} item{'s' if len(items) != 1 else ''}: " + ", ".join(i.get("title") or "" for i in items[:6]) + (" …" if len(items) > 6 else "") if items else ""
             span = span_text(take.get("started"), take.get("seconds"))
             if take.get("recording"):
@@ -253,6 +269,8 @@ class ProgramRecordingsDialog(QDialog):
             play.setFixedHeight(26)
             line.addWidget(play)
             self.table.setCellWidget(r, 4, holder)
+            if chosen and take.get("file") == chosen:
+                self.table.selectRow(r)
         s = answer.get("settings") or {}
         self.table_empty.setText(self.empty_text(answer))
         self.table_empty.setGeometry(self.table.viewport().rect().adjusted(24, 0, -24, 0))
