@@ -110,10 +110,19 @@ def window_checks(appdata, results):
     results.append(check("Tools › Program recordings…: opens on Recordings (no Save), today's three listed (from…to, show, length, what played), "
                          "where they're saved, off said",
                          "Program recordings…" in menu and shown and sorted(names) == ["Desk test", "Long show (part 1)", "Long show (part 2)", "Lost input", "Morning test"]
-                         and dialog.tabs.currentIndex() == 0 and dialog.save_button.isHidden() and all(" to " in s for s in spans)
+                         and dialog.tabs.currentIndex() == 0 and dialog.save_button.isHidden() and dialog.table_empty.isHidden()
+                         and dialog.close_button.width() < dialog.width() / 3 and dialog.close_button.x() > dialog.width() / 2 and all(" to " in s for s in spans)
                          and "program recordings" in dialog.list_note.text()
                          and any("song" in (dialog.table.item(r, 3).text()) for r in range(5)) and "Off" in dialog.state.text(),
                          (names, spans, played, dialog.state.text()[:80])))
+    today = datetime.now().date().isoformat()
+    empty = [dialog.empty_text(a) for a in (
+        {"date": today, "settings": {"enabled": False}},
+        {"date": today, "settings": {"enabled": True}, "next": {"name": "The Motel", "at": today + "T18:00:00"}},
+        {"date": "2020-01-01", "settings": {"enabled": True}})]
+    results.append(check("...an empty day says why: off (how to turn it on), the next show and its time, an earlier day",
+                         "Record shows as they air" in empty[0] and "The Motel" in empty[1] and "6:00 PM" in empty[1]
+                         and "that day" in empty[2], empty))
     if SHOTS:
         dialog.tabs.setCurrentIndex(0)
         app.processEvents()

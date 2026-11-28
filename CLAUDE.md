@@ -173,7 +173,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   default, wrong settings refused, a show on air recorded from the player's sound to its end with what played, the next
   from an input ("test-tone"), an input that can't open falls back to the player's sound (and says why), turned off ends it;
   a show saved in parts (`split_minutes`, a file a minute here) with no gap between them;
-  Tools › Program recordings (offscreen; `RADIQ_SHOTS` saves its pages as pictures): 16 checks.
+  Tools › Program recordings (offscreen; `RADIQ_SHOTS` saves its pages as pictures; Save in the footer on Shows and settings only, an empty day saying why): 17 checks.
 - `python tools/radiq_link_test.py` - the RadiQ Desktop adapter against the engine (port 9398): the mic, the volume
   left alone, RadiQ's mentions not opened in the window too: 23 checks.
 - `python tools/online_test.py` - RadiQ Online linked directly (port 9345) against a fake RadiQ Online (9344): the link

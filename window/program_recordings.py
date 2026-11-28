@@ -155,9 +155,10 @@ class ProgramRecordingsDialog(QDialog):
         layout.addWidget(self.tabs, 1)
         # the footer: Save (and whether it is saved) on the settings tab only, beside Close at the right
         bottom = QHBoxLayout()
-        bottom.addWidget(self.saved_note, 1)
+        bottom.addWidget(self.saved_note)
+        bottom.addStretch(1)
         bottom.addWidget(self.save_button)
-        close = QPushButton("Close")
+        self.close_button = close = QPushButton("Close")
         close.setAutoDefault(False)
         close.clicked.connect(self.accept)
         bottom.addWidget(close)
@@ -197,6 +198,11 @@ class ProgramRecordingsDialog(QDialog):
         self.table.doubleClicked.connect(lambda _: self.listen())
         self.table.itemSelectionChanged.connect(self.chosen_changed)
         column.addWidget(self.table, 1)
+        self.table_empty = QLabel("", self.table.viewport())
+        self.table_empty.setObjectName("muted")
+        self.table_empty.setWordWrap(True)
+        self.table_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.table.viewport().installEventFilter(self)
         self.list_note = QLabel("")
         self.list_note.setObjectName("muted")
         self.list_note.setWordWrap(True)
@@ -243,12 +249,30 @@ class ProgramRecordingsDialog(QDialog):
                     cell.setForeground(QColor(theme.RED))
                 self.table.setItem(r, col, cell)
         s = answer.get("settings") or {}
+        self.table_empty.setText(self.empty_text(answer))
+        self.table_empty.setGeometry(self.table.viewport().rect().adjusted(24, 0, -24, 0))
+        self.table_empty.setVisible(not rows)
         self.list_note.setText(f"{len(rows)} recording{'s' if len(rows) != 1 else ''} that day · kept {s.get('keep_days', 14)} days · "
                                f"saved in {answer.get('folder', '')}\nPoint at what played to see where each starts in the recording.")
         self.chosen_changed()
         self.show_state()
         if first:
             self.fill_settings(s)
+
+    def empty_text(self, a):
+        s = a.get("settings") or {}
+        if a.get("date") and a["date"] != datetime.now().date().isoformat():
+            return "No shows were recorded that day."
+        if not s.get("enabled"):
+            return ("No recordings yet. Recording is off: tick Record shows as they air in Shows and settings, add the station's "
+                    "shows, and press Save.")
+        if a.get("now"):
+            return f"{a['now'].get('name')} is being recorded: it is listed here in a moment."
+        if a.get("next"):
+            n = a["next"]
+            return (f"No recordings yet today. The next show, {n.get('name')}, is recorded from "
+                    f"{time_text((n.get('at') or '')[11:16])} and listed here as it airs.")
+        return "No recordings yet. Add the station's shows in Shows and settings."
 
     def show_state(self):
         a = self.answer
@@ -479,8 +503,11 @@ class ProgramRecordingsDialog(QDialog):
         self.draw_shows()
 
     def eventFilter(self, watched, event):
-        if watched is self.shows_table.viewport() and event.type() == QEvent.Type.Resize:
-            self.shows_empty.setGeometry(watched.rect().adjusted(24, 0, -24, 0))
+        if event.type() == QEvent.Type.Resize:
+            if watched is self.shows_table.viewport():
+                self.shows_empty.setGeometry(watched.rect().adjusted(24, 0, -24, 0))
+            elif watched is self.table.viewport():
+                self.table_empty.setGeometry(watched.rect().adjusted(24, 0, -24, 0))
         return super().eventFilter(watched, event)
 
     def draw_shows(self):
