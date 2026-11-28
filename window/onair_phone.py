@@ -14,7 +14,7 @@ from html import escape
 
 from PyQt6.QtCore import QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter
-from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
                              QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QTableWidget,
                              QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -445,6 +445,36 @@ class OnAirPhoneDialog(QDialog):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        # not linked: what OnAir Phone needs, and the next step (the phone talks to RadiQ Online, never to this PC)
+        self.link_banner = QFrame()
+        self.link_banner.setObjectName("link_banner")
+        self.link_banner.setStyleSheet(f"QFrame#link_banner {{ background: {theme.CARD}; border: 1px solid {theme.LINE}; "
+                                       f"border-left: 3px solid {theme.AMBER}; border-radius: 8px; }}")
+        banner = QHBoxLayout(self.link_banner)
+        banner.setContentsMargins(12, 10, 10, 10)
+        banner.setSpacing(10)
+        self.link_text = QLabel("<b>Link this player to RadiQ Online first.</b> The studio phone sends listeners' SMS and calls "
+                                "to the station's RadiQ Online account, and the player gets them from there: a phone can be "
+                                "paired once the player is linked to it.")
+        self.link_text.setWordWrap(True)
+        self.link_text.setTextFormat(Qt.TextFormat.RichText)
+        self.link_text.setStyleSheet("border: none; background: transparent;")
+        banner.addWidget(self.link_text, 1)
+        steps = QVBoxLayout()
+        steps.setSpacing(4)
+        self.link_button = QPushButton("Link this player…")
+        self.link_button.setObjectName("primary")
+        self.link_button.setToolTip("The station has a RadiQ Online account: its account id and API key (Options › RadiQ Online)")
+        self.link_button.clicked.connect(self.link_online)
+        self.join_button = QPushButton("Join RadiQ Online…")
+        self.join_button.setToolTip("No account yet: the plans, and a request for the station's account")
+        self.join_button.clicked.connect(self.join_online)
+        steps.addWidget(self.link_button)
+        steps.addWidget(self.join_button)
+        banner.addLayout(steps)
+        self.link_banner.hide()
+        layout.addWidget(self.link_banner)
+        self.linked = None   # not known until the engine says (check_link)
         self.tabs = QTabWidget()
         # pairing first: the messages and calls come from a paired phone
         self.phones_page = self.build_phones()
@@ -462,8 +492,49 @@ class OnAirPhoneDialog(QDialog):
         self.timer.timeout.connect(self.tick)
         self.timer.start(1000)
         self.ticks = 0
-        self.load_phones()
-        self.load_sms()
+        self.check_link()
+
+    # --- RadiQ Online linked? ---
+
+    def check_link(self):
+        """The engine's RadiQ Online link: the phones and client SMS are only asked for once it is linked."""
+        def got(answer, error):
+            state = (answer or {}).get("state") if isinstance(answer, dict) else None
+            if error:
+                self.status.setText(f"<span style='color:{theme.AMBER}'>⚠ The engine didn't answer: {error}</span>")
+                return
+            self.apply_link(bool(state and state.get("enabled")))
+
+        self.api.call("GET", "/online", done=got)
+
+    def apply_link(self, linked):
+        first = self.linked is None
+        changed = linked != self.linked
+        self.linked = linked
+        self.link_banner.setVisible(not linked)
+        for widget in (self.pair_button, self.terms_link):
+            widget.setEnabled(linked)
+        if not linked:
+            self.unpair_button.setEnabled(False)
+        self.tabs.setTabEnabled(1, linked)   # Client SMS: RadiQ Online sends them from the phone
+        if not linked:
+            self.tabs.setCurrentWidget(self.phones_page)
+            self.status.setText(f"<span style='color:{theme.AMBER}'>○ Not linked to RadiQ Online: no phone can be paired yet</span>")
+            self.phones_note.setText("Link this player to the station's RadiQ Online account (above), then Pair a phone.")
+        elif changed:
+            if not first:
+                self.phones_note.setText("✓ Linked to RadiQ Online: Pair a phone, and scan the code with RadiQ OnAir.")
+            self.load_phones()
+            self.load_sms()
+
+    def link_online(self):
+        """Options › RadiQ Online (the account id and key), then the link checked again."""
+        self.window.show_options("RadiQ Online")
+        self.check_link()
+
+    def join_online(self):
+        self.window.show_join()
+        self.check_link()
 
     # --- phones ---
 
@@ -541,8 +612,12 @@ class OnAirPhoneDialog(QDialog):
         return getattr(self.window, "station_name", None) or "the station"
 
     def pair(self):
-        """Pair a phone: the terms first (as RadiQ Bridge: accepted once, and again when they change), then the code."""
+        """Pair a phone: RadiQ Online linked first; the terms (as RadiQ Bridge: accepted once, and again when they change),
+        then the code."""
         self.tabs.setCurrentWidget(self.phones_page)
+        if not self.linked:
+            self.apply_link(False)
+            return
         self.phones_note.setText("Checking the OnAir Phone terms…")
 
         def got(terms, error):
@@ -766,6 +841,10 @@ class OnAirPhoneDialog(QDialog):
                 self.qr.set_text("")
                 self.pair_code.setText("")
                 self.pair_left.setText("The code expired: Pair a phone for a new one")
+        if not self.linked:
+            if self.ticks % 10 == 0:
+                self.check_link()   # linked meanwhile (from the main window's Settings, say)
+            return
         if self.ticks % 15 == 0:
             self.load_phones()
         if self.ticks % 60 == 0:
