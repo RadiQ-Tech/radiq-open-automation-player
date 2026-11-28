@@ -52,6 +52,7 @@ import updater  # noqa: E402
 import cue_import  # noqa: E402
 import browser  # noqa: E402
 import scripts  # noqa: E402
+import messages_window  # noqa: E402
 import onair_phone  # noqa: E402
 import online_welcome  # noqa: E402
 import online_ads  # noqa: E402
@@ -5123,6 +5124,8 @@ class StudioWindow(QMainWindow):
                                    "Whole shows recorded as they air (the morning show, 6 to 9), with what played in each"))
         menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
                                    "Listeners' SMS and calls from the studio phone, pairing it, and the client SMS before their ads"))
+        menu.addAction(self.action("Messages…", "mail", self.show_messages, "Ctrl+Shift+M",
+                                   "Listeners' SMS and calls as cards, newest at the top, in large type to read on air"))
         menu.addSeparator()
         menu.addAction(a["stream"])
         menu.addAction(a["input"])
@@ -5280,6 +5283,15 @@ class StudioWindow(QMainWindow):
         self.phone_button.hide()
         self.phone_divider = divider()
         self.phone_divider.hide()
+        self.messages_button = QPushButton("")
+        self.messages_button.setFlat(True)
+        self.messages_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.messages_button.clicked.connect(self.show_messages)
+        self.messages_button.hide()
+        self.messages_divider = divider()
+        self.messages_divider.hide()
+        self.messages = None          # the Messages window, made at the first feed (it gathers while closed)
+        self.phone_feed_asked = False
         self.call_bar = QPushButton("")
         self.call_bar.setFlat(True)
         self.call_bar.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5292,7 +5304,7 @@ class StudioWindow(QMainWindow):
         self.sms_bar.setFlat(True)
         self.sms_bar.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sms_bar.setStyleSheet(f"color: {theme.CYAN}; font-weight: 600; padding: 2px 8px; border: none; text-align: left;")
-        self.sms_bar.clicked.connect(self.show_onair_phone)
+        self.sms_bar.clicked.connect(self.show_messages)
         self.sms_bar.hide()
         bar.insertWidget(1, self.sms_bar)
         self.sms_bar_timer = QTimer(self)
@@ -5302,7 +5314,7 @@ class StudioWindow(QMainWindow):
         self.phone_devices = []
         self.ringing = None
         self.phone_checks = 0
-        for widget in (self.phone_button, self.phone_divider):
+        for widget in (self.messages_button, self.messages_divider, self.phone_button, self.phone_divider):
             bar.addPermanentWidget(widget)
         # program recordings: shown only while they are on (red while a show is being recorded); a click opens them
         self.rec_button = QPushButton("")
@@ -5367,6 +5379,41 @@ class StudioWindow(QMainWindow):
         if answer == QMessageBox.StandardButton.Yes:
             self.reopen()
 
+    def inbox_window(self):
+        if self.messages is None:
+            self.messages = messages_window.MessagesWindow(self)
+            self.messages.unread_changed.connect(lambda _n: self.show_messages_button())
+            self.messages.set_paired(bool(self.phone_devices))
+        return self.messages
+
+    def show_messages(self):
+        """Tools › Messages… (and the status bar's Messages, a new SMS's line): listeners' SMS and calls as cards."""
+        window = self.inbox_window()
+        if window.isMinimized():
+            window.showNormal()
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        self.show_messages_button()
+
+    def show_messages_button(self):
+        """The status bar's Messages: shown while a phone is paired; cyan with how many are new."""
+        paired = bool(self.phone_devices)
+        self.messages_button.setVisible(paired)
+        self.messages_divider.setVisible(paired)
+        unread = self.messages.inbox.unread if self.messages else 0
+        self.messages_button.setText(f"✉ Messages · {unread} new" if unread else "✉ Messages")
+        self.messages_button.setStyleSheet(f"color: {theme.CYAN if unread else theme.TEXT_SOFT}; padding: 0 4px; border: none;"
+                                           + (" font-weight: 600;" if unread else ""))
+        self.messages_button.setToolTip("Listeners' SMS and calls (Tools › Messages…, Ctrl+Shift+M)")
+
+    def ask_phone_feed(self):
+        """The OnAir Phone feed (its SMS and calls), one request at a time: each 10 s with the RadiQ Online light, each
+        3 s while Messages is open."""
+        if self.phone_devices and not self.phone_feed_asked:
+            self.phone_feed_asked = True
+            self.api.call("GET", "/online/phone/feed?" + self.phone_cursor.query(), done=self.phone_feed, timeout=30000)
+
     def show_onair_phone(self):
         """Tools › OnAir Phone (one window; brought forward if open)."""
         if getattr(self, "phone_window", None) is None or not self.phone_window.isVisible():
@@ -5380,8 +5427,7 @@ class StudioWindow(QMainWindow):
         self.phone_checks += 1
         if self.phone_checks % 3 == 1:
             self.api.call("GET", "/online/phone/status", done=self.show_phone_light, timeout=30000)
-        if self.phone_devices:
-            self.api.call("GET", "/online/phone/feed?" + self.phone_cursor.query(), done=self.phone_feed, timeout=30000)
+        self.ask_phone_feed()
         if self.ringing and not onair_phone.ringing_now(self.ringing):
             self.end_ringing()
 
@@ -5397,12 +5443,22 @@ class StudioWindow(QMainWindow):
             self.phone_button.setText(("● " if kind == "ok" else "⚠ ") + text)
             self.phone_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
             self.phone_button.setToolTip(tip)
+        if self.messages is not None:
+            self.messages.set_paired(bool(devices))
+        self.show_messages_button()
 
     def phone_feed(self, answer, error):
+        self.phone_feed_asked = False
         if error:
             return
-        first = self.phone_cursor.since is None
-        for event in self.phone_cursor.take(answer):
+        # the first answer is the last day's (history); counted here, not from the cursor (an answer without RadiQ
+        # Online's "now" leaves it where it was)
+        first = not getattr(self, "phone_fed", False)
+        self.phone_fed = True
+        events = self.phone_cursor.take(answer)
+        # the Messages window gathers them: the first answer (the last day's) as read, the rest as new
+        self.inbox_window().add_events(events, new=not first)
+        for event in events:
             if onair_phone.ringing_now(event):
                 self.ringing = event
                 history = onair_phone.call_history(event)
@@ -5413,7 +5469,7 @@ class StudioWindow(QMainWindow):
             elif event.get("type") == "sms.received" and (not first or onair_phone.recent(event, 60)):
                 text = onair_phone.describe(event)
                 self.sms_bar.setText("✉  " + (text if len(text) <= 90 else text[:88] + "…"))
-                self.sms_bar.setToolTip(text + chr(10) * 2 + "Tools › OnAir Phone for every SMS and call")
+                self.sms_bar.setToolTip(text + chr(10) * 2 + "Click: Messages, every SMS and call (Tools › Messages…)")
                 self.sms_bar.show()
                 self.sms_bar_timer.start(60000)
 
@@ -5505,6 +5561,7 @@ class StudioWindow(QMainWindow):
         self.online_button.setStyleSheet(f"color: {colour}; padding: 0 4px; border: none;")
         self.follow_program(state)
         station = state.get("station")
+        self.station_name = station
         self.setWindowTitle(f"RadiQ Player {APP_VERSION} — {station}" if station else f"RadiQ Player {APP_VERSION}")
         if state.get("last_sync") != getattr(self, "names_synced", None) and not state.get("syncing"):
             # the ads' names as RadiQ Online gives them (Events › Plays), after each sync
@@ -5724,6 +5781,7 @@ class StudioWindow(QMainWindow):
         QMessageBox.information(self, "Keyboard shortcuts", "\n".join((
             "F1 - F12\tPlay jingle buttons 1 - 12",
             "Ctrl+M\tMic on / off",
+            "Ctrl+Shift+M\tMessages (listeners' SMS and calls)",
             "Ctrl+O\tAdd files to the queue",
             "Ctrl+Shift+O\tPlay files next",
             "Ctrl+R\tVoice tracks",

@@ -384,17 +384,27 @@ baada ya kuwasha upya, hata bila mtandao: break za wiki zinahifadhiwa kwenye kom
 na RadiQ Player inazionyesha (<a href="page:online">RadiQ Online</a> ikiwa imeunganishwa).
 Fungua <i>Tools › OnAir Phone…</i>.</p>
 <ul>
-<li><b>Phones</b> (kichupo cha kwanza: unganisha simu kwanza): <b>Pair a phone…</b> inaonyesha QR code; iscan kwa RadiQ OnAir kwenye simu. Mara ya kwanza,
-kituo kinakubali masharti ya OnAir Phone kwa jina la mtu aliye kwenye PC. <b>Unpair</b> simu iliyopotea au
-iliyobadilishwa.</li>
+<li><b>Phones</b> (kichupo cha kwanza: unganisha simu kwanza): <b>Pair a phone…</b> kwanza inafungua masharti ya
+OnAir Phone (kinachokusanywa, na wajibu wa kituo kama kuwaambia wanaopiga kuhusu kurekodiwa): mara ya kwanza, na tena
+yakibadilika, mtu mwenye dhamana ya kituo anaandika jina na cheo chake, anaweka alama kwamba anayakubali kwa niaba ya
+kituo, na kubonyeza <b>Accept</b>. Kisha QR code inaonekana; iscan kwa RadiQ OnAir kwenye simu. <b>Terms and
+privacy ›</b> inayafungua ili kuyasoma wakati wowote. <b>Unpair</b> simu iliyopotea au iliyobadilishwa.</li>
 <li><b>Messages and calls</b>: SMS na simu za siku iliyopita, mpya juu kabisa, zinasasishwa zenyewe. Simu yenye
 rekodi: ichague, kisha <b>Put the recording next in the queue</b> ili kuipiga hewani.</li>
 <li><b>Client SMS</b>: RadiQ Online inaweza kumtumia kila mteja SMS kutoka kwenye simu dakika chache kabla ya tangazo
 lake. Weka dakika na maneno hapa; SMS za leo na jinsi kila moja ilivyokwenda zinaorodheshwa. Player inaiambia RadiQ
 Online wakati kila kipindi cha matangazo kinatarajiwa hasa, ili SMS iende kwa wakati hata kipindi kikisogea.</li>
-<li>Chini ya dirisha: taa ya simu (kijani iko hewani, njano kuna tatizo kama betri ndogo, nyekundu kimya), mstari
-wakati simu ya msikilizaji inaita (pamoja na simu zake za wiki hii), na kila SMS mpya kwa dakika moja.</li>
-</ul>"""),
+<li>Chini ya dirisha: taa ya simu (kijani iko hewani, njano kuna tatizo kama betri ndogo, nyekundu kimya),
+<b>Messages</b> pamoja na idadi ya mpya, mstari wakati simu ya msikilizaji inaita (pamoja na simu zake za wiki hii), na
+kila SMS mpya kwa dakika moja.</li>
+</ul>
+<p><b>Messages</b> (<i>Tools › Messages…</i>, Ctrl+Shift+M, au bonyeza mstari wa SMS mpya): dirisha la kusoma SMS na
+simu za wasikilizaji hewani. Kila moja ni kadi yenye herufi za mwanzo za jina la msikilizaji, jina au namba, ilipofika
+na kipindi chake; mpya juu kabisa, mpya zimezungushiwa mstari hadi uzibonyeze, <b>Mark all as read</b> au dirisha
+lifungwe. Onyesha All, SMS au Calls, kipindi kimoja (SMS inayoanza na msimbo wa kipindi, mfano "KBS salamu…", ni ya
+kipindi hicho; nyingine ni za kipindi kilichokuwa hewani ilipofika), au tafuta jina, namba au maneno. <b>A+</b> na
+<b>A−</b> zinakuza au kupunguza maandishi ili kusoma ukiwa kwenye mic (yanabaki hivyo). Liache wazi pembeni ya player au
+kwenye skrini ya pili: ujumbe mpya unafika ndani ya sekunde chache.</p>"""),
     ("radiq", "Pamoja na RadiQ Bridge", """
 <p>RadiQ Bridge inaiongoza RadiQ Player kama RadioBOSS, mAirList, ZaraRadio, Jazler na PlayIt Live: chagua
 RadiQ Player katika <i>Settings › Options › Radio player</i> ya RadiQ. RadiQ inaongeza kila kipindi cha

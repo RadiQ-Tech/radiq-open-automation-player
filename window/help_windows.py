@@ -372,16 +372,27 @@ even without internet: the week's breaks are kept on this PC.</p>"""),
 <p>RadiQ OnAir is the studio phone app: listeners' SMS and calls go from the phone to RadiQ Online, and RadiQ Player
 shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools › OnAir Phone…</i>.</p>
 <ul>
-<li><b>Phones</b> (the first tab: pair before anything comes): <b>Pair a phone…</b> shows a QR code; scan it with RadiQ OnAir on the phone. The first time,
-the station accepts the OnAir Phone terms in the name of the person at the PC. <b>Unpair</b> a lost or replaced phone.</li>
+<li><b>Phones</b> (the first tab: pair before anything comes): <b>Pair a phone…</b> first opens the OnAir Phone terms
+(what is collected, and the station's duties such as telling callers about recordings): the first time, and again when
+they change, someone responsible for the station types their name and role, ticks that they accept them for the
+station, and presses <b>Accept</b>. Then a QR code shows; scan it with RadiQ OnAir on the phone. <b>Terms and
+privacy ›</b> opens them to read at any time. <b>Unpair</b> a lost or replaced phone.</li>
 <li><b>Messages and calls</b>: the last day's SMS and calls, newest at the top, kept up to date. A call with a
 recording: select it, then <b>Put the recording next in the queue</b> to play it on air.</li>
 <li><b>Client SMS</b>: RadiQ Online can send each client an SMS from the phone a few minutes before their ad. Set
 the minutes and the wording here; today's SMS and how each went are listed. The player tells RadiQ Online when each
 break is really expected, so the SMS goes on time even when a break moves.</li>
 <li>At the bottom of the window: the phone's light (green online, amber a problem such as a low battery, red
-silent), a bar while a listener's call rings (with their calls this week), and each new SMS for a minute.</li>
-</ul>"""),
+silent), <b>Messages</b> with how many are new, a bar while a listener's call rings (with their calls this week), and
+each new SMS for a minute.</li>
+</ul>
+<p><b>Messages</b> (<i>Tools › Messages…</i>, Ctrl+Shift+M, or click a new SMS's line): a window to read listeners'
+SMS and calls on air. Each is a card with the listener's initials, name or number, when it came and its programme;
+the newest at the top, new ones outlined until clicked, <b>Mark all as read</b> or the window closed. Show All, SMS or
+Calls, one programme (an SMS starting with a programme's code, e.g. "KBS salamu…", is that programme's; others the
+one on air when it came), or search a name, number or words. <b>A+</b> and <b>A−</b> make the text bigger or smaller
+to read from the mic (kept). Keep it open beside the player or on a second screen: new messages come within a few
+seconds.</p>"""),
     ("radiq", "With RadiQ Bridge", """
 <p>RadiQ Bridge drives RadiQ Player like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live: choose
 RadiQ Player in RadiQ's <i>Settings › Options › Radio player</i>. RadiQ adds each ad break and program as a
