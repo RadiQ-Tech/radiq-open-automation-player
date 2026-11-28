@@ -354,15 +354,34 @@ def window_checks(appdata, results):
                          and phone.jobs_table.item(0, 4).text() == "Delivered · time corrected"
                          and "Radio" not in phone.sms_preview.text() and "Vodacom Bundles" in phone.sms_preview.text(),
                          (cells, phone.sms_preview.text())))
+    # Pair a phone: the terms window first (RadiQ Bridge's): Accept only with a name and the tick
     phone.pair()
-    terms = pump(lambda: phone.terms.isVisibleTo(phone) and "Calls may be recorded" in phone.terms_text.toPlainText())
-    phone.terms_name.setText("Asha Mohamed")
-    phone.accept_terms()
+    terms = pump(lambda: phone.terms_dialog is not None and phone.terms_dialog.isVisible()
+                 and "Calls may be recorded" in phone.terms_dialog.text.toPlainText())
+    dialog = phone.terms_dialog
+    dialog.name.setText("Asha Mohamed")
+    without_tick = dialog.accept_button.isEnabled()
+    dialog.role.setText("Station manager")
+    dialog.agree.setChecked(True)
+    with_tick = dialog.accept_button.isEnabled()
+    not_paired_yet = not phone.pairing.isVisibleTo(phone) and not Fake.terms_accepted
+    dialog.accept_button.click()
     paired = pump(lambda: phone.pairing.isVisibleTo(phone) and phone.pair_code.text() == "ABCD-EFGH" and bool(phone.qr.matrix))
     accepted = Fake.terms_accepted[-1] if Fake.terms_accepted else {}
-    results.append(check("Pair a phone: the terms first (accepted in a name, with this PC's), then the QR code and the code",
-                         terms and paired and accepted.get("accepted_by") == "Asha Mohamed" and accepted.get("version") == "1.2"
-                         and accepted.get("computer"), (terms, paired, accepted)))
+    results.append(check("Pair a phone: the terms window first (no code yet; Accept only with a name and the tick), accepted in a "
+                         "name and role (with this PC's), then the QR code and the code",
+                         terms and not without_tick and with_tick and not_paired_yet and paired
+                         and accepted.get("accepted_by") == "Asha Mohamed" and accepted.get("role") == "Station manager"
+                         and accepted.get("version") == "1.2" and accepted.get("computer"), (terms, paired, accepted)))
+    # Terms and privacy ›: once accepted, to read (no Accept)
+    phone.terms_dialog = None
+    phone.terms_link.linkActivated.emit("#")
+    read_only = pump(lambda: phone.terms_dialog is not None and phone.terms_dialog.isVisible())
+    reading = phone.terms_dialog
+    results.append(check("...Terms and privacy ›: the accepted terms to read (Close, no Accept)",
+                         read_only and reading.accept_button is None, read_only))
+    if reading:
+        reading.reject()
     phone.feed_table.selectRow(0)
     enabled = phone.recording_button.isEnabled()
     phone.queue_recording()
@@ -380,7 +399,8 @@ def window_checks(appdata, results):
     results.append(check("...the client SMS turned on, 3 min before: saved in RadiQ Online", saved and Fake.saved_sms[-1]["enabled"] is True
                          and Fake.saved_sms[-1]["notice_minutes"] == 3 and Fake.saved_sms[-1]["template"] is None, Fake.saved_sms))
     phone.close()
-    # a listener's call rings, then an SMS: the bar and the footer
+    # a listener's call rings, then an SMS: the bar and the footer (after the main window's first feed: the day's history)
+    pump(lambda: getattr(window, "phone_fed", False), 25.0)
     stamp = datetime.now().astimezone()
     Fake.feed.append({"id": "ring-3", "type": "call.ringing", "at": stamp.isoformat(), "received_at": stamp.isoformat(),
                       "number": "+255712000333", "listener": "Neema", "calls_week": 2, "sms_week": 1})
@@ -391,6 +411,30 @@ def window_checks(appdata, results):
     results.append(check("the main window: a ringing call in the bar (with this week's calls), a new SMS on its own line",
                          rang and "Called twice and sent 1 SMS this week" in window.call_bar.text() and sms,
                          (window.call_bar.text(), window.sms_bar.text())))
+    # Messages (RadiQ Bridge's window): the day's as cards, the new SMS outlined and counted in the status bar
+    counted = pump(lambda: "1 new" in window.messages_button.text(), 5.0)
+    window.sms_bar.click()
+    box = window.messages
+    shown = pump(lambda: box.isVisible() and len(box.cards) >= 3, 5.0)
+    first = box.cards[0] if box.cards else None
+    senders = [c.message.sender for c in box.cards]
+    box.filter_buttons["call"].click()
+    calls = [c.message.kind for c in box.cards]
+    box.filter_buttons["all"].click()
+    box.search.setText("salamu")
+    found = [c.message.sender for c in box.cards]
+    box.search.setText("")
+    size = box.text_size
+    box.bigger.click()
+    bigger = box.text_size > size and window.window_settings.get("messages_text_size") == box.text_size
+    first = box.cards[0] if box.cards else None
+    first_new = bool(first and first.message.new and first.pill.isVisibleTo(first))
+    box.close()
+    read = pump(lambda: box.inbox.unread == 0 and window.messages_button.text() == "✉ Messages", 3.0)
+    results.append(check("Messages (Ctrl+Shift+M, the SMS line's click): the day's SMS and calls as cards, newest first and new "
+                         "outlined (counted in the status bar), Calls only, a search, A+ kept; closed: read",
+                         counted and shown and senders[0] == "+255712000444" and first_new and set(calls) == {"call"}
+                         and found == ["Juma"] and bigger and read, (counted, shown, first_new, bigger, read, senders, calls, found, window.messages_button.text())))
     ended = datetime.now().astimezone()
     Fake.feed.append({"id": "end-5", "type": "call.ended", "at": ended.isoformat(), "received_at": ended.isoformat(),
                       "number": "+255712000333", "direction": "incoming", "answered": True, "duration_s": 20})

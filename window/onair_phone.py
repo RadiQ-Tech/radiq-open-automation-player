@@ -10,6 +10,7 @@ The text helpers are RadiQ Desktop's (Controllers/studio_phone.py), so both say 
 """
 from collections import deque
 from datetime import datetime, timedelta
+from html import escape
 
 from PyQt6.QtCore import QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter
@@ -326,6 +327,110 @@ def hint(text):
     return label
 
 
+def terms_html(terms):
+    """RadiQ Online's terms (PhoneTerms) as HTML: headings, paragraphs, "- " lines as bullets (RadiQ Bridge's)."""
+    parts = []
+    for section in terms.get("sections") or []:
+        parts.append(f"<h3>{escape(section.get('heading') or '')}</h3>")
+        bullets = []
+        for paragraph in section.get("body") or []:
+            if paragraph.startswith("- "):
+                bullets.append(f"<li>{escape(paragraph[2:])}</li>")
+                continue
+            if bullets:
+                parts.append(f"<ul>{''.join(bullets)}</ul>")
+                bullets = []
+            parts.append(f"<p>{escape(paragraph)}</p>")
+        if bullets:
+            parts.append(f"<ul>{''.join(bullets)}</ul>")
+    return "".join(parts)
+
+
+def accepted_text(accepted):
+    """"Accepted by Amina (Station manager) on 21 Oct 2026, version 2026-10-21"."""
+    if not accepted:
+        return ""
+    try:
+        at = datetime.fromisoformat(accepted.get("at")).astimezone().strftime("%d %b %Y")
+    except (TypeError, ValueError):
+        at = ""
+    who = accepted.get("by") or "someone"
+    if accepted.get("role"):
+        who += f" ({accepted['role']})"
+    return f"Accepted by {who}" + (f" on {at}" if at else "") + f", version {accepted.get('version')}"
+
+
+class OnAirTermsDialog(QDialog):
+    """The OnAir Phone terms (RadiQ Bridge's window). To accept, before the station's first phone is paired and again
+    when they change: the person's name and role and a tick, for the station. Or just to read, once accepted."""
+
+    def __init__(self, parent, terms, station="", read_only=False):
+        super().__init__(parent)
+        self.terms = terms
+        self.setWindowTitle("OnAir Phone - Terms and privacy")
+        self.resize(680, 720)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 14)
+        layout.setSpacing(10)
+        station = station or "the station"
+        title = QLabel(escape(terms.get("title") or "Terms and privacy"))
+        title.setStyleSheet("font-size: 15pt; font-weight: 700;")
+        layout.addWidget(title)
+        intro = ("These terms say what OnAir Phone collects, how it's kept, and what the station must do - for "
+                 "example tell callers when calls are recorded.")
+        if not read_only:
+            intro += f" Someone responsible for {station} reads and accepts them before its first phone is paired."
+        layout.addWidget(hint(intro))
+        self.text = QTextBrowser()
+        self.text.setOpenExternalLinks(True)
+        # the Help windows' look (the stylesheet leaves text browsers white)
+        self.text.setStyleSheet(f"QTextBrowser {{ background: {theme.PANEL}; color: {theme.TEXT}; border: 1px solid {theme.LINE};"
+                                f" border-radius: 8px; padding: 12px 18px; }}")
+        self.text.setHtml(terms_html(terms))
+        layout.addWidget(self.text, 1)
+        accepted = terms.get("accepted")
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        if read_only or terms.get("current"):
+            done = hint(accepted_text(accepted) or "Accepted.")
+            done.setStyleSheet(f"color:{theme.GREEN};")
+            layout.addWidget(done)
+            close = QPushButton("Close")
+            close.clicked.connect(self.reject)
+            buttons.addWidget(close)
+            self.name = self.role = self.agree = self.accept_button = None
+        else:
+            if accepted:
+                layout.addWidget(hint(f"These terms have changed since they were accepted ({accepted_text(accepted)})."))
+            form = QFormLayout()
+            self.name = QLineEdit()
+            self.name.setPlaceholderText("Full name")
+            self.role = QLineEdit()
+            self.role.setPlaceholderText("e.g. Station manager")
+            form.addRow("Your name", self.name)
+            form.addRow("Your role", self.role)
+            layout.addLayout(form)
+            self.agree = QCheckBox(f"I have read these terms and accept them on behalf of {station}")
+            layout.addWidget(self.agree)
+            self.accept_button = QPushButton("Accept")
+            self.accept_button.setObjectName("primary")
+            self.accept_button.setEnabled(False)
+            self.accept_button.clicked.connect(self.accept)
+            cancel = QPushButton("Cancel")
+            cancel.clicked.connect(self.reject)
+            buttons.addWidget(self.accept_button)
+            buttons.addWidget(cancel)
+            self.name.textChanged.connect(self.update_button)
+            self.agree.toggled.connect(self.update_button)
+        layout.addLayout(buttons)
+
+    def update_button(self):
+        self.accept_button.setEnabled(len(self.name.text().strip()) >= 2 and self.agree.isChecked())
+
+    def accepted_by(self):
+        return (self.name.text().strip(), self.role.text().strip()) if self.name else ("", "")
+
+
 class OnAirPhoneDialog(QDialog):
     """Tools › OnAir Phone: listeners' SMS and calls (live), the paired phones (pair with a QR code, unpair), and
     the client SMS before their ads (its wording and today's)."""
@@ -460,6 +565,10 @@ class OnAirPhoneDialog(QDialog):
         row.addWidget(self.pair_button)
         row.addWidget(self.unpair_button)
         row.addStretch()
+        # the OnAir Phone terms: what's collected, and the station's duties (e.g. telling callers about recordings)
+        self.terms_link = QLabel(f"<a href='#' style='color:{theme.CYAN}; text-decoration:none;'>Terms and privacy ›</a>")
+        self.terms_link.linkActivated.connect(lambda _href: self.show_terms())
+        row.addWidget(self.terms_link)
         left.addLayout(row)
         self.phones_note = hint("Install RadiQ OnAir on the studio phone, then Pair a phone and scan the code with it. "
                                 "The phone sends listeners' SMS and calls to RadiQ Online; they show here.")
@@ -479,26 +588,7 @@ class OnAirPhoneDialog(QDialog):
         side.addWidget(self.pair_left)
         self.pairing.hide()
         layout.addWidget(self.pairing, 2)
-        # the terms, accepted once by the station before the first pairing
-        self.terms = QWidget()
-        terms = QVBoxLayout(self.terms)
-        self.terms_text = QTextBrowser()
-        terms.addWidget(self.terms_text, 1)
-        form = QFormLayout()
-        self.terms_name = QLineEdit()
-        self.terms_name.setPlaceholderText("Your full name")
-        self.terms_role = QLineEdit()
-        self.terms_role.setPlaceholderText("e.g. Station manager (optional)")
-        form.addRow("Accepted by", self.terms_name)
-        form.addRow("Role", self.terms_role)
-        terms.addLayout(form)
-        accept = QPushButton("I accept these terms for the station")
-        accept.setObjectName("primary")
-        accept.clicked.connect(self.accept_terms)
-        terms.addWidget(accept)
-        self.terms.hide()
-        layout.addWidget(self.terms, 3)
-        self.terms_version = None
+        self.terms_dialog = None
         return page
 
     def load_phones(self):
@@ -529,17 +619,76 @@ class OnAirPhoneDialog(QDialog):
             self.pairing.hide()
             self.phones_note.setText("✓ The phone is paired")
 
-    def pair(self):
-        self.tabs.setCurrentWidget(self.phones_page)   # the terms or the code show there
+    def station(self):
+        return getattr(self.window, "station_name", None) or "the station"
 
+    def pair(self):
+        """Pair a phone: the terms first (as RadiQ Bridge: accepted once, and again when they change), then the code."""
+        self.tabs.setCurrentWidget(self.phones_page)
+        self.phones_note.setText("Checking the OnAir Phone terms…")
+
+        def got(terms, error):
+            if error or not isinstance(terms, dict):
+                self.phones_note.setText(f"⚠ The terms didn't come: {error or 'no answer'}")
+                return
+            if terms.get("current"):
+                self.request_code()
+                return
+            self.ask_terms(terms, then_pair=True)
+
+        self.api.call("GET", "/online/phone/station-terms", done=got, timeout=30000)
+
+    def ask_terms(self, terms, then_pair=False):
+        """The terms window to accept (opened, not exec'd). Accepted: sent to RadiQ Online, then the code."""
+        dialog = OnAirTermsDialog(self, terms, self.station())
+        self.terms_dialog = dialog
+
+        def accepted():
+            name, role = dialog.accepted_by()
+            self.phones_note.setText("Saving the acceptance…")
+
+            def done(_answer, error):
+                if error:
+                    self.phones_note.setText(f"⚠ Not accepted: {error}")
+                    return
+                if then_pair:
+                    self.request_code()
+                else:
+                    self.phones_note.setText("Thank you - the OnAir Phone terms are accepted.")
+
+            self.api.call("POST", "/online/phone/station-terms", {"version": terms.get("version"), "accepted_by": name,
+                                                                 "role": role or None}, done, timeout=30000)
+
+        def refused():
+            if then_pair:
+                self.phones_note.setText("Not paired: the station accepts the OnAir Phone terms before its first phone.")
+
+        dialog.accepted.connect(accepted)
+        dialog.rejected.connect(refused)
+        dialog.open()
+
+    def show_terms(self):
+        """Terms and privacy ›: to read them (accepted), or to accept them (not yet, or changed since)."""
+        def got(terms, error):
+            if error or not isinstance(terms, dict):
+                self.phones_note.setText(f"⚠ The terms didn't come: {error or 'no answer'}")
+                return
+            if terms.get("current"):
+                self.terms_dialog = OnAirTermsDialog(self, terms, self.station(), read_only=True)
+                self.terms_dialog.open()
+            else:
+                self.ask_terms(terms)
+
+        self.api.call("GET", "/online/phone/station-terms", done=got, timeout=30000)
+
+    def request_code(self):
         def got(answer, error):
             if error:
                 if "terms" in str(error).lower():
-                    self.show_terms()
+                    self.phones_note.setText("Not paired: the terms must be accepted first.")
                 else:
                     QMessageBox.warning(self, "OnAir Phone", f"No pairing code: {error}")
                 return
-            self.terms.hide()
             self.pairing.show()
             self.qr.set_text(answer.get("link") or "")
             self.pair_code.setText(answer.get("code") or "")
@@ -548,39 +697,6 @@ class OnAirPhoneDialog(QDialog):
             self.phones_note.setText("Open RadiQ OnAir on the phone and scan the code (or type the code shown under it).")
 
         self.api.call("POST", "/online/phone/pairing", {}, got, timeout=30000)
-
-    def show_terms(self):
-        def got(answer, error):
-            if error or not isinstance(answer, dict):
-                QMessageBox.warning(self, "OnAir Phone", f"The terms didn't come: {error}")
-                return
-            self.terms_version = answer.get("version")
-            parts = [f"<h3>{answer.get('title') or 'OnAir Phone terms'}</h3>"]
-            for section in answer.get("sections") or []:
-                parts.append(f"<h4>{section.get('heading') or ''}</h4>")
-                parts += [f"<p>{line}</p>" for line in section.get("body") or []]
-            self.terms_text.setHtml("".join(parts))
-            self.pairing.hide()
-            self.terms.show()
-            self.phones_note.setText("Before the first phone, the station accepts the OnAir Phone terms (once).")
-
-        self.api.call("GET", "/online/phone/station-terms", done=got, timeout=30000)
-
-    def accept_terms(self):
-        name = self.terms_name.text().strip()
-        if len(name) < 2:
-            QMessageBox.information(self, "OnAir Phone", "Type your name: the station accepts the terms in it.")
-            return
-
-        def done(_answer, error):
-            if error:
-                QMessageBox.warning(self, "OnAir Phone", f"Not accepted: {error}")
-                return
-            self.terms.hide()
-            self.pair()
-
-        self.api.call("POST", "/online/phone/station-terms", {"version": self.terms_version, "accepted_by": name,
-                                                             "role": self.terms_role.text().strip() or None}, done, timeout=30000)
 
     def unpair(self):
         row = self.phones_table.currentRow()

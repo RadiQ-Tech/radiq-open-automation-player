@@ -187,7 +187,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   QR pairing, a recording queued, client SMS saved), the phone light, the ringing bar and a new SMS; the station's
   profile and logo (Options, the window's title); today's ads (sent, missed) and the Ads today tab; the first link's window (not for a link older than the window, once per account, the first sync line by line, Ads today); the sync's order (profile, clients, ads, week, programs) and each ad's client; ad files no longer used (deleted after the grace, `RADIQ_UNUSED_GRACE_SECONDS` 4; queued kept; off); OnAir Phone opens at Phones; a jingle group for a program (picked from the timetable, shown while it is on air); the music dipped while a script is shown; a mention reported only once read (Done reading); the group window's program first, hidden when not linked; a group for a program not on air now not left shown, programs listed with their days; a missed ad played late (next, now, reported played with its break's time; the window's Play next, To play late, Played late); missed ads listed at once after a restart without internet (`online::run` applies the copy here first); the main window's missed-ads line (linked only, ✕ until more, Play them next); the check before a break names a booked ad not downloaded; a break that comes with a sync after its time played at once (`ARRIVED_LATE_SECONDS`, 5 min; `State::arrived_late`, `run_schedule`); GET /api/online/ads (`Online::ads_json`) and
   Tools › RadiQ Online ads… (`online_ads.py`, like RadiQ Bridge's Ads window), the status bar's sync line (`online_ads.sync_text`),
-  a sync naming what is new (`Status::new_events`), the missed-ads line off by default (window.json `missed_line`), a break recording naming its ads by RadiQ Online's names (`Online::ad_title`), the silence alarm's SMS by the OnAir Phone, taking over from an earlier RadiQ (its folder read, its link, its ad files not downloaded again; Options' Import…), Join RadiQ Online hidden while linked: 71 checks.
+  a sync naming what is new (`Status::new_events`), the missed-ads line off by default (window.json `missed_line`), a break recording naming its ads by RadiQ Online's names (`Online::ad_title`), the silence alarm's SMS by the OnAir Phone, taking over from an earlier RadiQ (its folder read, its link, its ad files not downloaded again; Options' Import…), Join RadiQ Online hidden while linked; pairing after RadiQ Bridge's terms window (name, role, tick; Terms and privacy › to read), Tools › Messages (cards, new counted in the status bar, filters, search, A+): 73 checks.
 - `python tools/join_test.py` - Join RadiQ Online (`window/join_radiq.py`; no engine, offscreen) against a fake RadiQ Online
   (9333: GET plans/public, POST request_demo with source radiq_player, GET request_demo/status with X-Request-Token): the
   form's checks, plans and prices by country, the trial, a refused request, the token kept (window.json `join_request`),
@@ -354,7 +354,11 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   play's `program`; the window's `ProgramsDialog` (Tools). RadiQ OnAir: `online::phone` (a list of allowed calls,
   `PHONE`), `online::recording`, `online::correct_sms` (each loop of the thread, from `Engine::online_air_times`);
   the window's `onair_phone.py` (RadiQ Desktop's text helpers, `FeedCursor`, the QR code with segno,
-  `OnAirPhoneDialog`) and the main window's `watch_phone` (light, `call_bar`, `sms_bar`).
+  `OnAirPhoneDialog`; `OnAirTermsDialog`, RadiQ Bridge's, opened before a pairing code when the terms aren't `current`)
+  and the main window's `watch_phone` (light, `call_bar`, `sms_bar`). Tools › Messages (`messages_window.py`, RadiQ
+  Bridge's Messages window and its `listener_messages` inbox): kept hidden from the first feed (`StudioWindow.inbox_window`,
+  `phone_feed`: the first answer as read, `phone_fed`), asks the feed every 3 s while open (`ask_phone_feed`), programmes
+  from /api/online/programs; the status bar's `messages_button` counts the new.
   The first link's window (`online_welcome.py`, like RadiQ Bridge's FirstConnectionDialog): the main window's
   `watch_first_link` opens it once per account (`online_welcomed` in window.json, "address|account id") when it sees
   the link made and the profile come; a link it finds at start-up is only remembered. It follows `state.step`,
