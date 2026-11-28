@@ -107,10 +107,10 @@ def window_checks(appdata, results):
     names = [dialog.table.item(r, 1).text() for r in range(dialog.table.rowCount())]
     played = dialog.table.item(0, 3).text() if dialog.table.rowCount() else ""
     spans = [dialog.table.item(r, 0).text() for r in range(dialog.table.rowCount())]
-    results.append(check("Tools › Program recordings…: opens on Recordings, today's three listed (from…to, show, length, what played), "
+    results.append(check("Tools › Program recordings…: opens on Recordings (no Save), today's three listed (from…to, show, length, what played), "
                          "where they're saved, off said",
                          "Program recordings…" in menu and shown and sorted(names) == ["Desk test", "Long show (part 1)", "Long show (part 2)", "Lost input", "Morning test"]
-                         and dialog.tabs.currentIndex() == 0 and all(" to " in s for s in spans)
+                         and dialog.tabs.currentIndex() == 0 and dialog.save_button.isHidden() and all(" to " in s for s in spans)
                          and "program recordings" in dialog.list_note.text()
                          and any("song" in (dialog.table.item(r, 3).text()) for r in range(5)) and "Off" in dialog.state.text(),
                          (names, spans, played, dialog.state.text()[:80])))
@@ -119,10 +119,10 @@ def window_checks(appdata, results):
         app.processEvents()
         dialog.grab().save(str(Path(SHOTS) / "program_recordings_list.png"))
     dialog.tabs.setCurrentIndex(1)
-    filled = (not dialog.enabled.isChecked() and dialog.shows_table.rowCount() == 1 and dialog.split.currentData() == 0 and dialog.source.itemData(0) == ""
+    filled = (dialog.save_button.isVisible() and not dialog.enabled.isChecked() and dialog.shows_table.rowCount() == 1 and dialog.split.currentData() == 0 and dialog.source.itemData(0) == ""
               and dialog.quality.currentData() == 128 and dialog.keep.value() == 14 and dialog.timetable.isHidden()
               and dialog.folder_text.text().endswith("program recordings") and not dialog.default_folder.isEnabled())
-    results.append(check("...Shows and settings: the show, what the player plays, 128 kbps, one file a show, 14 days; the timetable only when linked",
+    results.append(check("...Shows and settings (Save in the footer beside Close): the show, what the player plays, 128 kbps, one file a show, 14 days; the timetable only when linked",
                          filled, [dialog.shows_table.item(r, 0).text() for r in range(dialog.shows_table.rowCount())]))
     dialog.shows = [{"name": "The Morning Show", "start": "06:00", "end": "09:00", "days": [1, 2, 3, 4, 5]},
                     {"name": "Night Drive", "start": "22:00", "end": "02:00", "days": []}]
