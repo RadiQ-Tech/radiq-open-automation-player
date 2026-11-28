@@ -5124,8 +5124,10 @@ class StudioWindow(QMainWindow):
                                    "Whole shows recorded as they air (the morning show, 6 to 9), with what played in each"))
         menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
                                    "Listeners' SMS and calls from the studio phone, pairing it, and the client SMS before their ads"))
-        menu.addAction(self.action("Messages…", "mail", self.show_messages, "Ctrl+Shift+M",
-                                   "Listeners' SMS and calls as cards, newest at the top, in large type to read on air"))
+        # one action for the menu and the toolbar (which says how many are new)
+        self.messages_action = self.action("Messages…", "mail", self.show_messages, "Ctrl+Shift+M",
+                                           "Listeners' SMS and calls as cards, newest at the top, in large type to read on air")
+        menu.addAction(self.messages_action)
         menu.addSeparator()
         menu.addAction(a["stream"])
         menu.addAction(a["input"])
@@ -5192,6 +5194,9 @@ class StudioWindow(QMainWindow):
             else:
                 a[key].setIconText(" " + short[key])
                 tools.addAction(a[key])
+        tools.addSeparator()
+        self.messages_action.setIconText(" Messages")
+        tools.addAction(self.messages_action)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tools)
 
     def build_events_menu(self, menu, new_event):
@@ -5406,6 +5411,7 @@ class StudioWindow(QMainWindow):
         self.messages_button.setStyleSheet(f"color: {theme.CYAN if unread else theme.TEXT_SOFT}; padding: 0 4px; border: none;"
                                            + (" font-weight: 600;" if unread else ""))
         self.messages_button.setToolTip("Listeners' SMS and calls (Tools › Messages…, Ctrl+Shift+M)")
+        self.messages_action.setIconText(f" Messages ({unread})" if unread else " Messages")
 
     def ask_phone_feed(self):
         """The OnAir Phone feed (its SMS and calls), one request at a time: each 10 s with the RadiQ Online light, each
