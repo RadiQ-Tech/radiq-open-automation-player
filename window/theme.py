@@ -113,6 +113,10 @@ _ICONS = {
     "megaphone": '<path d="M3 10v4a1 1 0 0 0 1 1h3l8 5V4L7 9H4a1 1 0 0 0-1 1Z"/><path d="M7 15l1.5 5h3L10 16.5"/><path d="M19 9a4 4 0 0 1 0 6"/>',
     "download": '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
     "record": '<circle cx="12" cy="12" r="6" fill="{c}"/>',
+    # break recordings: a record dot and a short stretch of sound (one break as it went out)
+    "record-break": '<circle cx="6" cy="12" r="3.5" fill="{c}"/><path d="M12 9v6M15 5v14M18 8v8M21 11v2"/>',
+    # program recordings: a cassette (a whole show kept to play again)
+    "cassette": '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><circle cx="16" cy="11" r="2"/><path d="M10 11h4M6 19l1.5-3.5h9L18 19"/>',
     "event": '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
     "mail": '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
     "bug": '<rect x="8" y="6" width="8" height="14" rx="4"/><path d="M12 20v-9M8 10H4M16 10h4M8 15H3M16 15h5M9 6 7 3M15 6l2-3"/>',
