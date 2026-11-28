@@ -432,7 +432,7 @@ class OnAirTermsDialog(QDialog):
 
 
 class OnAirPhoneDialog(QDialog):
-    """Tools › OnAir Phone: the paired phones (pair with a QR code after the terms, unpair) and the client SMS before
+    """Settings › OnAir Phone: the paired phones (pair with a QR code after the terms, unpair) and the client SMS before
     their ads (its wording and today's). Listeners' SMS and calls are in Tools › Messages (messages_window.py)."""
 
     def __init__(self, window):

@@ -264,7 +264,7 @@ taarifa zinatumwa.</p>
 Yahoo) na server inajazwa; kwa Gmail nenosiri ni app password kutoka Google Account › Security › App passwords. Kichupo cha <b>SMS</b> kinazituma kwa SMS: chagua <b>Service</b>
 (Africa's Talking, Beem Africa, NextSMS, Twilio, Infobip, au <i>Other</i>: huduma yoyote inayotuma kwa anwani ya wavuti,
 yenye {to} na {message} ndani yake) na ujaze inachoomba (akaunti yenye salio). Simu ya studio ikishaunganishwa
-(Tools › OnAir Phone), <i>OnAir Phone (the studio phone)</i> inaonekana pia: simu inatuma taarifa kwa laini yake
+(Settings › OnAir Phone), <i>OnAir Phone (the studio phone)</i> inaonekana pia: simu inatuma taarifa kwa laini yake
 kupitia RadiQ Online, hivyo hakuna akaunti ya SMS inayohitajika, ni salio la simu tu; inaulizwa <b>Send to</b> pekee.
 Namba ziwe na msimbo wa nchi: +255712345678. Mstari ulio kando ya <b>Send a test alert</b> unasema nani
 anaambiwa (kitufe kinabonyezeka akiwepo mtu); kinahifadhi na kuzijaribu zote.</p>"""),
@@ -302,7 +302,7 @@ baada ya kuhifadhi inauliza kuiwasha upya sasa (sekunde chache za ukimya; inaend
     ("online", "RadiQ Online", """
 <p>Kituo kinachotumia RadiQ Player hakihitaji RadiQ Bridge: player inaunganishwa yenyewe na akaunti ya kituo ya
 RadiQ Online. Katika <i>Settings › Options › RadiQ Online</i> (moja kwa moja: <i>Settings › RadiQ Online…</i>,
-Ctrl+Shift+O, au bonyeza <b>RadiQ Online</b> chini ya dirisha) weka alama kwenye <b>Link this player to RadiQ
+Ctrl+Shift+L, au bonyeza <b>RadiQ Online</b> chini ya dirisha) weka alama kwenye <b>Link this player to RadiQ
 Online</b>, andika <b>account id</b> na <b>API key</b> ya kituo (zile zinazotumiwa na RadiQ Bridge), bonyeza
 <b>Test the connection</b>, kisha <b>Save</b>.</p>
 <p><b>Bado huna akaunti ya RadiQ Online?</b> Player ni bure; RadiQ Online (wateja, booking, ankara na proof of play)
@@ -382,7 +382,7 @@ baada ya kuwasha upya, hata bila mtandao: break za wiki zinahifadhiwa kwenye kom
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir ni app ya simu ya studio: SMS na simu za wasikilizaji zinaenda kutoka kwenye simu hadi RadiQ Online,
 na RadiQ Player inazionyesha (<a href="page:online">RadiQ Online</a> ikiwa imeunganishwa).
-Fungua <i>Tools › OnAir Phone…</i>.</p>
+Fungua <i>Settings › OnAir Phone…</i>.</p>
 <ul>
 <li><b>Phones</b> (kichupo cha kwanza: unganisha simu kwanza): <b>Pair a phone…</b> kwanza inafungua masharti ya
 OnAir Phone (kinachokusanywa, na wajibu wa kituo kama kuwaambia wanaopiga kuhusu kurekodiwa): mara ya kwanza, na tena
