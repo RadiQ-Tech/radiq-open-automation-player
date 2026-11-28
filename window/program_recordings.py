@@ -153,14 +153,23 @@ class ProgramRecordingsDialog(QDialog):
         self.tabs.addTab(self.build_list(), "Recordings")
         self.tabs.addTab(self.build_settings(), "Shows and settings")
         layout.addWidget(self.tabs, 1)
+        # the footer: Save (and whether it is saved) on the settings tab only, beside Close at the right
         bottom = QHBoxLayout()
-        bottom.addStretch()
+        bottom.addWidget(self.saved_note, 1)
+        bottom.addWidget(self.save_button)
         close = QPushButton("Close")
         close.setAutoDefault(False)
         close.clicked.connect(self.accept)
         bottom.addWidget(close)
         layout.addLayout(bottom)
+        self.tabs.currentChanged.connect(lambda _: self.footer())
+        self.footer()
         self.load(None)
+
+    def footer(self):
+        on_settings = self.tabs.currentIndex() == 1
+        self.save_button.setVisible(on_settings)
+        self.saved_note.setVisible(on_settings)
 
     # --- the recordings
     def build_list(self):
@@ -288,7 +297,7 @@ class ProgramRecordingsDialog(QDialog):
 
     # --- the settings
     def build_settings(self):
-        # the settings scroll on a small screen; Save stays at the bottom, always in view
+        # the settings scroll on a small screen; Save is in the dialog's footer, always in view
         page = QWidget()
         outer = QVBoxLayout(page)
         scroll = QScrollArea()
@@ -407,16 +416,12 @@ class ProgramRecordingsDialog(QDialog):
         self.split.currentIndexChanged.connect(lambda _: self.explain_split())
         column.addLayout(grid)
         column.addStretch(1)
-        save_row = QHBoxLayout()
         self.saved_note = QLabel("")
         self.saved_note.setObjectName("muted")
-        save_row.addWidget(self.saved_note, 1)
         self.save_button = QPushButton("Save")
         self.save_button.setObjectName("primary")
         self.save_button.setAutoDefault(False)
         self.save_button.clicked.connect(self.save)
-        save_row.addWidget(self.save_button)
-        outer.addLayout(save_row)
         self.show_buttons()
         # a change not saved yet is said, and the line at the top follows the tick
         self.filling = False
