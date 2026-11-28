@@ -5117,9 +5117,9 @@ class StudioWindow(QMainWindow):
                                    "Every ad from RadiQ Online: downloaded or not, its client, when it plays next"))
         menu.addAction(self.action("Programs timetable", "calendar", self.show_programs, None,
                                    "The station's programs from RadiQ Online, and the one on air now"))
-        menu.addAction(self.action("Break recordings…", "mic", self.show_recordings, None,
+        menu.addAction(self.action("Break recordings…", "record-break", self.show_recordings, None,
                                    "Each break as it went out (proof for clients), with the ads in it"))
-        menu.addAction(self.action("Program recordings…", "mic", self.show_program_recordings, None,
+        menu.addAction(self.action("Program recordings…", "cassette", self.show_program_recordings, None,
                                    "Whole shows recorded as they air (the morning show, 6 to 9), with what played in each"))
         menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
                                    "Listeners' SMS and calls from the studio phone, pairing it, and the client SMS before their ads"))
