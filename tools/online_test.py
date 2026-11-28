@@ -343,7 +343,7 @@ def window_checks(appdata, results):
                          light, (window.phone_button.text(), window.phone_button.toolTip())))
     phone = w.onair_phone.OnAirPhoneDialog(window)
     first_tab = (phone.tabs.tabText(phone.tabs.currentIndex()), [phone.tabs.tabText(i) for i in range(phone.tabs.count())])
-    results.append(check("Tools › OnAir Phone: Phones (pairing) the first tab, open at it; then Client SMS (listeners' messages "
+    results.append(check("Settings › OnAir Phone: Phones (pairing) the first tab, open at it; then Client SMS (listeners' messages "
                          "are in Tools › Messages)",
                          first_tab == ("Phones", ["Phones", "Client SMS"]), first_tab))
     box = window.inbox_window()

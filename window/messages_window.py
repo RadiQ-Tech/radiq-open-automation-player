@@ -648,7 +648,7 @@ class MessagesWindow(QDialog):
             self.live.setToolTip("New messages appear within a few seconds")
         else:
             self.live.setText(f"<span style='color:{theme.TEXT_DIM};'>●</span> Not connected")
-            self.live.setToolTip("No phone paired: Tools › OnAir Phone…")
+            self.live.setToolTip("No phone paired: Settings › OnAir Phone…")
 
     def refresh_times(self):
         for card in self.cards:

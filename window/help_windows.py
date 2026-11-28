@@ -263,7 +263,7 @@ this player sends) and the player listens to it like a listener does. If listene
 and the server is filled in; for Gmail the password is an app password from Google Account › Security › App passwords. The <b>SMS</b> tab sends them by SMS: choose the <b>Service</b>
 (Africa's Talking, Beem Africa, NextSMS, Twilio, Infobip, or <i>Other</i>: any service that sends with a web address,
 with {to} and {message} in it) and fill in what it asks for (an account with credit). Once a studio phone is paired
-(Tools › OnAir Phone), <i>OnAir Phone (the studio phone)</i> is listed too: the phone sends the alerts from its own SIM
+(Settings › OnAir Phone), <i>OnAir Phone (the studio phone)</i> is listed too: the phone sends the alerts from its own SIM
 through RadiQ Online, so no SMS account is needed, only the phone's airtime; only <b>Send to</b> is asked. Numbers go
 with the country code: +255712345678. The line beside <b>Send a test alert</b> says who is told (it can be clicked once someone is); it saves and tries them all.</p>"""),
     ("options", "Options", """
@@ -296,7 +296,7 @@ again: after saving it asks to restart it now (a few seconds of silence; it play
 </ul>"""),
     ("online", "RadiQ Online", """
 <p>A station that runs RadiQ Player needs no RadiQ Bridge: the player links to the station's RadiQ Online account
-itself. In <i>Settings › Options › RadiQ Online</i> (straight there: <i>Settings › RadiQ Online…</i>, Ctrl+Shift+O, or
+itself. In <i>Settings › Options › RadiQ Online</i> (straight there: <i>Settings › RadiQ Online…</i>, Ctrl+Shift+L, or
 click <b>RadiQ Online</b> at the bottom of the window) tick <b>Link this player to RadiQ Online</b>, enter the
 station's <b>account id</b> and <b>API key</b> (the ones RadiQ Bridge uses), press <b>Test the connection</b>,
 then <b>Save</b>.</p>
@@ -370,7 +370,7 @@ are missed. It is off by default: turn it on in
 even without internet: the week's breaks are kept on this PC.</p>"""),
     ("phone", "OnAir Phone", """
 <p>RadiQ OnAir is the studio phone app: listeners' SMS and calls go from the phone to RadiQ Online, and RadiQ Player
-shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Tools › OnAir Phone…</i>.</p>
+shows them (with <a href="page:online">RadiQ Online</a> linked). Open <i>Settings › OnAir Phone…</i>.</p>
 <ul>
 <li><b>Phones</b> (the first tab: pair before anything comes): <b>Pair a phone…</b> first opens the OnAir Phone terms
 (what is collected, and the station's duties such as telling callers about recordings): the first time, and again when

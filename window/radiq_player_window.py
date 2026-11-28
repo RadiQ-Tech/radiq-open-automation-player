@@ -3044,10 +3044,10 @@ SMS_PROVIDERS = {
               "note": "Any SMS service that sends with a web address: put {to} and {message} in it, e.g. "
                       "https://sms.example.co.tz/send?user=X&key=Y&to={to}&text={message}. It is called once for each "
                       "number. The address stays on this PC."},
-    # listed only once a studio phone is paired (Tools › OnAir Phone), or when it is already the one chosen
+    # listed only once a studio phone is paired (Settings › OnAir Phone), or when it is already the one chosen
     "onair": {"name": "OnAir Phone (the studio phone)",
               "user": None, "key": None, "address": None, "sender": None,
-              "note": "The studio phone paired in Tools › OnAir Phone sends each alert from its own SIM, through RadiQ Online: "
+              "note": "The studio phone paired in Settings › OnAir Phone sends each alert from its own SIM, through RadiQ Online: "
                       "no SMS account, only the phone's airtime. RadiQ Online must be linked and the phone online (if the "
                       "internet is down, the alert waits)."},
 }
@@ -5122,8 +5122,6 @@ class StudioWindow(QMainWindow):
                                    "Each break as it went out (proof for clients), with the ads in it"))
         menu.addAction(self.action("Program recordings…", "cassette", self.show_program_recordings, None,
                                    "Whole shows recorded as they air (the morning show, 6 to 9), with what played in each"))
-        menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
-                                   "Listeners' SMS and calls from the studio phone, pairing it, and the client SMS before their ads"))
         # one action for the menu and the toolbar (which says how many are new)
         self.messages_action = self.action("Messages…", "mail", self.show_messages, "Ctrl+Shift+M",
                                            "Listeners' SMS and calls as cards, newest at the top, in large type to read on air")
@@ -5138,13 +5136,15 @@ class StudioWindow(QMainWindow):
         menu = bar.addMenu("&Settings")
         menu.addAction(a["options"])
         # the two links, one click away (they are pages of Options)
-        menu.addAction(self.action("RadiQ Online…", "cloud", lambda: self.show_options("RadiQ Online"), "Ctrl+Shift+O",
+        menu.addAction(self.action("RadiQ Online…", "cloud", lambda: self.show_options("RadiQ Online"), "Ctrl+Shift+L",
                                    "Link this player to the station's RadiQ Online account, or import an earlier RadiQ's link"))
         self.join_action = self.action("Join RadiQ Online…", "cloud-plus", lambda: self.show_join(), None,
                                        "The plans, and the request for the station's RadiQ Online account (or where the one sent is)")
         menu.addAction(self.join_action)   # hidden while the player is linked (show_online)
         menu.addAction(self.action("RadiQ Bridge…", "link", lambda: self.show_options("RadiQ Bridge"), "Ctrl+Shift+B",
                                    "How RadiQ Bridge reaches this player: the port, other PCs, the password, its last contact"))
+        menu.addAction(self.action("OnAir Phone…", "phone", self.show_onair_phone, None,
+                                   "The studio phone: pairing it (through RadiQ Online), and the client SMS before their ads"))
         menu.addSeparator()
         themes = menu.addMenu(theme.icon("palette"), "Theme")
         self.theme_actions = {}
@@ -5421,7 +5421,7 @@ class StudioWindow(QMainWindow):
             self.api.call("GET", "/online/phone/feed?" + self.phone_cursor.query(), done=self.phone_feed, timeout=30000)
 
     def show_onair_phone(self):
-        """Tools › OnAir Phone (one window; brought forward if open)."""
+        """Settings › OnAir Phone (one window; brought forward if open)."""
         if getattr(self, "phone_window", None) is None or not self.phone_window.isVisible():
             self.phone_window = onair_phone.OnAirPhoneDialog(self)
         self.phone_window.show()
@@ -5788,6 +5788,8 @@ class StudioWindow(QMainWindow):
             "F1 - F12\tPlay jingle buttons 1 - 12",
             "Ctrl+M\tMic on / off",
             "Ctrl+Shift+M\tMessages (listeners' SMS and calls)",
+            "Ctrl+Shift+L\tRadiQ Online (link this player)",
+            "Ctrl+Shift+B\tRadiQ Bridge",
             "Ctrl+O\tAdd files to the queue",
             "Ctrl+Shift+O\tPlay files next",
             "Ctrl+R\tVoice tracks",

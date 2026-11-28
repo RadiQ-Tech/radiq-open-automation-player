@@ -384,10 +384,17 @@ def window_checks(media, appdata, engine, results):
     light = (window.online_button.isVisibleTo(window), window.online_button.text())
     window.online_button.click()
     window.show_options = real_options
-    results.append(check("Settings › RadiQ Online… and RadiQ Bridge… open their Options pages (Ctrl+Shift+O, Ctrl+Shift+B); "
-                         "unlinked, the bottom bar says RadiQ Online: not linked and a click opens its page",
-                         opened == ["RadiQ Online", "RadiQ Bridge", "RadiQ Online"] and keys == ("Ctrl+Shift+O", "Ctrl+Shift+B")
-                         and light == (True, "○ RadiQ Online: not linked"), (opened, keys, light)))
+    settings_names = [x.text() for x in settings_menu.actions() if x.text()]
+    tools_menu = next(m.menu() for m in window.menuBar().actions() if m.text() == "&Tools")
+    shortcuts = [x.shortcut().toString() for x in window.findChildren(w.QAction) if not x.shortcut().isEmpty()]
+    twice = sorted({s for s in shortcuts if shortcuts.count(s) > 1})
+    results.append(check("Settings › RadiQ Online… and RadiQ Bridge… open their Options pages (Ctrl+Shift+L, Ctrl+Shift+B), OnAir "
+                         "Phone… after RadiQ Bridge… (not in Tools); no shortcut twice; unlinked, the bottom bar says RadiQ Online: "
+                         "not linked and a click opens its page",
+                         opened == ["RadiQ Online", "RadiQ Bridge", "RadiQ Online"] and keys == ("Ctrl+Shift+L", "Ctrl+Shift+B")
+                         and settings_names.index("OnAir Phone…") == settings_names.index("RadiQ Bridge…") + 1
+                         and "OnAir Phone…" not in [x.text() for x in tools_menu.actions()] and not twice
+                         and light == (True, "○ RadiQ Online: not linked"), (opened, keys, settings_names, twice, light)))
     # Voice tracks with none recorded: the list says how to make one, Edit… and Put after are off; the boxes
     # show their whole text ("10 s", then "before its end" beside it; "2.00 s")
     voice = w.VoiceTrackDialog(window)
