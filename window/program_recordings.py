@@ -2,6 +2,7 @@
 /api/program-recordings). The recordings a day at a time (Listen, Open the folder, what played in each), and the
 settings: on or off, the station's own shows (name, start, end, days), RadiQ Online's timetable, what is recorded (what
 the player plays, or an input: the desk's program out, with the presenter's mic), the quality and the days kept."""
+from html import escape
 from pathlib import Path
 
 from datetime import datetime, timedelta
@@ -284,6 +285,8 @@ class ProgramRecordingsDialog(QDialog):
         self.show_state()
         if first:
             self.fill_settings(s)
+        elif getattr(self, "timetable", None) is not None:
+            self.show_timetable(answer)
 
     def empty_text(self, a):
         s = a.get("settings") or {}
@@ -402,6 +405,8 @@ class ProgramRecordingsDialog(QDialog):
         self.timetable_note = QLabel("")
         self.timetable_note.setObjectName("muted")
         self.timetable_note.setWordWrap(True)
+        self.timetable_note.setTextFormat(Qt.TextFormat.RichText)
+        self.timetable_note.linkActivated.connect(self.online_link)
         column.addWidget(self.timetable)
         column.addWidget(self.timetable_note)
         column.addSpacing(8)
@@ -497,14 +502,7 @@ class ProgramRecordingsDialog(QDialog):
         a = self.answer
         self.enabled.setChecked(bool(s.get("enabled")))
         self.timetable.setChecked(s.get("timetable", True) is not False)
-        linked = bool(a.get("linked"))
-        self.timetable.setVisible(linked)   # not linked: only the line saying it comes with the link
-        programs = a.get("timetable") or []
-        self.timetable_note.setText(
-            (f"{len(programs)} program{'s' if len(programs) != 1 else ''} in the timetable: "
-             + "; ".join(f"{p.get('name')} ({show_text(p)})" for p in programs[:4]) + (" …" if len(programs) > 4 else ""))
-            if linked and programs else "RadiQ Online is linked, but its timetable has no programs yet." if linked
-            else "Linked to RadiQ Online, this player can also record every program in its timetable by itself.")
+        self.show_timetable(a)
         self.source.clear()
         self.source.addItem("What the player plays", "")
         for name in a.get("inputs") or []:
@@ -524,6 +522,20 @@ class ProgramRecordingsDialog(QDialog):
         self.show_folder()
         self.shows = [dict(x) for x in s.get("shows") or []]
         self.draw_shows()
+
+    def show_timetable(self, a):
+        """The line about RadiQ Online's timetable (read again each time the list is: the player may have been linked
+        from its links meanwhile)."""
+        linked = bool(a.get("linked"))
+        self.timetable.setVisible(linked)   # not linked: only the line saying it comes with the link
+        programs = a.get("timetable") or []
+        self.timetable_note.setText(
+            (f"{len(programs)} program{'s' if len(programs) != 1 else ''} in the timetable: "
+             + "; ".join(escape(f"{p.get('name')} ({show_text(p)})") for p in programs[:4]) + (" …" if len(programs) > 4 else ""))
+            if linked and programs else "RadiQ Online is linked, but its timetable has no programs yet." if linked
+            else "Linked to RadiQ Online, this player can also record every program in its timetable by itself. "
+                 f"<a href='link' style='color:{theme.CYAN}'>Link this player…</a> &nbsp;·&nbsp; "
+                 f"<a href='join' style='color:{theme.CYAN}'>Join RadiQ Online…</a>")
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.Resize:
@@ -576,6 +588,15 @@ class ProgramRecordingsDialog(QDialog):
             del self.shows[row]
             self.draw_shows()
             self.changed()
+
+    def online_link(self, which):
+        """Not linked: the note's links, like the Schedule's banner: Options › RadiQ Online (an account the station has), or
+        Join RadiQ Online (the plans and a request). The settings read again after, for the timetable."""
+        if which == "link":
+            self.window.show_options("RadiQ Online")
+        else:
+            self.window.show_join()
+        self.load(self.day.currentData())
 
     def explain_split(self):
         minutes = self.split.currentData() or 0
