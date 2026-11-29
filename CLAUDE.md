@@ -45,11 +45,22 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
 - CI: `.github/workflows/build.yml` builds, packages and runs the no-sound-card tests on Windows,
   Linux and macOS (zips as run artifacts). macOS gets `RadiQ Player.app` with the engine inside.
 - Package: `python tools/make_package.py` (cargo + PyInstaller 6.10) -> `dist/RadiQ Player/` and the zip.
+- Installer (the user asked 2026-11-29): `tools/installer.iss` (Inno Setup 6, installed on this PC in Program Files (x86)),
+  built by `tools/make_installer.py` from a package folder -> `RadiQ-Player-<version>-windows-setup.exe`. Per user, no admin
+  (`PrivilegesRequired=lowest`, `%LOCALAPPDATA%\Programs\RadiQ Player`): the updater must write its own folder. AppId
+  {700AE83C-D76A-4CA2-8433-DBF551433B22} never changes (`updater.UNINSTALL_KEY`; `note_installed_version` sets Apps &
+  features' version after an update in place). It closes a running player (any copy but cargo's target folder) and
+  **writes no Run entries**: on 2026-11-29 an unsigned setup from %TEMP% pointing "RadiQ Player Window" at a temp exe made
+  Windows Defender flag RadiQ Player.exe (`Behavior:Win32/Persistence.A!ml`, by hash: the 0.21.0 release folder's copy
+  too). The window moves its own entry instead (`follow_logon_entry`: the installed copy, or an entry naming a missing exe).
+  Tests must never write a Run entry naming an exe in a temp folder. The uninstaller removes only the player's own
+  names and the Run entries naming its folder; never %APPDATA%.
 - Release: `python tools/deploy.py` (the user asked 2026-11-15: every release saved, and published to AWS S3
   like RadiQ Desktop and RadiQ OnAir, not GitHub). It builds the package and saves
   `D:\TheCoverage\radiq_automation_player\deployment\RadiQ_Player_<version>\`: the package folder, the zip,
   `update_metadata.json` (RadiQ's format: version, release_notes, download_url, downloads per system, SHA-512
-  `checksum`) and three PDFs made by `tools/deploy_docs.py` (ReportLab): Technical Description, User Guide (from
+  `checksum`; `installers`/`installer_checksums` for the setup, which updates don't use), the installer (`--no-installer`
+  without Inno; `--installer` adds one to a saved or published release, checked file by file against its zip) and three PDFs made by `tools/deploy_docs.py` (ReportLab): Technical Description, User Guide (from
   `help_windows.GUIDE`) and Deployment Guide. `--upload` puts the zip then the metadata in
   `s3://radiqdownloads/radiqplayer/` (public read; `https://radiqdownloads.s3.amazonaws.com/radiqplayer/`),
   downloads both back to check them, writes `published.json` and the deployment guide again. Keys: like RadiQ
@@ -136,11 +147,16 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   404, the daily check; installing in place (`updater.py`: download, SHA-512, unpack, a running program waited for,
   the old version back when a copy fails, `--apply-update`, old downloads cleared), Update to … at the menu bar's top
   right and the dialog (downloaded, checked, ready; a wrong checksum refused): 20 checks.
+- `python tools/installer_test.py` - the Windows installer, really installed into a temp folder and removed (ports 9330,
+  9329; refuses when RadiQ Player is installed or running): files, Start menu, Apps & features, no Run entry written,
+  `follow_logon_entry` (on a test key), installing over a running player closes it (a development engine left alone),
+  the version after an update in place, uninstalled (what updates added too, another copy's Run entry kept): 18 checks.
 - `python tools/deploy_test.py` - the release tool with a fake package and a fake S3 server on 9353 (nothing
   goes to AWS): the folder and PDFs, the metadata read by the window, upload order and public read, the
   links checked, no keys, a bucket without ACLs, a resumed upload, the macOS/Linux builds from a fake gh
   (`RADIQ_DEPLOY_FAKE_GH`), a version never reused, a package with data refused, the development
-  and installed data folders apart: 22 checks.
+  and installed data folders apart, the installer (made, listed, uploaded before the metadata, added later, refused from
+  a folder that isn't the zip's): 25 checks.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.

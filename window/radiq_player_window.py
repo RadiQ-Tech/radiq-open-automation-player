@@ -158,6 +158,28 @@ def set_window_at_logon(on, name=LOGON_ENTRY):
         return str(error)
 
 
+def follow_logon_entry(name=LOGON_ENTRY):
+    """Start with Windows (on) opens this copy when it is the one the setup installed, or when the copy it named is
+    gone: after installing over an unzipped copy, the station's PC still starts the player at logon. The installer
+    itself writes no Run entries (Windows Defender took a setup doing that for malware). True when it changed."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return False
+    import winreg
+    import updater
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            value = winreg.QueryValueEx(key, name)[0]
+    except OSError:
+        return False
+    wanted = window_command()
+    if os.path.normcase(value.strip()) == os.path.normcase(wanted):
+        return False
+    named = value.strip().split('"')[1] if value.strip().startswith('"') else value.strip()
+    if not updater.is_installed_copy() and Path(named).exists():
+        return False   # another copy that is still there keeps it (an unzipped copy opened only to look)
+    return set_window_at_logon(True, name) is None
+
+
 def instance_name():
     """The local socket the window listens on (one window per data folder)."""
     import hashlib
@@ -8792,6 +8814,10 @@ def main():
     if tell_running_window(name, "show"):   # already open (maybe in the tray): brought to the front
         sys.exit(0)
     app.setQuitOnLastWindowClosed(False)   # the window may be in the tray; it ends the program when really closed
+    try:
+        follow_logon_entry()
+    except Exception:   # never in the way of opening the window
+        pass
     splash = None
     if "--no-splash" not in args and window_settings["show_splash"]:
         splash = Splash(APP_VERSION)

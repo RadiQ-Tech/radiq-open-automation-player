@@ -28,18 +28,21 @@ python window\radiq_player_window.py         # starts the engine (with its watch
 
 ```
 python tools\make_package.py    # dist\RadiQ Player\ (window + engine) and dist\RadiQ-Player-<version>-windows.zip
+python tools\make_installer.py  # dist\RadiQ-Player-<version>-windows-setup.exe from that folder (Inno Setup 6)
 ```
 
 ## Release
 
 ```
-python tools\deploy.py            # builds and saves ..\deployment\RadiQ_Player_<version>\ (package, zip, update_metadata.json, 3 PDFs)
-python tools\deploy.py --upload   # ...and publishes it to s3://radiqdownloads/radiqplayer/ (zip first, metadata last), then checks the links
+python tools\deploy.py            # builds and saves ..\deployment\RadiQ_Player_<version>\ (package, zip, installer, update_metadata.json, 3 PDFs)
+python tools\deploy.py --upload   # ...and publishes it to s3://radiqdownloads/radiqplayer/ (zip and installer first, metadata last), then checks the links
 ```
 
-A portable folder: unzip it anywhere (not under Program Files) and open `RadiQ Player.exe`. Its
-"Start with Windows" option (Options › General) opens the player at logon, which starts the engine; if
-it was playing, it plays on.
+Windows: `RadiQ-Player-<version>-windows-setup.exe` installs it for the Windows user (no admin rights) in
+`%LOCALAPPDATA%\Programs\RadiQ Player`, with Start menu and desktop shortcuts and an uninstaller in Apps &
+features (the station's data stays). Or the portable zip: unzip it anywhere (not under Program Files) and open
+`RadiQ Player.exe`. Either way it updates itself in place. Its "Start with Windows" option (Options › General)
+opens the player at logon, which starts the engine; if it was playing, it plays on.
 
 Settings, the schedule (`events.json`), the queue and the play log (`playlog.jsonl`) are kept in
 `%APPDATA%\RadiQ Player` (Windows), `~/Library/Application Support/RadiQ Player` (macOS) or
