@@ -656,6 +656,16 @@ class ProblemDialog(QDialog):
 
 
 RELEASES = [
+    ("0.21.1", "2026-11-29", [
+        "RadiQ Player now has a Windows installer: RadiQ-Player-0.21.1-windows-setup.exe. It installs for the Windows "
+        "user without an administrator password, adds RadiQ Player to the Start menu and the desktop, and to Windows "
+        "Settings › Apps, where it can be uninstalled. If the player is open, setup closes it first (it asks) and "
+        "opens it again at the end. The station's settings, schedule, music library and play log are kept, also when "
+        "it is uninstalled. The zip stays for a portable copy.",
+        "Installed over an unzipped copy, Start with Windows now opens the installed player.",
+        "After an update installs itself, Windows Settings › Apps shows the new version too.",
+        "This release is for Windows; the macOS and Linux builds follow.",
+    ]),
     ("0.21.0", "2026-11-28", [
         "Program recordings (Tools › Program recordings…): whole shows recorded as they air, from what the player "
         "plays or from the mixing desk's output on a line-in. Add the station's shows (name, time, days), or record "
