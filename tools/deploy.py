@@ -8,15 +8,16 @@ The release folder, beside the project (D:\\TheCoverage\\radiq_automation_player
 
     RadiQ_Player_<version>/
         RadiQ Player/                                   the package, ready to run
-        RadiQ-Player-<version>-windows.zip              what is uploaded and downloaded
+        RadiQ-Player-<version>-windows.zip              what is uploaded and downloaded (and what updates install)
+        RadiQ-Player-<version>-windows-setup.exe        the installer, made from the same folder (Inno Setup)
         update_metadata.json                            what installed players read (Help › Check for updates)
         RadiQ_Player_<version>_Technical_Description.pdf
         RadiQ_Player_<version>_User_Guide.pdf
         RadiQ_Player_<version>_Deployment_Guide.pdf
         published.json                                  after --upload: when, and the links (checked)
 
-Uploading: bucket radiqdownloads, folder radiqplayer/, public read; the zip first and update_metadata.json
-last, so no player is told about a zip that isn't there yet. Then both are downloaded again from
+Uploading: bucket radiqdownloads, folder radiqplayer/, public read; the zips and the installer first and
+update_metadata.json last, so no player is told about a zip that isn't there yet. Then both are downloaded again from
 https://radiqdownloads.s3.amazonaws.com/radiqplayer/ and checked (the version, the SHA-512), and the
 deployment guide is written again as published. AWS keys: as RadiQ Desktop's upload (its
 deployments\\release_tools\\upload_release.py), D:\\TheCoverage\\abbas_accessKeys.csv (--keys), unless boto3 has
@@ -28,6 +29,9 @@ Other options:
                         successful run of the build workflow, or that run), to the folder and the metadata;
                         a build of a later commit is taken when only tests and notes changed since
     --accept-changes    ...or when other files changed too (after checking they don't change the player)
+    --installer         make the Windows installer for a release saved without one (a published one too: it is made
+                        from the release's own folder, checked file by file against its zip, which stays as it is)
+    --no-installer      save a release without the installer (when Inno Setup 6 isn't on this PC)
     --skip-build        use dist/ as it is (tools/make_package.py made it) instead of building
     --rebuild           make the release folder again even if it exists (not after it is published)
     --allow-dirty       build even with changes not committed (the commit is then marked "+changes")
@@ -133,8 +137,12 @@ def zip_name(ver, system=PLATFORM):
     return f"RadiQ-Player-{ver}-{system}.zip"
 
 
+def installer_name(ver):
+    return f"RadiQ-Player-{ver}-windows-setup.exe"  # make_installer.installer_name
+
+
 def names(ver):
-    return {"folder": f"RadiQ_Player_{ver}", "zip": zip_name(ver),
+    return {"folder": f"RadiQ_Player_{ver}", "zip": zip_name(ver), "installer": installer_name(ver),
             "technical": f"RadiQ_Player_{ver}_Technical_Description.pdf",
             "guide": f"RadiQ_Player_{ver}_User_Guide.pdf", "deployment": f"RadiQ_Player_{ver}_Deployment_Guide.pdf"}
 
@@ -153,7 +161,10 @@ def release_info(ver, release, args, head=None):
         path = release / zip_name(ver, system)
         if path.exists():
             systems[system] = {"name": path.name, "url": f"{base}/{path.name}", "runs_on": RUNS[system], **hashes(path)}
-    return {"version": ver, "date": day, "notes": notes, "commit": head, "prepared": date.today().isoformat(),
+    installer = None
+    if (release / n["installer"]).exists():
+        installer = {"name": n["installer"], "url": f"{base}/{n['installer']}", **hashes(release / n["installer"])}
+    return {"version": ver, "date": day, "notes": notes, "commit": head, "prepared": date.today().isoformat(), "installer": installer,
             "runs_on": "; ".join(v["runs_on"] for v in systems.values()), "systems": systems, "bucket": args.bucket, "prefix": args.prefix, "folder_name": n["folder"],
             "zip_name": n["zip"], "download_url": f"{base}/{n['zip']}", "metadata_url": f"{base}/update_metadata.json",
             "files": {"zip": hashes(release / n["zip"])}, "folder_size": folder_size(release / NAME),
@@ -166,7 +177,59 @@ def metadata(info):
     return {"version": info["version"], "release_date": info["date"], "release_notes": info["notes"],
             "download_url": info["download_url"], "downloads": {k: v["url"] for k, v in systems.items()},
             "checksum": zip_["sha512"], "checksums": {k: v["sha512"] for k, v in systems.items()},
-            "sha256": zip_["sha256"], "size": zip_["size"], "commit": info["commit"]}
+            "sha256": zip_["sha256"], "size": zip_["size"], "commit": info["commit"],
+            # the installer, for new PCs (an installed player updates from the zip above, in place)
+            **({"installers": {"windows": info["installer"]["url"]},
+                "installer_checksums": {"windows": info["installer"]["sha512"]}} if info.get("installer") else {})}
+
+
+def folder_matches_zip(folder, archive):
+    """The files that differ between the package folder and its zip (none: the same program)."""
+    import zipfile
+    differ = []
+    with zipfile.ZipFile(archive) as z:
+        inside = {n.split("/", 1)[1]: n for n in z.namelist() if not n.endswith("/") and "/" in n}
+        here = {p.relative_to(folder).as_posix(): p for p in Path(folder).rglob("*") if p.is_file()}
+        differ += sorted(set(inside) ^ set(here))
+        for name in sorted(set(inside) & set(here)):
+            with z.open(inside[name]) as f:
+                if hashlib.sha256(f.read()).hexdigest() != hashlib.sha256(here[name].read_bytes()).hexdigest():
+                    differ.append(name)
+    return differ
+
+
+def make_installer(release, ver):
+    """The Windows installer, made from the release's own folder into it (Inno Setup 6, tools/installer.iss)."""
+    import make_installer as maker
+    n = names(ver)
+    differ = folder_matches_zip(release / NAME, release / n["zip"])
+    if differ:
+        fail(f"{release / NAME} isn't what {n['zip']} holds ({', '.join(differ[:6])}): the installer must hold the "
+             "released program")
+    print("Making the Windows installer (Inno Setup)...", flush=True)
+    try:
+        made = maker.build(release / NAME, release)
+    except maker.InstallerError as e:
+        fail(f"{e} (or --no-installer)")
+    if made.name != n["installer"]:
+        fail(f"the installer is {made.name}, not {n['installer']}")
+    return made
+
+
+def add_installer(release, ver, args):
+    """--installer: an installer for a release saved (or published) without one; its zip and notes stay."""
+    meta_file = release / "update_metadata.json"
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    if (release / names(ver)["installer"]).exists():
+        print(f"{names(ver)['installer']} is in the release already")
+    else:
+        make_installer(release, ver)
+    info = release_info(ver, release, args)
+    if meta.get("checksum") != info["files"]["zip"]["sha512"]:
+        fail("update_metadata.json doesn't match this release's zip")
+    meta_file.write_text(json.dumps(metadata(info), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_docs(release, info, only_deployment=True)
+    print(f"Added {names(ver)['installer']} to {release}")
 
 
 def from_ci(release, ver, args):
@@ -276,6 +339,8 @@ def save(ver, args):
     release.mkdir(parents=True)
     shutil.copytree(package, release / NAME)
     shutil.copy2(archive, release / n["zip"])
+    if PLATFORM == "windows" and not args.no_installer:
+        make_installer(release, ver)
     (release / "update_metadata.json").write_text("{}", encoding="utf-8")  # for release_info; written below
     info = release_info(ver, release, args, head)
     (release / "update_metadata.json").write_text(json.dumps(metadata(info), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -369,6 +434,10 @@ def upload(release, ver, args):
         for system in info["systems"].values():  # every system's zip before the metadata that points to them
             put(release / system["name"], f"{args.prefix}/{system['name']}", "application/zip", "public, max-age=86400",
                 sha256=system["sha256"])
+        if info.get("installer"):  # before the metadata that points to it
+            setup = info["installer"]
+            put(release / setup["name"], f"{args.prefix}/{setup['name']}", "application/x-msdownload",
+                "public, max-age=86400", sha256=setup["sha256"])
         put(meta_file, f"{args.prefix}/update_metadata.json", "application/json", "no-cache, max-age=0")
     except NoCredentialsError:
         fail(f"no AWS keys: none set up for boto3 and no {args.keys}")
@@ -379,13 +448,13 @@ def upload(release, ver, args):
     got = published_version(info["metadata_url"])
     if not got or got.get("version") != ver or got.get("checksum") != meta["checksum"]:
         fail(f"{info['metadata_url']} doesn't give {ver} with this zip's checksum (got {got and got.get('version')})")
-    for system in info["systems"].values():
+    for system in list(info["systems"].values()) + ([info["installer"]] if info.get("installer") else []):
         sha512 = hashlib.sha512()
         with fetch(system["url"], timeout=600) as answer:
             for block in iter(lambda: answer.read(1 << 20), b""):
                 sha512.update(block)
         if sha512.hexdigest() != system["sha512"]:
-            fail(f"{system['url']} downloads a file whose SHA-512 isn't the zip's")
+            fail(f"{system['url']} downloads a file whose SHA-512 isn't {system['name']}'s")
     if got.get("downloads") != meta.get("downloads"):
         fail(f"{info['metadata_url']} doesn't list every system's download")
 
@@ -394,7 +463,8 @@ def upload(release, ver, args):
         {"date": today, "download_url": info["download_url"], "metadata_url": info["metadata_url"],
          "bucket": args.bucket, "prefix": args.prefix}, indent=2) + "\n", encoding="utf-8")
     write_docs(release, release_info(ver, release, args), only_deployment=True)
-    links = "\n  ".join([v["url"] for v in info["systems"].values()] + [info["metadata_url"]])
+    links = "\n  ".join([v["url"] for v in info["systems"].values()]
+                        + ([info["installer"]["url"]] if info.get("installer") else []) + [info["metadata_url"]])
     print(f"\nPublished {ver} and checked:\n  {links}")
 
 
@@ -403,6 +473,8 @@ def main(argv=None):
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--from-ci", nargs="?", const="auto", metavar="RUN_ID")
     parser.add_argument("--accept-changes", action="store_true")
+    parser.add_argument("--installer", action="store_true")
+    parser.add_argument("--no-installer", action="store_true")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
@@ -427,6 +499,8 @@ def main(argv=None):
         release = save(ver, args)
     else:
         print(f"{release} is saved already (--rebuild to make it again)")
+    if args.installer:
+        add_installer(release, ver, args)
     if args.from_ci:
         from_ci(release, ver, args)
     if args.upload:

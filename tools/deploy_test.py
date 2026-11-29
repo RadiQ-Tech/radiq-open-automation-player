@@ -1,7 +1,8 @@
 """The release tool (tools/deploy.py) with a small fake package and a fake S3 server on 9353 (nothing goes to
 AWS): the release folder and its PDFs, update_metadata.json (read by the window's update check), the upload
 order and public read, the links checked, published once, no keys, a bucket without ACLs, the same version
-with another zip refused.
+with another zip refused, the Windows installer (Inno Setup, when it is on this PC): made with the release, listed in
+the metadata, uploaded before it, added to a release saved without one, refused from a folder that isn't the zip's.
 
     python tools/deploy_test.py
 """
@@ -20,11 +21,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "window"))
 import deploy  # noqa: E402
+import make_installer  # noqa: E402
 
 PORT = 9353
 BUCKET, PREFIX = "radiqdownloads", "radiqplayer"
 BASE = f"http://127.0.0.1:{PORT}/{BUCKET}/{PREFIX}"
 STORE, PUTS = {}, []
+# the real Inno Setup on the fake package (a few seconds); without it, releases are saved with --no-installer
+INSTALLER = deploy.PLATFORM == "windows" and make_installer.iscc() is not None
 MODE = {"acl": "ok"}  # "ok", or "refused": a bucket with ACLs turned off
 
 
@@ -110,7 +114,7 @@ def run(*args, keys="env", extra_env=None):
     csv_file.write_text("﻿Access key ID,Secret access key\nAKIACSVTEST,csv-secret\n", encoding="utf-8")
     env.update(extra_env or {})
     common = ["--keys", str(csv_file if keys == "csv" else TMP / "no-keys.csv"), "--deployment", str(TMP / "deployment"), "--dist", str(TMP / "dist"), "--allow-dirty",
-              "--endpoint", f"http://127.0.0.1:{PORT}", "--base-url", BASE]
+              "--endpoint", f"http://127.0.0.1:{PORT}", "--base-url", BASE] + ([] if INSTALLER else ["--no-installer"])
     done = subprocess.run([sys.executable, str(ROOT / "tools" / "deploy.py"), *args, *common], env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     return done.returncode, done.stdout + done.stderr
@@ -151,7 +155,8 @@ def main():
     fake_package(ver)
     code, out = run()
     files = sorted(p.name for p in release.iterdir()) if release.exists() else []
-    expected = sorted([deploy.NAME, n["zip"], "update_metadata.json", n["technical"], n["guide"], n["deployment"]])
+    setup_name = [n["installer"]] if INSTALLER else []
+    expected = sorted([deploy.NAME, n["zip"], *setup_name, "update_metadata.json", n["technical"], n["guide"], n["deployment"]])
     results.append(check("saved: the package folder, the zip, update_metadata.json and the three PDFs",
                          code == 0 and files == expected, f"{code} {files} {out[-600:]}"))
     meta = json.loads((release / "update_metadata.json").read_text(encoding="utf-8")) if files else {}
@@ -163,6 +168,14 @@ def main():
                          and meta.get("download_url") == f"{BASE}/{n['zip']}"
                          and meta.get("checksum") == zip_hash.get("sha512") and meta.get("downloads", {}).get(deploy.PLATFORM),
                          meta))
+    if INSTALLER:
+        setup_hash = deploy.hashes(release / n["installer"]) if files else {}
+        results.append(check("the Windows installer: made from the release's folder, listed in the metadata with its SHA-512",
+                             meta.get("installers", {}).get("windows") == f"{BASE}/{n['installer']}"
+                             and meta.get("installer_checksums", {}).get("windows") == setup_hash.get("sha512")
+                             and meta.get("download_url") == f"{BASE}/{n['zip']}", meta))
+    else:
+        print("(Inno Setup 6 isn't on this PC: the installer's checks are left out)")
     import updates
     info = updates.read_answer(meta) if meta else {}
     results.append(check("the window's update check reads it: the version, this system's zip, the notes",
@@ -192,10 +205,10 @@ def main():
     code, out = run("--upload", keys="csv")
     order = [p["key"].rsplit("/", 1)[-1] for p in PUTS]
     results.append(check("with the access key CSV (as RadiQ Desktop): uploaded to radiqdownloads/radiqplayer/, the zip first, update_metadata.json last",
-                         code == 0 and order == [n["zip"], "update_metadata.json"]
+                         code == 0 and order == [n["zip"], *setup_name, "update_metadata.json"]
                          and all(p["key"].startswith(f"/{BUCKET}/{PREFIX}/") for p in PUTS), f"{order} {out[-500:]}"))
     results.append(check("public read, the right types, the metadata not cached",
-                         all(p["acl"] == "public-read" for p in PUTS) and [p["type"] for p in PUTS] == ["application/zip", "application/json"]
+                         all(p["acl"] == "public-read" for p in PUTS) and [p["type"] for p in PUTS] == ["application/zip", *(["application/x-msdownload"] if INSTALLER else []), "application/json"]
                          and "no-cache" in (PUTS[-1]["cache"] or ""), PUTS))
     published = json.loads((release / "published.json").read_text(encoding="utf-8")) if (release / "published.json").exists() else {}
     dep = pdf_text(release / n["deployment"])
@@ -266,7 +279,7 @@ def main():
     MODE["acl"] = "refused"
     code, out = run("--upload")
     results.append(check("a bucket without ACLs: uploaded without one and checked",
-                         code == 0 and [p["acl"] for p in PUTS] == [None, None] and (release / "published.json").exists(),
+                         code == 0 and [p["acl"] for p in PUTS] == [None] * (3 if INSTALLER else 2) and (release / "published.json").exists(),
                          f"{PUTS} {out[-400:]}"))
     # a package with a station's data in it is never released
     shutil.rmtree(TMP / "deployment")
@@ -278,6 +291,24 @@ def main():
     results.append(check("a package with data in it (events.json, playlog.jsonl) is refused, nothing saved",
                          code != 0 and "events.json" in out and "must be clean" in out
                          and not (TMP / "deployment" / n["folder"]).exists(), out[-300:]))
+    if INSTALLER:
+        # a release saved without the installer gets one afterwards; its zip and metadata's zip stay
+        shutil.rmtree(TMP / "deployment", ignore_errors=True)
+        fake_package(ver)
+        code, out = run("--no-installer")
+        before = json.loads((release / "update_metadata.json").read_text(encoding="utf-8")) if code == 0 else {}
+        code, out = run("--installer")
+        after = json.loads((release / "update_metadata.json").read_text(encoding="utf-8")) if code == 0 else {}
+        results.append(check("--installer: added to a release saved without one, the zip's checksum as it was",
+                             code == 0 and (release / n["installer"]).exists() and "installers" not in before
+                             and after.get("checksum") == before.get("checksum") and after.get("installers"),
+                             out[-300:]))
+        (release / n["installer"]).unlink()
+        (release / deploy.NAME / "radiq-engine.exe").write_bytes(b"changed")
+        code, out = run("--installer")
+        results.append(check("--installer refused from a folder that isn't what the zip holds",
+                             code != 0 and "isn't what" in out and "radiq-engine.exe" in out
+                             and not (release / n["installer"]).exists(), out[-300:]))
     results.append(clean_folders())
     server.shutdown()
     shutil.rmtree(TMP, ignore_errors=True)

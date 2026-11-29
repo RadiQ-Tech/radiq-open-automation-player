@@ -190,6 +190,49 @@ def apply(source, target, wait_seconds=120, log=print):
         return False, str(error)
 
 
+# tools/installer.iss's AppId: the installed player's entry in Windows' Apps & features (Inno Setup adds "_is1")
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{700AE83C-D76A-4CA2-8433-DBF551433B22}_is1"
+
+
+def same_folder(a, b):
+    """(a short 8.3 name, as in %TEMP%, and the long one alike)"""
+    return os.path.normcase(os.path.realpath(str(a).rstrip("\\/"))) == os.path.normcase(os.path.realpath(str(b).rstrip("\\/")))
+
+
+def installed_location(key=UNINSTALL_KEY):
+    """The folder the setup installed the player in (Apps & features), or None."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            return winreg.QueryValueEx(k, "InstallLocation")[0] or None
+    except OSError:
+        return None
+
+
+def is_installed_copy():
+    """Whether this window is the copy the setup installed (not an unzipped one, not from the source)."""
+    here, location = install_dir(), installed_location()
+    return here is not None and location is not None and same_folder(here, location)
+
+
+def note_installed_version(target, version, key=UNINSTALL_KEY):
+    """After an update in place, Apps & features shows the new version too (when the setup installed this folder).
+    True when it was changed."""
+    if sys.platform != "win32" or not version:
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as k:
+            if not same_folder(winreg.QueryValueEx(k, "InstallLocation")[0], target):
+                return False
+            winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, version)
+            return True
+    except OSError:
+        return False
+
+
 def start_window(target):
     """Opens the installed player again (it starts the engine, which plays on if it was playing)."""
     exe = Path(target) / WINDOW_EXE
@@ -252,6 +295,8 @@ def main(argv):
         return 2
     log(f"updating {target} to {version} from {source}")
     ok, error = apply(source, target, log=log)
+    if ok and note_installed_version(target, version):
+        log(f"Apps & features now says {version}")
     write_result(result, version=version, ok=ok, error=error)
     log("done" if ok else f"not updated: {error}")
     if "--no-restart" not in argv:

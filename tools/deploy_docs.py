@@ -321,8 +321,12 @@ def deployment(path, info):
     files = info["files"]
     story = [release_table(info), Spacer(1, 6)]
     story += [p(f"Download RadiQ Player {info['version']}", "h3")]
+    setup = info.get("installer")
+    if setup:
+        story += [p(f"Windows installer (Windows 10 or 11, 64-bit), {size(setup['size'])}:"), p(setup["url"], "link")]
     for system, z in systems(info).items():
-        story += [p(f"{SYSTEM_LABEL[system]} ({z['runs_on']}), {size(z['size'])}:"), p(z["url"], "link")]
+        label = f"{SYSTEM_LABEL[system]}, portable zip" if system == "windows" and setup else SYSTEM_LABEL[system]
+        story += [p(f"{label} ({z['runs_on']}), {size(z['size'])}:"), p(z["url"], "link")]
     if info.get("published"):
         story.append(p(f"Published and checked {long_date(info['published'])}: each link downloads this release, and the "
                        f"update file ({info['metadata_url']}) points to them with the matching SHA-512."))
@@ -333,7 +337,11 @@ def deployment(path, info):
         ["File", "What it is"],
         [info["folder_name"] + "\\", "The player, ready to run: RadiQ Player.exe (the window), radiq-engine.exe (the "
          "engine and its watchdog), _internal, README.txt. No station data inside."],
-        [info["zip_name"], "The same folder zipped: what is uploaded and what stations download."],
+        [info["zip_name"], "The same folder zipped: what installed players download to update themselves, and a "
+         "portable copy for a PC where nothing may be installed."],
+        *([[setup["name"], "The Windows installer (Inno Setup), made from the same folder: what a new PC downloads. It "
+            "installs for the Windows user (no admin rights) with a Start menu shortcut, a desktop shortcut and an "
+            "uninstaller in Apps & features."]] if setup else []),
         *[[z["name"], f"The {SYSTEM_LABEL[k]} package, built by GitHub Actions from the same commit"
                       + (": RadiQ Player.app with the engine inside, and README.txt." if k == "macos"
                          else ": the RadiQ Player folder (RadiQ Player, radiq-engine, _internal, README.txt).")]
@@ -346,6 +354,7 @@ def deployment(path, info):
     ], [70, 110]), Spacer(1, 4), table([
         ["Check", "Value"],
         *[[f"{z['name']} SHA-256", z["sha256"]] for z in systems(info).values()],
+        *([[f"{setup['name']} SHA-256", setup["sha256"]]] if setup else []),
         ["SHA-512", "each zip's, in update_metadata.json (checksums)"],
         ["Size (Windows)", f"{size(files['zip']['size'])} zipped, {size(info['folder_size'])} unzipped"],
         ["Engine / window", f"{info['version']} / {info['version']} (they must match)"],
@@ -355,17 +364,32 @@ def deployment(path, info):
         ["Needed", "Details"],
         ["Windows", "Windows 10 or 11, 64-bit."],
         ["Memory and disk", "4 GB RAM or more; about 300 MB for the player, plus the station's music."],
-        ["Folder", "A folder the station's Windows user can write to, e.g. C:\\RadiQ Player. Not Program Files."],
+        ["Folder", "The installer puts it in %LOCALAPPDATA%\\Programs\\RadiQ Player (no admin rights needed). The zip: "
+         "a folder the station's Windows user can write to, e.g. C:\\RadiQ Player. Not Program Files: the player "
+         "updates itself in its own folder."],
         ["Sound card", "The on-air output; optionally a second one for headphones (listening ahead, voice tracks)."],
         ["Internet", "Only for streaming, alerts, updates and RadiQ Online through RadiQ Bridge. The music, events and "
          "the play log work offline."],
         ["RadiQ Bridge", "Optional: to put RadiQ's ad breaks and programs on air (see section 4)."],
     ], [38, 142])]
-    story += [p("3. Installing on a new PC", "h2"), bullets([
+    first = ([
+        f"Download {setup['url']} (or copy {setup['name']} from this folder) and open it. If Windows says \"Windows "
+        "protected your PC\": More info › Run anyway (the installer isn't signed yet).",
+        "Next, Next, Install: it installs for this Windows user, without admin rights, in "
+        "%LOCALAPPDATA%\\Programs\\RadiQ Player, with a Start menu shortcut and (ticked) one on the desktop. If RadiQ "
+        "Player is open, setup closes it first (it asks). Finish opens the player.",
+        "To remove it: Windows Settings › Apps › RadiQ Player › Uninstall. The station's settings, schedule, music "
+        "library and play log stay in %APPDATA%\\RadiQ Player (a new install finds them again).",
+        "Without installing (the portable zip): unzip " + info["zip_name"] + " to a folder such as C:\\RadiQ Player and "
+        "open RadiQ Player.exe; keep the folder there. Installing later moves Start with Windows to the installed copy.",
+    ] if setup else [
         f"Download {info['download_url']} (or copy the zip from this folder).",
         "Unzip it to a folder such as C:\\RadiQ Player (right-click › Extract All). Keep the folder there: move it "
         "before turning on Start with Windows.",
         "Open RadiQ Player.exe. If Windows says \"Windows protected your PC\": More info › Run anyway (once).",
+    ])
+    story += [p("3. Installing on a new PC", "h2"), bullets([
+        *first,
         "Settings › Options: the sound output (and output delay), the music folders, Start with Windows (recommended "
         "on an on-air PC), and anything else the station uses (mics, streaming, silence alarm).",
         "Add music to the queue or set up Music scheduling, and press Play.",
@@ -399,21 +423,25 @@ def deployment(path, info):
                 "program as a timed event and confirms the plays from the player's play log. The player must be "
                 "running (the engine; the window may be closed) whenever RadiQ should put breaks on air.")]
     story += [p("5. Updating a PC that has RadiQ Player", "h2"), bullets([
-        "Help › Check for updates (or the \"⬆ is out\" button at the bottom right) shows what's new; Download opens "
-        "the zip in the browser. Nothing is installed by itself.",
-        "Close the window with File › Shut down the engine (or stop it between programs), unzip the new version over "
-        "the old folder (or into a new one), and open RadiQ Player.exe again. The station's settings, events, "
-        "music library and play log are kept: they are in %APPDATA%\\RadiQ Player, not in the player's folder.",
+        "A new version shows at the top right of the window (Update to …), or Help › Check for updates. Download and "
+        "install downloads the zip inside the player and checks its SHA-512; Install now closes the player for about "
+        "half a minute, puts the new version in place and opens it again, playing on. Choose a moment between "
+        "programs. If it fails, the old version stays.",
+        "Installed with the installer, Apps & features then shows the new version too. Running the newer installer "
+        "over the old one also works (it closes the player first).",
+        "The station's settings, schedule, music library and play log are kept: they are in %APPDATA%\\RadiQ Player, "
+        "not in the player's folder.",
     ])]
     story += [p("6. Publishing a version (once per version)", "h2"), bullets([
         "Set the version in engine/Cargo.toml and APP_VERSION in window/radiq_player_window.py (the same), add the "
         "release to RELEASES in window/help_windows.py, commit. A published number is never reused.",
         "`python tools/deploy.py`: builds the package and saves the release in the deployment folder beside the "
-        "project: the folder, the zip, update_metadata.json and the three PDFs.",
+        "project: the folder, the zip, the Windows installer (Inno Setup 6, tools/installer.iss), update_metadata.json "
+        "and the three PDFs.",
         "Push the commit to GitHub: GitHub Actions builds the macOS and Linux packages (and tests them) in about 8 minutes.",
         f"`python tools/deploy.py --from-ci --upload`: adds those two zips (from the same commit's build), then uploads "
         f"to the {info['bucket']} S3 bucket, folder "
-        f"{info['prefix']}/, public read: the zips first, update_metadata.json last (so no player is told about a zip "
+        f"{info['prefix']}/, public read: the zips and the installer first, update_metadata.json last (so no player is told about a zip "
         "that isn't there yet). It then downloads both again and checks the version and the SHA-512, and writes "
         "this guide again as published. It uses RadiQ's AWS access key (D:\\TheCoverage\\abbas_accessKeys.csv, as "
         "RadiQ Bridge's upload does); over a weak connection it retries, and a zip already uploaded isn't sent again.",
