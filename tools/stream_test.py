@@ -164,19 +164,29 @@ def mp3_stream(data):
     rates1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
     rates2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
     srs = {3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000]}
-    count, seconds, i, kbps = 0, 0.0, data.find(b"\xff"), None
-    while 0 <= i < len(data) - 4:
+    def header(i):
+        """(kbps, frame size, frame seconds) of a frame header at i, or None."""
+        if i < 0 or i + 4 > len(data) or data[i] != 0xFF:
+            return None
         b1, b2 = data[i + 1], data[i + 2]
         version = (b1 >> 3) & 3
-        if b1 & 0xE0 == 0xE0 and version != 1 and (b1 >> 1) & 3 == 1 and (b2 >> 4) not in (0, 15) and (b2 >> 2) & 3 != 3:
-            mpeg1 = version == 3
-            br = (rates1 if mpeg1 else rates2)[b2 >> 4] * 1000
-            sr = srs[version][(b2 >> 2) & 3]
-            size = (144 if mpeg1 else 72) * br // sr + ((b2 >> 1) & 1)
-            kbps = kbps or br // 1000
+        if not (b1 & 0xE0 == 0xE0 and version != 1 and (b1 >> 1) & 3 == 1 and (b2 >> 4) not in (0, 15) and (b2 >> 2) & 3 != 3):
+            return None
+        mpeg1 = version == 3
+        br = (rates1 if mpeg1 else rates2)[b2 >> 4] * 1000
+        sr = srs[version][(b2 >> 2) & 3]
+        return br // 1000, (144 if mpeg1 else 72) * br // sr + ((b2 >> 1) & 1), (1152 if mpeg1 else 576) / sr
+
+    count, seconds, i, kbps = 0, 0.0, data.find(b"\xff"), None
+    while 0 <= i < len(data) - 4:
+        found = header(i)
+        # data that starts mid-frame can look like a header: take one only when the next frame follows it
+        # (or the data ends inside this one)
+        if found and (i + found[1] + 4 > len(data) or header(i + found[1])):
+            kbps = kbps or found[0]
             count += 1
-            seconds += (1152 if mpeg1 else 576) / sr
-            i += size
+            seconds += found[2]
+            i += found[1]
         else:
             i = data.find(b"\xff", i + 1)
     return count, kbps, seconds
