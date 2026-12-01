@@ -71,7 +71,9 @@ def main():
         time.sleep(2.0)
         code, track = call("POST", "/voicetracks/stop")
         seconds = track.get("seconds") or 0
-        results.append(check("stopping gives the file and its length (~2 s)", code == 200 and 1.9 <= seconds <= 2.2, track))
+        # 2 s between the test's two requests; a slow answer to either only makes it longer (2.29 s once here, 2.22 s on
+        # GitHub's Mac)
+        results.append(check("stopping gives the file and its length (~2 s)", code == 200 and 1.9 <= seconds <= 2.5, track))
         peak, rate = peak_of(track["file"]) if code == 200 else (0, 0)
         results.append(check("the WAV holds the input (-20 dBFS, 48 kHz)", abs(peak - 0.1) < 0.005 and rate == 48000, f"peak {peak:.3f}, {rate} Hz"))
         listed = call("GET", "/voicetracks")[1]
@@ -111,9 +113,12 @@ def main():
         results.append(check("the trim and the level are saved", code == 200 and answer.get("gain_db") == 6 and answer.get("cue_out") == 1.5, answer))
         call("POST", "/stop")
         call("POST", "/queue/clear", {})
+        time.sleep(2.0)  # the level meter falls back (else it still shows what was stopped)
         call("POST", "/queue", {"files": [track["file"], str(work / "b.wav")]})
         call("POST", "/play")
-        time.sleep(0.6)
+        # read before B comes in at 0.5 s (the trimmed 1 s voice, half of it under the crossfade): at 0.6 s a slow PC
+        # read the voice and B together (-7.6 dBFS on GitHub's Mac), as if the 6 dB had been added twice
+        time.sleep(0.3)
         louder = max(call("GET", "/status")[1]["level_db"])
         results.append(check("it plays 6 dB louder (-20 + 6 = -14 dBFS)", abs(louder + 14) < 0.5, f"{louder} dBFS"))
         time.sleep(2.0)
@@ -192,10 +197,12 @@ def main():
         tone(work / "v.wav", 3.0, rate=48000, freq=660)
         code, answer = call("POST", "/voicetracks/listen", {"file": str(work / "v.wav"), "before": a, "after": b, "lead": 3,
                                                            "overlap_before": 1, "overlap_after": 0.5})
-        seen, at_voice, at_after = [], None, None
+        seen, at_voice, at_after, slowest = [], None, None, 0.0
         asked = time.time()
         while time.time() - asked < 9:
+            sent = time.time()
             preview = call("GET", "/status")[1].get("preview") or {}
+            slowest = max(slowest, time.time() - sent)
             stage = preview.get("listening")
             if stage and (not seen or seen[-1] != stage):
                 seen.append(stage)
@@ -210,7 +217,7 @@ def main():
                              "the 3 s), the song after 0.5 s before the voice ends (2.5 s into it)",
                              code == 200 and answer.get("voice_in") == 2.0 and seen == ["before", "voice", "after"]
                              and at_voice is not None and 1.9 <= at_voice <= 2.35 and at_after is not None and 2.4 <= at_after <= 2.85,
-                             (answer, seen, at_voice, at_after)))
+                             (answer, seen, at_voice, at_after, f"slowest status {slowest:.2f} s")))
         call("POST", "/voicetracks/listen", {"file": str(work / "v.wav")})
         time.sleep(0.4)
         alone = (call("GET", "/status")[1].get("preview") or {})
