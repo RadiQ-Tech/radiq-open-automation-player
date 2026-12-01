@@ -148,15 +148,19 @@ def installing_checks(results):
         running = subprocess.Popen([str(target / "RadiQ Player.exe"), "-c", "import time; time.sleep(60)"],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
-        ok_busy, why_busy = updater.apply(package, target, wait_seconds=2, log=lambda t: None)
-        untouched = (target / "radiq-engine.exe").read_text() == "engine 9.8.0"
+        # only Windows keeps a running program's file from being replaced (and only Windows updates in place)
+        ok_busy, why_busy, untouched = None, None, True
+        if sys.platform == "win32":
+            ok_busy, why_busy = updater.apply(package, target, wait_seconds=2, log=lambda t: None)
+            untouched = (target / "radiq-engine.exe").read_text() == "engine 9.8.0"
         running.kill()
         running.wait()
         ok, why = updater.apply(package, target, wait_seconds=10, log=lambda t: None)
         results.append(check("...put in place: waits while the old program runs (refused after its time, nothing changed), "
                              "then the new files in, files only in the old version gone, the old ones kept in .previous, "
                              "the station's own file left",
-                             ok_busy is False and "in use" in str(why_busy) and untouched and ok and why is None
+                             (ok_busy is False and "in use" in str(why_busy) and untouched or sys.platform != "win32")
+                             and ok and why is None
                              and (target / "radiq-engine.exe").read_text() == "engine 9.9.0"
                              and (target / "_internal" / "only-in-9.9.0.txt").exists()
                              and not (target / "_internal" / "only-in-9.8.0.txt").exists()
