@@ -250,6 +250,17 @@ def main():
                          "none from GitHub or our own file",
                          per_system["checksum"] == expected and (radiq["checksum"] == "ab" * 64 or sys.platform != "win32")
                          and info["checksum"] is None and own["checksum"] is None, (per_system["checksum"], radiq["checksum"])))
+    base = "https://radiqdownloads.s3.amazonaws.com/radiqplayer/RadiQ-Player-9.3.0"
+    setups = {"windows": f"{base}-windows-setup.exe", "macos": f"{base}-macos.dmg", "linux": f"{base}-linux.deb"}
+    with_setups = updates.read_answer({**s3, "installers": setups})
+    only_windows = updates.read_answer({**s3, "installers": {"windows": setups["windows"]}})
+    system = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    results.append(check("this system's installer read too (a Mac or Linux PC's Download opens it): none when it has none, "
+                         "nor from an older metadata, GitHub or our own file",
+                         with_setups["installer"] == setups[system] and with_setups["download"] == radiq["download"]
+                         and (only_windows["installer"] is None) == (system != "windows")
+                         and radiq["installer"] is None and info["installer"] is None and own["installer"] is None,
+                         (with_setups["installer"], only_windows["installer"])))
     installing_checks(results)
 
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Server)

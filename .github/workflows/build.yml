@@ -62,10 +62,21 @@ jobs:
       - name: Package
         run: python tools/make_package.py --skip-engine
 
+      - name: Installer (macOS .dmg, Linux .deb)
+        if: runner.os != 'Windows'
+        run: python tools/make_unix_installer.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: RadiQ-Player-${{ matrix.name }}
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.deb
+
+      - name: Installer installed, run and removed
+        if: runner.os != 'Windows'
+        run: python tools/unix_installer_test.py
 
       - name: Playback, events, play log, library, loudness
         run: python tools/e2e_test.py
