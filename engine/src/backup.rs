@@ -104,7 +104,14 @@ pub fn make(data_dir: &Path, config: &BackupConfig, reason: &str) -> Result<Valu
     let now = Local::now();
     let mut name = format!("{PREFIX}{}.zip", now.format("%Y-%m-%d_%H%M%S"));
     if folder.join(&name).exists() {
-        name = format!("{PREFIX}{}.zip", now.format("%Y-%m-%d_%H%M%S%.3f").to_string().replace('.', "_"));
+        let stamp = now.format("%Y-%m-%d_%H%M%S%.3f").to_string().replace('.', "_");
+        name = format!("{PREFIX}{stamp}.zip");
+        // several in one millisecond (a fast PC): never one over another
+        let mut n = 2;
+        while folder.join(&name).exists() {
+            name = format!("{PREFIX}{stamp}_{n}.zip");
+            n += 1;
+        }
     }
     let files = collect(data_dir, config.include_media, &folder);
     let temp = folder.join(format!("{name}.part"));
