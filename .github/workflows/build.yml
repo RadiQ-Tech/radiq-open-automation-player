@@ -60,23 +60,8 @@ jobs:
         run: cargo test --release
 
       - name: Package
+        id: package
         run: python tools/make_package.py --skip-engine
-
-      - name: Installer (macOS .dmg, Linux .deb)
-        if: runner.os != 'Windows'
-        run: python tools/make_unix_installer.py
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: RadiQ-Player-${{ matrix.name }}
-          path: |
-            dist/*.zip
-            dist/*.dmg
-            dist/*.deb
-
-      - name: Installer installed, run and removed
-        if: runner.os != 'Windows'
-        run: python tools/unix_installer_test.py
 
       - name: Playback, events, play log, library, loudness
         run: python tools/e2e_test.py
@@ -141,3 +126,22 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -c "import sys; sys.path.insert(0, 'window'); import radiq_player_window as w; from PyQt6.QtWidgets import QApplication; app = QApplication(sys.argv); d = w.StreamDialog({}); d.show(); app.processEvents(); print('ok')"
+
+      # last: making and opening a disk image sets macOS scanning it (XProtect, Spotlight), which slowed the timing
+      # tests after it by 10 ms. Kept even when a test failed, as long as the package was made.
+      - name: Installer (macOS .dmg, Linux .deb)
+        if: (success() || failure()) && steps.package.outcome == 'success' && runner.os != 'Windows'
+        run: python tools/make_unix_installer.py
+
+      - uses: actions/upload-artifact@v4
+        if: (success() || failure()) && steps.package.outcome == 'success'
+        with:
+          name: RadiQ-Player-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.deb
+
+      - name: Installer installed, run and removed
+        if: (success() || failure()) && steps.package.outcome == 'success' && runner.os != 'Windows'
+        run: python tools/unix_installer_test.py
