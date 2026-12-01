@@ -336,11 +336,13 @@ mod tests {
         let made = make(&dir, &config, "manual").unwrap();
         assert_eq!(made["files"], 3, "{made}"); // events.json, playlog.jsonl, online/plays.json
         let name = made["name"].as_str().unwrap().to_string();
+        std::thread::sleep(Duration::from_millis(5)); // not in the same millisecond (a fast PC)
         let media = make(&dir, &BackupConfig { include_media: true, ..Default::default() }, "manual").unwrap();
         assert_eq!(media["files"], 4);
         std::fs::write(dir.join("events.json"), "[2]").unwrap();
         stage_restore(&dir, &config, &name).unwrap();
         assert!(stage_restore(&dir, &config, "../x.zip").is_err());
+        std::thread::sleep(Duration::from_millis(5));
         apply_pending(&dir);
         assert_eq!(std::fs::read_to_string(dir.join("events.json")).unwrap(), "[1]");
         assert_eq!(last_restore(&dir).unwrap()["ok"], true);
