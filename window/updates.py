@@ -49,6 +49,7 @@ def read_answer(payload):
     if not isinstance(payload, dict):
         raise ValueError("not release information")
     checksum = None   # SHA-512 of this system's zip: only RadiQ's metadata has one
+    installer = None  # this system's installer (the .dmg, the .deb, Windows' setup): only RadiQ's metadata has one
     if "tag_name" in payload:  # GitHub
         url = payload.get("html_url") or ""
         zips = [a.get("browser_download_url") for a in payload.get("assets") or []
@@ -67,6 +68,9 @@ def read_answer(payload):
             payload.get("checksum") if not mine or download == payload.get("download_url") else None)
         if isinstance(notes, list):
             notes = "\n".join(f"- {n}" for n in notes)
+        setups = payload.get("installers") if isinstance(payload.get("installers"), dict) else {}
+        installer = next((setups[w] for w in platform_words()
+                          if str(setups.get(w) or "").startswith(("http://", "https://"))), None)
     else:
         version, url, notes = payload.get("version"), payload.get("url") or "", payload.get("notes") or ""
         download = url
@@ -75,7 +79,7 @@ def read_answer(payload):
     if not str(url).startswith(("http://", "https://")) or not str(download).startswith(("http://", "https://")):
         raise ValueError("no web address to download it from")
     return {"version": str(version).lstrip("vV").strip(), "url": url, "download": download, "notes": str(notes).strip(),
-            "checksum": str(checksum).lower() if checksum else None}
+            "checksum": str(checksum).lower() if checksum else None, "installer": installer}
 
 
 class UpdateCheck(QObject):

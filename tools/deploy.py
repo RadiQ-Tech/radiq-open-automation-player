@@ -10,13 +10,14 @@ The release folder, beside the project (D:\\TheCoverage\\radiq_automation_player
         RadiQ Player/                                   the package, ready to run
         RadiQ-Player-<version>-windows.zip              what is uploaded and downloaded (and what updates install)
         RadiQ-Player-<version>-windows-setup.exe        the installer, made from the same folder (Inno Setup)
+        RadiQ-Player-<version>-macos.dmg, -linux.deb    with --from-ci: the macOS and Linux installers GitHub made
         update_metadata.json                            what installed players read (Help › Check for updates)
         RadiQ_Player_<version>_Technical_Description.pdf
         RadiQ_Player_<version>_User_Guide.pdf
         RadiQ_Player_<version>_Deployment_Guide.pdf
         published.json                                  after --upload: when, and the links (checked)
 
-Uploading: bucket radiqdownloads, folder radiqplayer/, public read; the zips and the installer first and
+Uploading: bucket radiqdownloads, folder radiqplayer/, public read; the zips and the installers first and
 update_metadata.json last, so no player is told about a zip that isn't there yet. Then both are downloaded again from
 https://radiqdownloads.s3.amazonaws.com/radiqplayer/ and checked (the version, the SHA-512), and the
 deployment guide is written again as published. AWS keys: as RadiQ Desktop's upload (its
@@ -25,7 +26,7 @@ keys of its own (AWS_PROFILE / --profile, %USERPROFILE%\\.aws\\credentials, AWS_
 connection: 15 retries, 8 MB parts two at a time, and a zip already uploaded (same SHA-256) isn't sent again.
 
 Other options:
-    --from-ci [RUN_ID]  add the Linux and macOS zips GitHub Actions built from the release's commit (gh; the
+    --from-ci [RUN_ID]  add the Linux and macOS zips (and their .deb / .dmg) GitHub Actions built from the release's commit (gh; the
                         successful run of the build workflow, or that run), to the folder and the metadata;
                         a build of a later commit is taken when only tests and notes changed since
     --accept-changes    ...or when other files changed too (after checking they don't change the player)
@@ -137,8 +138,14 @@ def zip_name(ver, system=PLATFORM):
     return f"RadiQ-Player-{ver}-{system}.zip"
 
 
-def installer_name(ver):
-    return f"RadiQ-Player-{ver}-windows-setup.exe"  # make_installer.installer_name
+def installer_name(ver, system="windows"):
+    """make_installer.installer_name (Windows), make_unix_installer.installer_name (the .dmg, the .deb)."""
+    return {"windows": f"RadiQ-Player-{ver}-windows-setup.exe", "macos": f"RadiQ-Player-{ver}-macos.dmg",
+            "linux": f"RadiQ-Player-{ver}-linux.deb"}[system]
+
+
+INSTALLER_TYPES = {"windows": "application/x-msdownload", "macos": "application/x-apple-diskimage",
+                   "linux": "application/vnd.debian.binary-package"}
 
 
 def names(ver):
@@ -161,10 +168,14 @@ def release_info(ver, release, args, head=None):
         path = release / zip_name(ver, system)
         if path.exists():
             systems[system] = {"name": path.name, "url": f"{base}/{path.name}", "runs_on": RUNS[system], **hashes(path)}
-    installer = None
-    if (release / n["installer"]).exists():
-        installer = {"name": n["installer"], "url": f"{base}/{n['installer']}", **hashes(release / n["installer"])}
-    return {"version": ver, "date": day, "notes": notes, "commit": head, "prepared": date.today().isoformat(), "installer": installer,
+    installers = {}  # Windows' setup made here, the .dmg and the .deb GitHub made (--from-ci)
+    for system in SYSTEMS:
+        name = installer_name(ver, system)
+        if (release / name).exists():
+            installers[system] = {"name": name, "url": f"{base}/{name}", **hashes(release / name)}
+    installer = installers.get("windows")
+    return {"version": ver, "date": day, "notes": notes, "commit": head, "prepared": date.today().isoformat(),
+            "installer": installer, "installers": installers,
             "runs_on": "; ".join(v["runs_on"] for v in systems.values()), "systems": systems, "bucket": args.bucket, "prefix": args.prefix, "folder_name": n["folder"],
             "zip_name": n["zip"], "download_url": f"{base}/{n['zip']}", "metadata_url": f"{base}/update_metadata.json",
             "files": {"zip": hashes(release / n["zip"])}, "folder_size": folder_size(release / NAME),
@@ -178,9 +189,11 @@ def metadata(info):
             "download_url": info["download_url"], "downloads": {k: v["url"] for k, v in systems.items()},
             "checksum": zip_["sha512"], "checksums": {k: v["sha512"] for k, v in systems.items()},
             "sha256": zip_["sha256"], "size": zip_["size"], "commit": info["commit"],
-            # the installer, for new PCs (an installed player updates from the zip above, in place)
-            **({"installers": {"windows": info["installer"]["url"]},
-                "installer_checksums": {"windows": info["installer"]["sha512"]}} if info.get("installer") else {})}
+            # the installers, for new PCs (an installed Windows player updates from the zip above, in place; macOS and
+            # Linux players open their installer's link)
+            **({"installers": {k: v["url"] for k, v in info["installers"].items()},
+                "installer_checksums": {k: v["sha512"] for k, v in info["installers"].items()}}
+               if info.get("installers") else {})}
 
 
 def folder_matches_zip(folder, archive):
@@ -295,11 +308,13 @@ def from_ci(release, ver, args):
                 found = [x.name for x in (Path(tmp) / system).iterdir()]
                 fail(f"GitHub's {system} build has {found}, not {got.name}")
             must_be_clean(got)
-            target = release / got.name
-            if target.exists() and hashes(target)["sha512"] != hashes(got)["sha512"]:
-                fail(f"{target.name} is in the release already, a different file")
-            shutil.copy2(got, target)
-            added.append(got.name)
+            setup = Path(tmp) / system / installer_name(ver, system)  # the .dmg / .deb, when the build made one
+            for new in [got] + ([setup] if setup.exists() else []):
+                target = release / new.name
+                if target.exists() and hashes(target)["sha512"] != hashes(new)["sha512"]:
+                    fail(f"{target.name} is in the release already, a different file")
+                shutil.copy2(new, target)
+                added.append(new.name)
     info = release_info(ver, release, args)
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     if meta.get("checksum") != info["files"]["zip"]["sha512"]:
@@ -434,9 +449,8 @@ def upload(release, ver, args):
         for system in info["systems"].values():  # every system's zip before the metadata that points to them
             put(release / system["name"], f"{args.prefix}/{system['name']}", "application/zip", "public, max-age=86400",
                 sha256=system["sha256"])
-        if info.get("installer"):  # before the metadata that points to it
-            setup = info["installer"]
-            put(release / setup["name"], f"{args.prefix}/{setup['name']}", "application/x-msdownload",
+        for system, setup in info["installers"].items():  # before the metadata that points to them
+            put(release / setup["name"], f"{args.prefix}/{setup['name']}", INSTALLER_TYPES[system],
                 "public, max-age=86400", sha256=setup["sha256"])
         put(meta_file, f"{args.prefix}/update_metadata.json", "application/json", "no-cache, max-age=0")
     except NoCredentialsError:
@@ -448,7 +462,7 @@ def upload(release, ver, args):
     got = published_version(info["metadata_url"])
     if not got or got.get("version") != ver or got.get("checksum") != meta["checksum"]:
         fail(f"{info['metadata_url']} doesn't give {ver} with this zip's checksum (got {got and got.get('version')})")
-    for system in list(info["systems"].values()) + ([info["installer"]] if info.get("installer") else []):
+    for system in list(info["systems"].values()) + list(info["installers"].values()):
         sha512 = hashlib.sha512()
         with fetch(system["url"], timeout=600) as answer:
             for block in iter(lambda: answer.read(1 << 20), b""):
@@ -464,7 +478,7 @@ def upload(release, ver, args):
          "bucket": args.bucket, "prefix": args.prefix}, indent=2) + "\n", encoding="utf-8")
     write_docs(release, release_info(ver, release, args), only_deployment=True)
     links = "\n  ".join([v["url"] for v in info["systems"].values()]
-                        + ([info["installer"]["url"]] if info.get("installer") else []) + [info["metadata_url"]])
+                        + [v["url"] for v in info["installers"].values()] + [info["metadata_url"]])
     print(f"\nPublished {ver} and checked:\n  {links}")
 
 

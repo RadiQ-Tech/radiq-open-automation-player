@@ -324,8 +324,14 @@ def deployment(path, info):
     setup = info.get("installer")
     if setup:
         story += [p(f"Windows installer (Windows 10 or 11, 64-bit), {size(setup['size'])}:"), p(setup["url"], "link")]
+    setups = info.get("installers") or {}
     for system, z in systems(info).items():
-        label = f"{SYSTEM_LABEL[system]}, portable zip" if system == "windows" and setup else SYSTEM_LABEL[system]
+        other = setups.get(system) if system != "windows" else None
+        if other:
+            kind = "disk image (.dmg)" if system == "macos" else "package (.deb)"
+            story += [p(f"{SYSTEM_LABEL[system]} {kind} ({z['runs_on']}), {size(other['size'])}:"), p(other["url"], "link")]
+        label = (f"{SYSTEM_LABEL[system]}, portable zip" if (system == "windows" and setup) or other
+                 else SYSTEM_LABEL[system])
         story += [p(f"{label} ({z['runs_on']}), {size(z['size'])}:"), p(z["url"], "link")]
     if info.get("published"):
         story.append(p(f"Published and checked {long_date(info['published'])}: each link downloads this release, and the "
@@ -346,6 +352,11 @@ def deployment(path, info):
                       + (": RadiQ Player.app with the engine inside, and README.txt." if k == "macos"
                          else ": the RadiQ Player folder (RadiQ Player, radiq-engine, _internal, README.txt).")]
           for k, z in systems(info).items() if z["name"] != info["zip_name"]],
+        *[[v["name"], "The macOS disk image, made by GitHub Actions from the macOS zip: RadiQ Player.app and a link to "
+                      "Applications (drag one onto the other)." if k == "macos" else
+           "The Linux package for Ubuntu, Debian and Mint, made by GitHub Actions from the Linux zip: it installs in "
+           "/opt/radiq-player with an applications-menu entry and the libraries it needs."]
+          for k, v in (info.get("installers") or {}).items() if k != "windows"],
         ["update_metadata.json", "Tells installed players that this version exists, where to download it and its "
          "SHA-512 (Help › Check for updates, and once a day by itself)."],
         [f"RadiQ_Player_{info['version']}_Technical_Description.pdf", "How the player is made and how it works."],
@@ -354,7 +365,7 @@ def deployment(path, info):
     ], [70, 110]), Spacer(1, 4), table([
         ["Check", "Value"],
         *[[f"{z['name']} SHA-256", z["sha256"]] for z in systems(info).values()],
-        *([[f"{setup['name']} SHA-256", setup["sha256"]]] if setup else []),
+        *[[f"{v['name']} SHA-256", v["sha256"]] for v in (info.get("installers") or {}).values()],
         ["SHA-512", "each zip's, in update_metadata.json (checksums)"],
         ["Size (Windows)", f"{size(files['zip']['size'])} zipped, {size(info['folder_size'])} unzipped"],
         ["Engine / window", f"{info['version']} / {info['version']} (they must match)"],
@@ -401,21 +412,34 @@ def deployment(path, info):
                             "but have not yet been tried on a real Mac or Linux PC with a sound card and mic: try one "
                             "before putting it on air.", S["note"])]
         if "macos" in others:
+            dmg = setups.get("macos")
             story.append(bullets([
-                f"macOS: download {others['macos']['url']}, open it (it unzips), and drag RadiQ Player.app to Applications.",
+                (f"macOS: download {dmg['url']}, open it, and drag RadiQ Player onto Applications in the window that "
+                 "opens (a new version: the same, replacing the old one; the station's settings stay)." if dmg else
+                 f"macOS: download {others['macos']['url']}, open it (it unzips), and drag RadiQ Player.app to Applications."),
                 "The first time: right-click RadiQ Player.app › Open › Open (it isn't signed by Apple). On macOS 15: "
                 "System Settings › Privacy & Security › Open Anyway.",
                 "Allow the microphone when macOS asks (only needed for the mic and voice tracks). Data: "
                 "~/Library/Application Support/RadiQ Player.",
             ]))
         if "linux" in others:
+            deb = setups.get("linux")
             story.append(bullets([
-                f"Linux: download {others['linux']['url']} and unzip it in your home folder "
-                "(`unzip RadiQ-Player-*-linux.zip`); run `RadiQ Player/RadiQ Player`.",
-                "Ubuntu needs Qt's screen libraries once: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 "
-                "libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 "
-                "libxcb-xinerama0 libegl1 libasound2`. Sound goes through ALSA (PulseAudio / PipeWire's ALSA plugin). "
-                "Data: ~/.local/share/radiq-player.",
+                *([f"Linux (Ubuntu 22.04 or later, Debian, Mint): download {deb['url']}, then in a terminal in the "
+                   f"download folder: `sudo apt install ./{deb['name']}` (it installs what the player needs too). Open "
+                   "RadiQ Player from the applications menu, or run `radiq-player`.",
+                   "A new version: the same command with the new file. To remove it: `sudo apt remove radiq-player` "
+                   "(the station's settings stay).",
+                   f"Without installing: unzip {others['linux']['url']} in your home folder and run "
+                   "`RadiQ Player/RadiQ Player`; Ubuntu then needs Qt's screen libraries once: `sudo apt install "
+                   "libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 "
+                   "libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libegl1 libasound2`."] if deb else [
+                  f"Linux: download {others['linux']['url']} and unzip it in your home folder "
+                  "(`unzip RadiQ-Player-*-linux.zip`); run `RadiQ Player/RadiQ Player`.",
+                  "Ubuntu needs Qt's screen libraries once: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 "
+                  "libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 "
+                  "libxcb-xinerama0 libegl1 libasound2`."]),
+                "Sound goes through ALSA (PulseAudio / PipeWire's ALSA plugin). Data: ~/.local/share/radiq-player.",
             ]))
     story += [p("4. With RadiQ Bridge", "h2"),
               p("In RadiQ Bridge choose RadiQ Player as the station's player: address 127.0.0.1, port 9310, and the "

@@ -10,7 +10,8 @@
     dist/RadiQ-Player-<version>-windows.zip
 
 On Linux the same, without .exe (RadiQ-Player-<version>-linux.zip). On macOS the package is
-"RadiQ Player.app" with the engine inside it (Contents/MacOS), zipped as RadiQ-Player-<version>-macos.zip.
+"RadiQ Player.app" with the engine inside it (Contents/MacOS, the bundle signed again ad hoc), zipped as
+RadiQ-Player-<version>-macos.zip. tools/make_unix_installer.py then makes the .dmg / .deb from the zip.
 
 The engine is built with cargo (PATH as in CLAUDE.md), the window with PyInstaller. build/ holds
 PyInstaller's work files.
@@ -74,7 +75,16 @@ def main():
     window = {"windows": f"{NAME}.exe", "macos": f"{NAME}.app"}.get(PLATFORM, NAME)
     readme = README.format(version=ver, window=window, data=data, sep="\\" if WINDOWS else "/")
     if not WINDOWS:
-        readme = readme.replace("Start with Windows", "Start when I log in").replace("Program Files", "Applications")
+        readme = readme.replace("Start with Windows", "Start when I log in")
+        keep = "- Keep this folder where it is (not under Program Files); move it before ticking Start when I log in.\n"
+        if keep not in readme:
+            sys.exit("make_package: README's line about where to keep the folder changed: update the macOS/Linux words")
+        readme = readme.replace(keep, {
+            "macos": "- Keep RadiQ Player in Applications (the .dmg: drag it there); put it there before ticking Start when I\n"
+                     "  log in. A new version: drag it to Applications again, replacing this one.\n",
+            "linux": "- The .deb installs it in /opt/radiq-player (the applications menu, and radiq-player in a terminal).\n"
+                     "  From the zip: keep this folder where it is; move it before ticking Start when I log in.\n",
+        }[PLATFORM])
         # there the engine itself starts at login (the window can't yet)
         readme = readme.replace("The player then opens when you log in and starts\n  the engine under",
                                 "The engine then starts when you log in,\n  under")
@@ -86,6 +96,10 @@ def main():
         app = dist / f"{NAME}.app"
         engine = app / "Contents" / "MacOS" / ENGINE
         shutil.copy2(ROOT / "engine" / "target" / "release" / ENGINE, engine)
+        # PyInstaller signed the bundle (ad hoc) before the engine was put in it: signed again with the engine, or
+        # macOS calls the app damaged instead of just not from an identified developer
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
         shutil.copy2(folder / "README.txt", dist / "README.txt")
         # ditto keeps the bundle's links and permissions
         subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)], check=True)

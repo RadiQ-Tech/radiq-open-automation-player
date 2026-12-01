@@ -4152,7 +4152,7 @@ class RecordingsDialog(QDialog):
 class UpdateDialog(QDialog):
     """A new version: its notes, then (the installed Windows player) Download and install: the zip downloaded with
     its progress, checked against the release's SHA-512, unpacked, then Install now (the window's install_update).
-    Elsewhere Download opens it in the browser, as before."""
+    Elsewhere Download opens it in the browser: the .dmg or the .deb on a Mac or Linux PC, else the zip."""
 
     def __init__(self, window, info):
         super().__init__(window)
@@ -4203,10 +4203,22 @@ class UpdateDialog(QDialog):
             ready = self.unpacked()
             if ready:
                 self.ready(ready)
+        elif self.installer() and sys.platform == "darwin":
+            self.hint.setText("Download it, shut down the engine (File › Shut down the engine) and close the window, "
+                              "then open the .dmg and drag RadiQ Player onto Applications, replacing this one. The "
+                              "settings and the music stay. Best done when nothing is on air.")
+        elif self.installer():
+            self.hint.setText("Download it, shut down the engine (File › Shut down the engine) and close the window, "
+                              "then install it: sudo apt install ./" + self.installer().rsplit("/", 1)[-1] + " in the "
+                              "download folder. The settings and the music stay. Best done when nothing is on air.")
         else:
             self.hint.setText("Download it, close the window and the engine (File › Shut down the engine), and put the new "
                               "files in place of the old ones; the settings and the music stay. Best done when nothing "
                               "is on air.")
+
+    def installer(self):
+        """The .dmg or the .deb for this Mac or Linux PC (Windows' setup is for new PCs: a portable copy takes the zip)."""
+        return self.info.get("installer") if sys.platform != "win32" else None
 
     def folder(self):
         return updater.updates_dir() / self.info["version"]
@@ -4221,7 +4233,7 @@ class UpdateDialog(QDialog):
 
     def start(self):
         if not self.in_place:
-            QDesktopServices.openUrl(QUrl(self.info["download"]))
+            QDesktopServices.openUrl(QUrl(self.installer() or self.info["download"]))
             self.accept()
             return
         if self.package:

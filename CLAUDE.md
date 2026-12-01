@@ -43,7 +43,14 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   by `theme.use()` before the window is built; use the theme's names, not fixed colours, in new code. `APP_VERSION` in the window
   must equal the engine's version (make_package checks it).
 - CI: `.github/workflows/build.yml` builds, packages and runs the no-sound-card tests on Windows,
-  Linux and macOS (zips as run artifacts). macOS gets `RadiQ Player.app` with the engine inside.
+  Linux and macOS (zips as run artifacts). macOS gets `RadiQ Player.app` with the engine inside (signed again ad hoc
+  after the engine is put in, or macOS calls it damaged). GitHub's build also runs `tools/make_unix_installer.py` (the
+  user asked 2026-12-01): from the zip, `RadiQ-Player-<version>-macos.dmg` (hdiutil: the app and a link to Applications)
+  or `RadiQ-Player-<version>-linux.deb` (dpkg-deb, xz: /opt/radiq-player, /usr/bin/radiq-player, the menu entry and icon,
+  Depends on ALSA, Qt's xcb libraries and curl), kept in the run's artifacts beside the zip, then
+  `tools/unix_installer_test.py` installs and removes it there. Neither can be built on this PC; the .dmg is unsigned
+  (no Apple Developer ID: Privacy & Security › Open Anyway). On a Mac or Linux PC the window's Download opens its
+  installer (`updates.read_answer`'s `installer`, from the metadata's `installers`).
 - Package: `python tools/make_package.py` (cargo + PyInstaller 6.10) -> `dist/RadiQ Player/` and the zip.
 - Installer (the user asked 2026-11-29): `tools/installer.iss` (Inno Setup 6, installed on this PC in Program Files (x86)),
   built by `tools/make_installer.py` from a package folder -> `RadiQ-Player-<version>-windows-setup.exe`. Per user, no admin
@@ -146,7 +153,12 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   settings in a temp APPDATA): versions, RadiQ's S3 update_metadata.json, GitHub's release and our own JSON,
   404, the daily check; installing in place (`updater.py`: download, SHA-512, unpack, a running program waited for,
   the old version back when a copy fails, `--apply-update`, old downloads cleared), Update to … at the menu bar's top
-  right and the dialog (downloaded, checked, ready; a wrong checksum refused): 20 checks.
+  right and the dialog (downloaded, checked, ready; a wrong checksum refused), this system's installer read: 21 checks.
+- `python tools/unix_installer_test.py` - the .dmg / .deb (GitHub's macOS and Linux runners only; port 9327): Linux, with
+  sudo apt (refuses when radiq-player is installed): installed with its dependencies, the files, exactly the zip's program,
+  every library found (ldd, Qt's libqxcb.so), the command opens the window, the engine runs with its data in ~/.local/share,
+  nothing written in /opt, removed with the data kept: 7 checks; macOS: the image opens, the app and the Applications
+  link, the signature holds, exactly the zip's program, the engine runs from a copy: 6 checks.
 - `python tools/installer_test.py` - the Windows installer, really installed into a temp folder and removed (ports 9330,
   9329; refuses when RadiQ Player is installed or running): files, Start menu, Apps & features, no Run entry written,
   `follow_logon_entry` (on a test key), installing over a running player closes it (a development engine left alone),
@@ -156,7 +168,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   links checked, no keys, a bucket without ACLs, a resumed upload, the macOS/Linux builds from a fake gh
   (`RADIQ_DEPLOY_FAKE_GH`), a version never reused, a package with data refused, the development
   and installed data folders apart, the installer (made, listed, uploaded before the metadata, added later, refused from
-  a folder that isn't the zip's): 25 checks.
+  a folder that isn't the zip's), the .dmg and .deb from the fake gh (listed in `installers`, uploaded): 26 checks.
 - `python tools/guide_test.py` - the User Guide in English and Kiswahili (no engine): same pages, links,
   HTML, menu paths, switching language: 10 checks. A new guide page goes in both `help_windows.GUIDE`
   and `guide_sw.GUIDE`.

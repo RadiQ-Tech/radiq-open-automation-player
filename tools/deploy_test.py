@@ -92,6 +92,8 @@ elif args[:2] == ["run", "download"]:
     with zipfile.ZipFile(folder / f"RadiQ-Player-{os.environ['FAKE_GH_VERSION']}-{system}.zip", "w") as z:
         z.writestr("RadiQ Player/README.txt", "RadiQ Player " + os.environ["FAKE_GH_VERSION"])
         z.writestr("RadiQ Player/radiq-engine", system * 5000)
+    setup = {"macos": "dmg", "linux": "deb"}[system]
+    (folder / f"RadiQ-Player-{os.environ['FAKE_GH_VERSION']}-{system}.{setup}").write_bytes(setup.encode() * 7000)
 else:
     sys.exit("fake gh: " + " ".join(args))
 '''
@@ -243,19 +245,28 @@ def main():
     code, out = run("--from-ci", "--upload", extra_env={**gh_env, "FAKE_GH_STATE": "success"})
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     others = [deploy.zip_name(ver, s) for s in deploy.SYSTEMS if s != deploy.PLATFORM]
+    setups = [deploy.installer_name(ver, s) for s in ("macos", "linux")]
     results.append(check("--from-ci: the Linux and macOS zips added, the metadata lists all three with their SHA-512",
                          code == 0 and all((release / z).exists() for z in others)
                          and sorted(meta.get("downloads", {})) == sorted(deploy.SYSTEMS)
                          and meta["checksums"]["linux"] == deploy.hashes(release / deploy.zip_name(ver, "linux"))["sha512"]
                          and meta["checksum"] == zip_hash.get("sha512"), f"{meta.get('downloads')} {out[-400:]}"))
     order = [p["key"].rsplit("/", 1)[-1] for p in PUTS]
-    results.append(check("uploaded: the two new zips (this system's already there), the metadata last, every link checked",
-                         sorted(order[:-1]) == sorted(others) and order[-1] == "update_metadata.json"
-                         and all(z in out for z in others) and "Published" in out, f"{order} {out[-300:]}"))
+    results.append(check("--from-ci: the .dmg and the .deb added too, in the metadata's installers with their SHA-512",
+                         code == 0 and all((release / x).exists() for x in setups)
+                         and meta.get("installers", {}).get("macos") == f"{BASE}/{setups[0]}"
+                         and meta.get("installers", {}).get("linux") == f"{BASE}/{setups[1]}"
+                         and meta["installer_checksums"]["linux"] == deploy.hashes(release / setups[1])["sha512"],
+                         meta.get("installers")))
+    results.append(check("uploaded: the two new zips and installers (this system's already there), the metadata last, "
+                         "every link checked",
+                         sorted(order[:-1]) == sorted(others + setups) and order[-1] == "update_metadata.json"
+                         and all(z in out for z in others + setups) and "Published" in out, f"{order} {out[-300:]}"))
     dep = pdf_text(release / n["deployment"]).replace("\n", " ")
     linux_url = f"{BASE}/{deploy.zip_name(ver, 'linux')}"
     results.append(check("the deployment guide: each system's link and how to install on macOS and Linux",
-                         all(f"{BASE}/{z}" in dep.replace(" ", "") for z in others) and "macOS and Linux" in dep
+                         all(f"{BASE}/{z}" in dep.replace(" ", "") for z in others + setups) and "macOS and Linux" in dep
+                         and "sudo apt install ./" in dep and "onto Applications" in dep
                          and "Published and checked" in dep, dep[:300]))
     info = updates.read_answer(json.loads(STORE[f"/{BUCKET}/{PREFIX}/update_metadata.json"][0]))
     results.append(check("the window's update check gets this system's zip from it",
