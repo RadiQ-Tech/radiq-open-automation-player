@@ -158,7 +158,7 @@ like RadioBOSS, mAirList, ZaraRadio, Jazler and PlayIt Live.
   sudo apt (refuses when radiq-player is installed): installed with its dependencies, the files, exactly the zip's program,
   every library found (ldd, Qt's libqxcb.so), the command opens the window, the engine runs with its data in ~/.local/share,
   nothing written in /opt, removed with the data kept: 7 checks; macOS: the image opens, the app and the Applications
-  link, the signature holds, exactly the zip's program, the engine runs from a copy: 6 checks.
+  link, the signature holds, exactly the zip's program, the engine runs from a copy: 5 checks.
 - `python tools/installer_test.py` - the Windows installer, really installed into a temp folder and removed (ports 9330,
   9329; refuses when RadiQ Player is installed or running): files, Start menu, Apps & features, no Run entry written,
   `follow_logon_entry` (on a test key), installing over a running player closes it (a development engine left alone),

@@ -119,7 +119,8 @@ def linux(installer, archive, ver, work):
             if gone:
                 missing[lib.name] = gone
         results.append(check("every library found: the engine, the window, Qt's screen plugin",
-                             plugin is not None and not missing, missing or "no libqxcb.so"))
+                             plugin is not None and not missing,
+                             missing or (plugin and plugin.relative_to(OPT).as_posix()) or "no libqxcb.so"))
         home.mkdir()
         # the command starts the window (offscreen; it would start the engine too: not here, no watchdog)
         env = {**os.environ, "HOME": str(home), "QT_QPA_PLATFORM": "offscreen"}
