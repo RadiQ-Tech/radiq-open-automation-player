@@ -57,3 +57,7 @@ python tools\radiq_link_test.py        # the RadiQ Bridge adapter against the en
 python tools\service_test.py           # watchdog: kill, crash, hang, quit; start at logon
 python tools\latency_test.py           # on the sound card: play log vs. what the card plays (audible)
 ```
+
+## Licence
+
+Free to use; the source code is published to be read, not copied or resold. See [LICENSE](LICENSE).
